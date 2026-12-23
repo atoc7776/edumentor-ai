@@ -1,0 +1,618 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global safety net: deny everything by default
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // -------------------------------------------------------------------------
+    // Hardened Primitives
+    // -------------------------------------------------------------------------
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(parentUid) {
+      return isSignedIn() && request.auth.uid == parentUid;
+    }
+
+    function isVerifiedOwner(parentUid) {
+      return isVerified() && request.auth.uid == parentUid;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidSubjectId(subjectId) {
+      return subjectId is string && subjectId in ['istorie', 'limba_romana'];
+    }
+
+    function isValidHex(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen && val.matches('^[a-f0-9]+$');
+    }
+
+    function parentExists(parentUid) {
+      return exists(/databases/$(database)/documents/parents/$(parentUid));
+    }
+
+    function studentExists(parentUid, studentId) {
+      return exists(/databases/$(database)/documents/parents/$(parentUid)/students/$(studentId));
+    }
+
+    // -------------------------------------------------------------------------
+    // Validation Blueprints (verbatim synced with firebase-blueprint.json)
+    // -------------------------------------------------------------------------
+    function isValidParentAccount(data, parentUid) {
+      return data.keys().hasAll(['ownerUid', 'email', 'language', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerUid', 'email', 'language', 'createdAt', 'updatedAt'])
+        && isValidId(data.ownerUid)
+        && data.ownerUid == parentUid
+        && data.ownerUid == request.auth.uid
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 254
+        && data.language is string && data.language == 'ru'
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidParentSettings(data, parentUid) {
+      return data.keys().hasAll(['ownerUid', 'testMode', 'updatedAt'])
+        && data.keys().hasOnly(['ownerUid', 'testMode', 'updatedAt'])
+        && isValidId(data.ownerUid)
+        && data.ownerUid == parentUid
+        && data.ownerUid == request.auth.uid
+        && data.testMode is bool
+        && data.updatedAt is timestamp;
+    }
+
+    function hasValidOptionalPinFields(data) {
+      let hasAnyPin = ('pinAlgorithm' in data) || ('pinSaltHex' in data) || ('pinHashHex' in data) || ('pinUpdatedAt' in data);
+      let hasAllPin = ('pinAlgorithm' in data) && ('pinSaltHex' in data) && ('pinHashHex' in data) && ('pinUpdatedAt' in data);
+      return !hasAnyPin || (
+        hasAllPin
+        && data.pinAlgorithm is string && data.pinAlgorithm == 'SHA-256'
+        && isValidHex(data.pinSaltHex, 32, 64)
+        && isValidHex(data.pinHashHex, 64, 64)
+        && data.pinUpdatedAt is timestamp
+      );
+    }
+
+    function isValidStudentProfile(data, parentUid) {
+      return data.keys().hasAll(['ownerUid', 'displayName', 'grade', 'language', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'ownerUid',
+          'displayName',
+          'grade',
+          'language',
+          'pinAlgorithm',
+          'pinSaltHex',
+          'pinHashHex',
+          'pinUpdatedAt',
+          'createdAt',
+          'updatedAt',
+          'lastActiveAt'
+        ])
+        && isValidId(data.ownerUid)
+        && data.ownerUid == parentUid
+        && data.ownerUid == request.auth.uid
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 60
+        && data.grade is int && data.grade == 6
+        && data.language is string && data.language == 'ro'
+        && hasValidOptionalPinFields(data)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp
+        && (!('lastActiveAt' in data) || data.lastActiveAt is timestamp);
+    }
+
+    function isValidSubjectProgress(data, parentUid, studentId, subjectId) {
+      return data.keys().hasAll([
+          'ownerUid',
+          'studentId',
+          'subjectId',
+          'sessionsCount',
+          'totalMinutes',
+          'quizAttemptsCount',
+          'totalCorrect',
+          'totalQuestions',
+          'unresolvedErrorsCount',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerUid',
+          'studentId',
+          'subjectId',
+          'sessionsCount',
+          'totalMinutes',
+          'quizAttemptsCount',
+          'totalCorrect',
+          'totalQuestions',
+          'unresolvedErrorsCount',
+          'updatedAt'
+        ])
+        && isValidId(data.ownerUid) && data.ownerUid == parentUid && data.ownerUid == request.auth.uid
+        && isValidId(data.studentId) && data.studentId == studentId
+        && isValidSubjectId(data.subjectId) && data.subjectId == subjectId
+        && data.sessionsCount is int && data.sessionsCount >= 0
+        && data.totalMinutes is int && data.totalMinutes >= 0
+        && data.quizAttemptsCount is int && data.quizAttemptsCount >= 0
+        && data.totalCorrect is int && data.totalCorrect >= 0
+        && data.totalQuestions is int && data.totalQuestions >= 0
+        && data.totalCorrect <= data.totalQuestions
+        && data.unresolvedErrorsCount is int && data.unresolvedErrorsCount >= 0
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidStudySession(data, parentUid, studentId) {
+      return data.keys().hasAll([
+          'ownerUid',
+          'studentId',
+          'subjectId',
+          'topicTitle',
+          'durationMinutes',
+          'kind',
+          'completedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerUid',
+          'studentId',
+          'subjectId',
+          'topicTitle',
+          'durationMinutes',
+          'kind',
+          'completedAt'
+        ])
+        && isValidId(data.ownerUid) && data.ownerUid == parentUid && data.ownerUid == request.auth.uid
+        && isValidId(data.studentId) && data.studentId == studentId
+        && isValidSubjectId(data.subjectId)
+        && data.topicTitle is string && data.topicTitle.size() >= 1 && data.topicTitle.size() <= 160
+        && data.durationMinutes is int && data.durationMinutes >= 0 && data.durationMinutes <= 600
+        && data.kind is string && data.kind in ['lesson', 'task', 'quiz', 'review']
+        && data.completedAt is timestamp;
+    }
+
+    function isValidQuizAttempt(data, parentUid, studentId) {
+      return data.keys().hasAll([
+          'ownerUid',
+          'studentId',
+          'quizId',
+          'subjectId',
+          'topicTitle',
+          'correctCount',
+          'totalQuestions',
+          'completedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerUid',
+          'studentId',
+          'quizId',
+          'subjectId',
+          'topicTitle',
+          'correctCount',
+          'totalQuestions',
+          'completedAt'
+        ])
+        && isValidId(data.ownerUid) && data.ownerUid == parentUid && data.ownerUid == request.auth.uid
+        && isValidId(data.studentId) && data.studentId == studentId
+        && isValidId(data.quizId)
+        && isValidSubjectId(data.subjectId)
+        && data.topicTitle is string && data.topicTitle.size() >= 1 && data.topicTitle.size() <= 160
+        && data.correctCount is int && data.correctCount >= 0
+        && data.totalQuestions is int && data.totalQuestions >= 1 && data.totalQuestions <= 200
+        && data.correctCount <= data.totalQuestions
+        && data.completedAt is timestamp;
+    }
+
+    function isValidErrorRecord(data, parentUid, studentId) {
+      return data.keys().hasAll([
+          'ownerUid',
+          'studentId',
+          'subjectId',
+          'topicTitle',
+          'questionSummary',
+          'category',
+          'noteRo',
+          'noteRu',
+          'resolved',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerUid',
+          'studentId',
+          'subjectId',
+          'topicTitle',
+          'questionSummary',
+          'category',
+          'noteRo',
+          'noteRu',
+          'resolved',
+          'createdAt',
+          'updatedAt'
+        ])
+        && isValidId(data.ownerUid) && data.ownerUid == parentUid && data.ownerUid == request.auth.uid
+        && isValidId(data.studentId) && data.studentId == studentId
+        && isValidSubjectId(data.subjectId)
+        && data.topicTitle is string && data.topicTitle.size() >= 1 && data.topicTitle.size() <= 160
+        && data.questionSummary is string && data.questionSummary.size() >= 1 && data.questionSummary.size() <= 300
+        && data.category is string && data.category in ['chronology', 'terminology', 'comprehension', 'carelessness', 'other']
+        && data.noteRo is string && data.noteRo.size() <= 500
+        && data.noteRu is string && data.noteRu.size() <= 500
+        && data.resolved is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidTextbook(data) {
+      return data.keys().hasAll([
+          'parentUid',
+          'subjectId',
+          'title',
+          'authors',
+          'publisher',
+          'year',
+          'grade',
+          'language',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'parentUid',
+          'subjectId',
+          'title',
+          'authors',
+          'publisher',
+          'year',
+          'grade',
+          'language',
+          'createdAt',
+          'updatedAt'
+        ])
+        && isValidId(data.parentUid) && data.parentUid == request.auth.uid
+        && isValidSubjectId(data.subjectId)
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 200
+        && data.authors is string && data.authors.size() <= 200
+        && data.publisher is string && data.publisher.size() <= 160
+        && data.year is int && data.year >= 1990 && data.year <= 2100
+        && data.grade is int && data.grade == 6
+        && data.language is string && data.language == 'ro'
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidTextbookChunk(data) {
+      return data.keys().hasAll([
+          'parentUid',
+          'textbookId',
+          'chapter',
+          'topic',
+          'page',
+          'text',
+          'wordCount',
+          'chunkIndex',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'parentUid',
+          'textbookId',
+          'chapter',
+          'topic',
+          'page',
+          'text',
+          'wordCount',
+          'chunkIndex',
+          'needsReview',
+          'createdAt',
+          'updatedAt'
+        ])
+        && isValidId(data.parentUid) && data.parentUid == request.auth.uid
+        && isValidId(data.textbookId)
+        && data.chapter is string && data.chapter.size() <= 200
+        && data.topic is string && data.topic.size() <= 200
+        && data.page is int && data.page >= 1 && data.page <= 2000
+        && data.text is string && data.text.size() >= 1 && data.text.size() <= 12000
+        && data.wordCount is int && data.wordCount >= 1 && data.wordCount <= 2500
+        && data.chunkIndex is int && data.chunkIndex >= 0 && data.chunkIndex <= 5000
+        && (!('needsReview' in data) || data.needsReview is bool)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function ownsTextbook(textbookId) {
+      return exists(/databases/$(database)/documents/textbooks/$(textbookId))
+        && get(/databases/$(database)/documents/textbooks/$(textbookId)).data.parentUid == request.auth.uid;
+    }
+
+    // -------------------------------------------------------------------------
+    // Parent Root Account (PII isolated to owner)
+    // -------------------------------------------------------------------------
+    match /parents/{parentUid} {
+      allow get: if isValidId(parentUid) && isOwner(parentUid);
+      allow list: if false;
+
+      allow create: if isVerifiedOwner(parentUid)
+        && isValidId(parentUid)
+        && isValidParentAccount(incoming(), parentUid)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedOwner(parentUid)
+        && isValidId(parentUid)
+        && isValidParentAccount(incoming(), parentUid)
+        && incoming().ownerUid == existing().ownerUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['email', 'updatedAt']);
+
+      allow delete: if isVerifiedOwner(parentUid) && isValidId(parentUid);
+
+      // -----------------------------------------------------------------------
+      // Parent Settings (e.g., hidden testMode flag)
+      // -----------------------------------------------------------------------
+      match /settings/{settingId} {
+        allow get: if isValidId(parentUid) && isValidId(settingId) && isOwner(parentUid);
+        allow list: if isOwner(parentUid) && existing().ownerUid == request.auth.uid;
+
+        allow create: if isVerifiedOwner(parentUid)
+          && isValidId(parentUid)
+          && isValidId(settingId)
+          && settingId == 'app'
+          && isValidParentSettings(incoming(), parentUid)
+          && incoming().updatedAt == request.time
+          && parentExists(parentUid);
+
+        allow update: if isVerifiedOwner(parentUid)
+          && isValidId(parentUid)
+          && isValidId(settingId)
+          && isValidParentSettings(incoming(), parentUid)
+          && incoming().ownerUid == existing().ownerUid
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['testMode', 'updatedAt']);
+
+        allow delete: if isVerifiedOwner(parentUid) && isValidId(parentUid) && isValidId(settingId);
+      }
+
+      // -----------------------------------------------------------------------
+      // Child Profiles (salted SHA-256 PIN hash only, never plaintext)
+      // -----------------------------------------------------------------------
+      match /students/{studentId} {
+        allow get: if isValidId(parentUid) && isValidId(studentId) && isOwner(parentUid);
+        allow list: if isOwner(parentUid) && existing().ownerUid == request.auth.uid;
+
+        allow create: if isVerifiedOwner(parentUid)
+          && isValidId(parentUid)
+          && isValidId(studentId)
+          && isValidStudentProfile(incoming(), parentUid)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && parentExists(parentUid);
+
+        allow update: if isVerifiedOwner(parentUid)
+          && isValidId(parentUid)
+          && isValidId(studentId)
+          && isValidStudentProfile(incoming(), parentUid)
+          && incoming().ownerUid == existing().ownerUid
+          && incoming().createdAt == existing().createdAt
+          && incoming().grade == existing().grade
+          && incoming().language == existing().language
+          && incoming().updatedAt == request.time
+          && (
+            // Action: Rename profile
+            incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'updatedAt'])
+            // Action: Set, rotate, or clear hashed PIN
+            || incoming().diff(existing()).affectedKeys().hasOnly([
+              'pinAlgorithm',
+              'pinSaltHex',
+              'pinHashHex',
+              'pinUpdatedAt',
+              'updatedAt'
+            ])
+            // Action: Touch last activity timestamp
+            || incoming().diff(existing()).affectedKeys().hasOnly(['lastActiveAt', 'updatedAt'])
+          );
+
+        allow delete: if isVerifiedOwner(parentUid) && isValidId(parentUid) && isValidId(studentId);
+
+        // ---------------------------------------------------------------------
+        // Subject Progress Rollups (1 compact doc per subject)
+        // ---------------------------------------------------------------------
+        match /progress/{subjectId} {
+          allow get: if isValidId(parentUid) && isValidId(studentId) && isValidSubjectId(subjectId) && isOwner(parentUid);
+          allow list: if isOwner(parentUid) && existing().ownerUid == request.auth.uid;
+
+          allow create: if isVerifiedOwner(parentUid)
+            && isValidId(parentUid)
+            && isValidId(studentId)
+            && isValidSubjectId(subjectId)
+            && isValidSubjectProgress(incoming(), parentUid, studentId, subjectId)
+            && incoming().updatedAt == request.time
+            && studentExists(parentUid, studentId);
+
+          allow update: if isVerifiedOwner(parentUid)
+            && isValidId(parentUid)
+            && isValidId(studentId)
+            && isValidSubjectId(subjectId)
+            && isValidSubjectProgress(incoming(), parentUid, studentId, subjectId)
+            && incoming().ownerUid == existing().ownerUid
+            && incoming().studentId == existing().studentId
+            && incoming().subjectId == existing().subjectId
+            && incoming().updatedAt == request.time
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'sessionsCount',
+              'totalMinutes',
+              'quizAttemptsCount',
+              'totalCorrect',
+              'totalQuestions',
+              'unresolvedErrorsCount',
+              'updatedAt'
+            ]);
+
+          allow delete: if isVerifiedOwner(parentUid) && isValidId(parentUid) && isValidId(studentId) && isValidSubjectId(subjectId);
+        }
+
+        // ---------------------------------------------------------------------
+        // Study Sessions History
+        // ---------------------------------------------------------------------
+        match /sessions/{sessionId} {
+          allow get: if isValidId(parentUid) && isValidId(studentId) && isValidId(sessionId) && isOwner(parentUid);
+          allow list: if isOwner(parentUid) && existing().ownerUid == request.auth.uid;
+
+          allow create: if isVerifiedOwner(parentUid)
+            && isValidId(parentUid)
+            && isValidId(studentId)
+            && isValidId(sessionId)
+            && isValidStudySession(incoming(), parentUid, studentId)
+            && incoming().completedAt == request.time
+            && studentExists(parentUid, studentId);
+
+          allow update: if false;
+          allow delete: if isVerifiedOwner(parentUid) && isValidId(parentUid) && isValidId(studentId) && isValidId(sessionId);
+        }
+
+        // ---------------------------------------------------------------------
+        // Quiz Attempts
+        // ---------------------------------------------------------------------
+        match /quizAttempts/{attemptId} {
+          allow get: if isValidId(parentUid) && isValidId(studentId) && isValidId(attemptId) && isOwner(parentUid);
+          allow list: if isOwner(parentUid) && existing().ownerUid == request.auth.uid;
+
+          allow create: if isVerifiedOwner(parentUid)
+            && isValidId(parentUid)
+            && isValidId(studentId)
+            && isValidId(attemptId)
+            && isValidQuizAttempt(incoming(), parentUid, studentId)
+            && incoming().completedAt == request.time
+            && studentExists(parentUid, studentId);
+
+          allow update: if false;
+          allow delete: if isVerifiedOwner(parentUid) && isValidId(parentUid) && isValidId(studentId) && isValidId(attemptId);
+        }
+
+        // ---------------------------------------------------------------------
+        // Error Records (bilingual noteRo / noteRu)
+        // ---------------------------------------------------------------------
+        match /errors/{errorId} {
+          allow get: if isValidId(parentUid) && isValidId(studentId) && isValidId(errorId) && isOwner(parentUid);
+          allow list: if isOwner(parentUid) && existing().ownerUid == request.auth.uid;
+
+          allow create: if isVerifiedOwner(parentUid)
+            && isValidId(parentUid)
+            && isValidId(studentId)
+            && isValidId(errorId)
+            && isValidErrorRecord(incoming(), parentUid, studentId)
+            && incoming().createdAt == request.time
+            && incoming().updatedAt == request.time
+            && studentExists(parentUid, studentId);
+
+          allow update: if isVerifiedOwner(parentUid)
+            && isValidId(parentUid)
+            && isValidId(studentId)
+            && isValidId(errorId)
+            && isValidErrorRecord(incoming(), parentUid, studentId)
+            && incoming().ownerUid == existing().ownerUid
+            && incoming().studentId == existing().studentId
+            && incoming().subjectId == existing().subjectId
+            && incoming().createdAt == existing().createdAt
+            && incoming().updatedAt == request.time
+            && (
+              // Action: Toggle resolved state
+              incoming().diff(existing()).affectedKeys().hasOnly(['resolved', 'updatedAt'])
+              // Action: Update bilingual notes
+              || incoming().diff(existing()).affectedKeys().hasOnly(['noteRo', 'noteRu', 'updatedAt'])
+            );
+
+          allow delete: if isVerifiedOwner(parentUid) && isValidId(parentUid) && isValidId(studentId) && isValidId(errorId);
+        }
+      }
+    }
+
+    // -------------------------------------------------------------------------
+    // Textbooks (parent-owned metadata only; no PDF binaries stored)
+    // -------------------------------------------------------------------------
+    match /textbooks/{textbookId} {
+      allow get: if isValidId(textbookId) && isSignedIn() && existing().parentUid == request.auth.uid;
+      allow list: if isSignedIn() && existing().parentUid == request.auth.uid;
+
+      allow create: if isVerified()
+        && isValidId(textbookId)
+        && isValidTextbook(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerified()
+        && isValidId(textbookId)
+        && isValidTextbook(incoming())
+        && existing().parentUid == request.auth.uid
+        && incoming().parentUid == existing().parentUid
+        && incoming().subjectId == existing().subjectId
+        && incoming().grade == existing().grade
+        && incoming().language == existing().language
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'title',
+          'authors',
+          'publisher',
+          'year',
+          'updatedAt'
+        ]);
+
+      allow delete: if isVerified()
+        && isValidId(textbookId)
+        && existing().parentUid == request.auth.uid;
+    }
+
+    // -------------------------------------------------------------------------
+    // Textbook Chunks (~300-500 words text fragments, Master Gate on textbook)
+    // -------------------------------------------------------------------------
+    match /textbookChunks/{chunkId} {
+      allow get: if isValidId(chunkId) && isSignedIn() && existing().parentUid == request.auth.uid;
+      allow list: if isSignedIn() && existing().parentUid == request.auth.uid;
+
+      allow create: if isVerified()
+        && isValidId(chunkId)
+        && isValidTextbookChunk(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && ownsTextbook(incoming().textbookId);
+
+      allow update: if isVerified()
+        && isValidId(chunkId)
+        && isValidTextbookChunk(incoming())
+        && existing().parentUid == request.auth.uid
+        && incoming().parentUid == existing().parentUid
+        && incoming().textbookId == existing().textbookId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'chapter',
+          'topic',
+          'page',
+          'text',
+          'wordCount',
+          'chunkIndex',
+          'needsReview',
+          'updatedAt'
+        ]);
+
+      allow delete: if isVerified()
+        && isValidId(chunkId)
+        && existing().parentUid == request.auth.uid;
+    }
+  }
+}

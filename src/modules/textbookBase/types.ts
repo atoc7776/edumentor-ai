@@ -1,0 +1,123 @@
+import type { GradeLevel, StudentLanguage, SubjectId, SubjectStatus } from '@/src/shared/types';
+
+export interface SubjectDefinition {
+  id: SubjectId;
+  grade: GradeLevel;
+  titleRo: string;
+  shortTitleRo: string;
+  titleRu: string;
+  descriptionRo: string;
+  descriptionRu: string;
+  status: SubjectStatus;
+  statusLabelRo: string;
+  statusLabelRu: string;
+}
+
+export interface TextbookUnit {
+  id: string;
+  subjectId: SubjectId;
+  order: number;
+  title: string;
+  sourceNote: string;
+  createdAt: string;
+}
+
+export interface LessonEntry {
+  id: string;
+  subjectId: SubjectId;
+  unitId: string;
+  order: number;
+  title: string;
+  summary: string;
+  pageRef: string | null;
+  createdAt: string;
+}
+
+export interface TextbookRecord {
+  id: string;
+  parentUid: string;
+  subjectId: SubjectId;
+  title: string;
+  authors: string;
+  publisher: string;
+  year: number;
+  grade: GradeLevel;
+  language: StudentLanguage;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface TextbookMetadataInput {
+  subjectId: SubjectId;
+  title: string;
+  authors: string;
+  publisher: string;
+  year: number;
+}
+
+export interface TextbookChunkRecord {
+  id: string;
+  parentUid: string;
+  textbookId: string;
+  chapter: string;
+  topic: string;
+  page: number;
+  text: string;
+  wordCount: number;
+  chunkIndex: number;
+  /** Флаг проверки качества (true для подозрительных фрагментов, требующих ручной вычитки). */
+  needsReview?: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ChunkDraft {
+  chapter: string;
+  topic: string;
+  page: number;
+  text: string;
+  wordCount: number;
+  chunkIndex: number;
+  /** Сохраняется в Firestore как needsReview: boolean. */
+  needsReview?: boolean;
+  /** Служебные поля предпросмотра (не записываются в Firestore). */
+  brokenGlyphCount?: number;
+  sourceBrokenGlyphCount?: number;
+  multiColumnDetected?: boolean;
+  reviewReasons?: string[];
+}
+
+export interface ExtractedPdfPage {
+  pageNumber: number;
+  text: string;
+  /** Количество служебных квадратов/буллитов и символов замены до чистки. */
+  rawBrokenGlyphCount?: number;
+  /** Количество символов замены (\uFFFD / PUA) до чистки — сигнал проблемной кодировки PDF. */
+  rawReplacementGlyphCount?: number;
+  /** Обнаружена многоколоночная вёрстка на странице. */
+  multiColumnDetected?: boolean;
+}
+
+export type PdfExtractionResult =
+  | {
+      status: 'ok';
+      totalPages: number;
+      extractedPages: ExtractedPdfPage[];
+      totalWords: number;
+      emptyPageNumbers: number[];
+    }
+  | {
+      status: 'no_text_layer';
+      totalPages: number;
+      message: string;
+    }
+  | {
+      status: 'invalid_file';
+      message: string;
+    };
+
+export interface ChunkSearchHit {
+  chunk: TextbookChunkRecord;
+  score: number;
+  matchedTerms: string[];
+}

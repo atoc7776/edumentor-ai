@@ -1,0 +1,727 @@
+import 'dotenv/config';
+import path from 'node:path';
+import fs from 'node:fs';
+import express, { type Request, type Response } from 'express';
+import { GoogleGenAI } from '@google/genai';
+
+type SubjectId = 'istorie' | 'limba_romana';
+type ErrorCategory = 'chronology' | 'terminology' | 'comprehension' | 'carelessness' | 'other';
+type QuizQuestionType = 'multiple_choice' | 'true_false' | 'short_answer';
+
+interface InputChunk {
+  id: string;
+  chapter: string;
+  topic: string;
+  page: number;
+  text: string;
+}
+
+interface CleanSourceRef {
+  chapter: string;
+  topic: string;
+  page: number;
+}
+
+const PORT = 3000;
+const MODEL_NAME = 'gemini-helium';
+const MAX_CHUNKS_PER_REQUEST = 6;
+const MAX_CHUNK_TEXT_LENGTH = 9000;
+const MAX_QUESTION_LENGTH = 600;
+const BROKEN_GLYPH_RE = /[\uFFFD\u25A0-\u25FF\uE000-\uF8FF]/g;
+const QUESTION_GARBAGE_RE = /\?(?:\s*\?){2,}/;
+
+const SUBJECT_LABELS: Record<SubjectId, { ro: string; ru: string }> = {
+  istorie: { ro: 'Istorie (clasa a VI-a)', ru: 'История (6 класс)' },
+  limba_romana: {
+    ro: 'Limba și literatura română (clasa a VI-a)',
+    ru: 'Румынский язык и литература (6 класс)',
+  },
+};
+
+function getAiClient(): GoogleGenAI | null {
+  const apiKey = process.env.GEMINI_API_KEY?.trim();
+  if (!apiKey || apiKey === 'MY_GEMINI_API_KEY') return null;
+  return new GoogleGenAI({
+    apiKey,
+    httpOptions: {
+      headers: {
+        'User-Agent': 'aistudio-build',
+      },
+    },
+  });
+}
+
+function isSubjectId(value: unknown): value is SubjectId {
+  return value === 'istorie' || value === 'limba_romana';
+}
+
+function sanitizeOutputText(value: unknown, maxLen: number): string {
+  if (typeof value !== 'string') return '';
+  return value
+    .replace(BROKEN_GLYPH_RE, '')
+    .replace(/\u015F/g, 'ș')
+    .replace(/\u015E/g, 'Ș')
+    .replace(/\u0163/g, 'ț')
+    .replace(/\u0162/g, 'Ț')
+    .trim()
+    .slice(0, maxLen);
+}
+
+function hasBrokenGlyphs(text: string): boolean {
+  BROKEN_GLYPH_RE.lastIndex = 0;
+  return BROKEN_GLYPH_RE.test(text) || QUESTION_GARBAGE_RE.test(text);
+}
+
+function sanitizeIncomingChunks(raw: unknown): InputChunk[] {
+  if (!Array.isArray(raw)) return [];
+  const cleaned: InputChunk[] = [];
+
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue;
+    const candidate = item as Record<string, unknown>;
+    if (candidate.needsReview === true) continue;
+
+    const text = typeof candidate.text === 'string' ? candidate.text.trim() : '';
+    if (text.length < 30 || hasBrokenGlyphs(text)) continue;
+
+    const id =
+      typeof candidate.id === 'string' && /^[a-zA-Z0-9_-]{1,128}$/.test(candidate.id)
+        ? candidate.id
+        : `chunk_${cleaned.length + 1}`;
+    const chapter =
+      typeof candidate.chapter === 'string' ? candidate.chapter.trim().slice(0, 200) : '';
+    const topic = typeof candidate.topic === 'string' ? candidate.topic.trim().slice(0, 200) : '';
+    const rawPage = Number(candidate.page);
+    const page = Number.isFinite(rawPage) ? Math.max(1, Math.min(2000, Math.round(rawPage))) : 1;
+
+    cleaned.push({
+      id,
+      chapter,
+      topic,
+      page,
+      text: text.slice(0, MAX_CHUNK_TEXT_LENGTH),
+    });
+
+    if (cleaned.length >= MAX_CHUNKS_PER_REQUEST) break;
+  }
+
+  return cleaned;
+}
+
+function formatChunksForPrompt(chunks: InputChunk[]): string {
+  return chunks
+    .map((chunk, idx) => {
+      const header = [
+        `Fragment ${idx + 1}`,
+        chunk.chapter ? `Capitol: ${chunk.chapter}` : null,
+        chunk.topic ? `Tema: ${chunk.topic}` : null,
+        `Pagina: ${chunk.page}`,
+      ]
+        .filter(Boolean)
+        .join(' | ');
+      return `[${header}]\n${chunk.text}`;
+    })
+    .join('\n\n---\n\n');
+}
+
+function buildNotInBaseResponse(subjectId: SubjectId, reasonRu: string) {
+  return {
+    answerRo: `În baza de manuale încărcată pentru ${SUBJECT_LABELS[subjectId].ro} nu există încă fragmente relevante și curate pentru această întrebare. Nu pot inventa informații care lipsesc din manual. Încearcă să reformulezi întrebarea sau roagă părintele să adauge tema în baza de manuale.`,
+    sources: [] as CleanSourceRef[],
+    notInBase: true,
+    noteRu: reasonRu,
+  };
+}
+
+function extractHttpStatusAndMessage(error: unknown): { status: number; message: string; code: string } {
+  const errObj = error as { status?: number; code?: string | number; message?: string } | null;
+  const rawMessage = errObj?.message ?? '';
+  const statusCandidate = Number(errObj?.status ?? errObj?.code);
+
+  if (statusCandidate === 429 || rawMessage.toLowerCase().includes('quota') || rawMessage.includes('429')) {
+    return {
+      status: 429,
+      code: 'RATE_LIMITED',
+      message: 'Serviciul AI este temporar ocupat. Te rugăm să încerci din nou peste câteva secunde.',
+    };
+  }
+  if (statusCandidate === 401 || statusCandidate === 403 || rawMessage.toLowerCase().includes('api key')) {
+    return {
+      status: 503,
+      code: 'AI_AUTH_ERROR',
+      message: 'Cheia AI de pe server nu este configurată corect.',
+    };
+  }
+  return {
+    status: 502,
+    code: 'AI_UPSTREAM_ERROR',
+    message: 'Nu s-a putut genera răspunsul AI în acest moment. Încearcă din nou.',
+  };
+}
+
+function buildTutorSystemInstruction(subjectId: SubjectId): string {
+  const subjectGuidance =
+    subjectId === 'istorie'
+      ? 'Pentru Istorie (clasa a VI-a): explică clar, calm și pe înțelesul unui elev de 11–12 ani, sprijinindu-te strict pe datele, evenimentele, personalitățile și termenii din fragmentele oferite. Nu adăuga date sau evenimente externe neprezente în text.'
+      : 'Pentru Limba și literatura română (clasa a VI-a): păstrează cu grijă toate diacriticele românești (ă, â, î, ș, ț). Ajută elevul să înțeleagă textul și să formuleze răspunsuri clare, folosind strict fragmentele oferite.';
+
+  return [
+    'Ești EduMentor AI, un meditator calm și răbdător pentru elevi de clasa a VI-a (10–12 ani).',
+    'Reguli obligatorii:',
+    '1. Răspunde STRICT pe baza fragmentelor din manual furnizate în mesajul utilizatorului.',
+    '2. Dacă fragmentele NU conțin răspunsul la întrebare, setează notInBase=true, sources=[] și scrie sincer în română că această informație nu apare încă în fragmentele încărcate din manual. Nu inventa niciodată fapte din manual.',
+    '3. Răspunsul pentru elev (answerRo) trebuie să fie exclusiv în limba română, clar, politicos, potrivit vârstei (fără ton infantil).',
+    '4. Nu include simboluri defecte (■, □, ) sau texte trunchiate.',
+    `5. ${subjectGuidance}`,
+    '6. În sources, citează exact capitolul, tema și pagina fragmentelor folosite.',
+    '7. În noteRu, scrie o notă scurtă (1–2 propoziții) în limba rusă pentru părinte/dezvoltator (aceasta va fi afișată doar în modul de verificare).',
+  ].join('\n');
+}
+
+function buildQuizSystemInstruction(subjectId: SubjectId, questionCount: number): string {
+  const shortAnswerTarget = questionCount >= 7 ? '2' : '1–2';
+  const subjectGuidance =
+    subjectId === 'istorie'
+      ? 'Folosește categorii potrivite: chronology (date/ordine), terminology (concepte), comprehension (cauze/fapte) sau carelessness.'
+      : 'Păstrează impecabil diacriticele românești (ă, â, î, ș, ț, Ă, Â, Î, Ș, Ț). Folosește categorii potrivite: comprehension (înțelegerea textului), terminology (vocabular/noțiuni literare) sau carelessness.';
+
+  return [
+    `Generează până la ${questionCount} întrebări scurte și DISTINCTE de verificare pentru un elev de clasa a VI-a (10–12 ani), strict din fragmentele de manual furnizate.`,
+    'Reguli obligatorii:',
+    '1. Fiecare întrebare, opțiune, răspuns corect și explicație trebuie să se bazeze 100% pe faptele existente în fragmentele primite. Nu inventa niciodată date, nume, citate sau concepte externe.',
+    `2. Păstrează echilibrul tipurilor de întrebări pentru testul cerut (${questionCount} întrebări):`,
+    '   - multiple_choice (4 opțiuni clare, un singur răspuns corect) — aproximativ jumătate sau puțin peste jumătate din întrebări;',
+    '   - true_false (afirmație clară de evaluat cu Adevărat/Fals) — restul întrebărilor închise;',
+    `   - short_answer — exact ${shortAnswerTarget} întrebări scurte deschise (răspuns de 1–5 cuvinte, un an sau o idee-cheie), cu expectedAnswer, acceptedKeywords (2–5 cuvinte-cheie exacte din text) și minKeywordsRequired (1 sau 2) pentru verificare deterministă în cod.`,
+    '3. INTERZIS dublurile: fiecare întrebare trebuie să verifice un fapt sau un concept diferit (nu reformula aceeași întrebare în două feluri).',
+    `4. Dacă fragmentele primite NU conțin suficiente fapte distincte pentru ${questionCount} întrebări (fără să inventezi sau să repeți), generează numărul maxim posibil de întrebări corecte (de preferat cel puțin 5 dacă textul permite), setează insufficientMaterial=true și scrie un avertisment scurt: materialNoteRo (română, pentru elev) și materialNoteRu (rusă, pentru părinte). Dacă materialul este suficient și ai generat exact ${questionCount} întrebări distincte, setează insufficientMaterial=false și lasă notele goale.`,
+    '5. Limba întrebărilor, opțiunilor și explanationRo este STRICT română, cu diacritice corecte (ă, â, î, ș, ț). explanationRu este 1 propoziție scurtă în rusă pentru părinte/test.',
+    '6. Nu folosi simboluri defecte (■, □, ).',
+    `7. ${subjectGuidance}`,
+    '8. Completează sourcePage cu numărul exact al paginii din fragmentul folosit și topicTitle cu tema fragmentului.',
+  ].join('\n');
+}
+
+function parseJsonSafe(raw: string | undefined): Record<string, unknown> | null {
+  if (!raw || typeof raw !== 'string') return null;
+  const trimmed = raw.trim();
+  try {
+    return JSON.parse(trimmed) as Record<string, unknown>;
+  } catch {
+    const start = trimmed.indexOf('{');
+    const end = trimmed.lastIndexOf('}');
+    if (start !== -1 && end > start) {
+      try {
+        return JSON.parse(trimmed.slice(start, end + 1)) as Record<string, unknown>;
+      } catch {
+        return null;
+      }
+    }
+    return null;
+  }
+}
+
+const VALID_ERROR_CATEGORIES: ErrorCategory[] = [
+  'chronology',
+  'terminology',
+  'comprehension',
+  'carelessness',
+  'other',
+];
+
+function sanitizeCategory(value: unknown): ErrorCategory {
+  if (typeof value === 'string' && VALID_ERROR_CATEGORIES.includes(value as ErrorCategory)) {
+    return value as ErrorCategory;
+  }
+  return 'comprehension';
+}
+
+function normalizePromptForDedup(prompt: string): string {
+  return prompt
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/ș/g, 's')
+    .replace(/ş/g, 's')
+    .replace(/ț/g, 't')
+    .replace(/ţ/g, 't')
+    .replace(/[^\p{L}\p{N}\s]+/gu, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function isDuplicatePrompt(candidateNorm: string, seenNorms: string[]): boolean {
+  if (!candidateNorm) return true;
+  if (seenNorms.includes(candidateNorm)) return true;
+
+  const candidateWords = new Set(candidateNorm.split(' ').filter((w) => w.length >= 4));
+  if (candidateWords.size < 3) return false;
+
+  for (const prev of seenNorms) {
+    const prevWords = new Set(prev.split(' ').filter((w) => w.length >= 4));
+    if (prevWords.size < 3) continue;
+    let overlap = 0;
+    for (const word of candidateWords) {
+      if (prevWords.has(word)) overlap += 1;
+    }
+    const minSize = Math.min(candidateWords.size, prevWords.size);
+    if (minSize >= 3 && overlap / minSize >= 0.85) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function sanitizeQuizQuestions(
+  rawQuestions: unknown,
+  chunks: InputChunk[],
+  fallbackTopic: string,
+  maxQuestions: number,
+) {
+  if (!Array.isArray(rawQuestions)) return [];
+  const validPages = new Set(chunks.map((c) => c.page));
+  const defaultPage = chunks[0]?.page ?? 1;
+  const result = [];
+  const seenPrompts: string[] = [];
+
+  for (let i = 0; i < rawQuestions.length && result.length < maxQuestions; i += 1) {
+    const item = rawQuestions[i] as Record<string, unknown> | null;
+    if (!item || typeof item !== 'object') continue;
+
+    const rawType = item.type;
+    const type: QuizQuestionType =
+      rawType === 'multiple_choice' || rawType === 'true_false' || rawType === 'short_answer'
+        ? rawType
+        : 'multiple_choice';
+
+    const prompt = sanitizeOutputText(item.prompt, 400);
+    if (prompt.length < 8) continue;
+
+    const promptKey = normalizePromptForDedup(prompt);
+    if (isDuplicatePrompt(promptKey, seenPrompts)) continue;
+
+    const topicTitle = sanitizeOutputText(item.topicTitle, 160) || fallbackTopic;
+    const rawPage = Number(item.sourcePage);
+    const sourcePage = Number.isFinite(rawPage) && validPages.has(Math.round(rawPage))
+      ? Math.round(rawPage)
+      : defaultPage;
+    const explanationRo =
+      sanitizeOutputText(item.explanationRo, 450) || 'Verifică din nou fragmentul din manual.';
+    const explanationRu =
+      sanitizeOutputText(item.explanationRu, 450) || 'Проверьте соответствующий фрагмент учебника.';
+    const category = sanitizeCategory(item.category);
+    const id = `q_${i + 1}_${Date.now().toString(36)}`;
+
+    if (type === 'multiple_choice') {
+      const options = Array.isArray(item.options)
+        ? item.options
+            .map((opt) => sanitizeOutputText(opt, 180))
+            .filter((opt) => opt.length > 0)
+            .slice(0, 4)
+        : [];
+      if (options.length < 2) continue;
+      const rawIdx = Number(item.correctOptionIndex);
+      const correctOptionIndex =
+        Number.isInteger(rawIdx) && rawIdx >= 0 && rawIdx < options.length ? rawIdx : 0;
+
+      result.push({
+        id,
+        type,
+        prompt,
+        options,
+        correctOptionIndex,
+        explanation: explanationRo,
+        explanationRu,
+        topicTitle,
+        category,
+        sourcePage,
+      });
+      seenPrompts.push(promptKey);
+    } else if (type === 'true_false') {
+      const correctBoolean = Boolean(item.correctBoolean);
+      result.push({
+        id,
+        type,
+        prompt,
+        options: ['Adevărat', 'Fals'],
+        correctOptionIndex: correctBoolean ? 0 : 1,
+        correctBoolean,
+        explanation: explanationRo,
+        explanationRu,
+        topicTitle,
+        category,
+        sourcePage,
+      });
+      seenPrompts.push(promptKey);
+    } else {
+      const expectedAnswer = sanitizeOutputText(item.expectedAnswer, 160);
+      const keywords = Array.isArray(item.acceptedKeywords)
+        ? item.acceptedKeywords
+            .map((k) => sanitizeOutputText(k, 80))
+            .filter((k) => k.length >= 2)
+            .slice(0, 6)
+        : [];
+      if (!expectedAnswer && keywords.length === 0) continue;
+      const safeKeywords = keywords.length > 0 ? keywords : [expectedAnswer];
+      const rawMin = Number(item.minKeywordsRequired);
+      const minKeywordsRequired = Number.isFinite(rawMin)
+        ? Math.max(1, Math.min(safeKeywords.length, Math.round(rawMin)))
+        : 1;
+
+      result.push({
+        id,
+        type,
+        prompt,
+        options: [],
+        correctOptionIndex: 0,
+        expectedAnswer: expectedAnswer || safeKeywords[0],
+        acceptedKeywords: safeKeywords,
+        minKeywordsRequired,
+        explanation: explanationRo,
+        explanationRu,
+        topicTitle,
+        category,
+        sourcePage,
+      });
+      seenPrompts.push(promptKey);
+    }
+  }
+
+  return result;
+}
+
+async function startServer() {
+  const app = express();
+  app.disable('x-powered-by');
+  app.use(express.json({ limit: '1mb' }));
+
+  app.post('/api/tutor/ask', async (req: Request, res: Response) => {
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const subjectId = body.subjectId;
+    const question =
+      typeof body.question === 'string' ? body.question.trim().slice(0, MAX_QUESTION_LENGTH) : '';
+    const testMode = Boolean(body.testMode);
+
+    if (!isSubjectId(subjectId)) {
+      res.status(400).json({ error: 'Materia selectată este invalidă.', code: 'INVALID_SUBJECT' });
+      return;
+    }
+    if (question.length < 2) {
+      res.status(400).json({ error: 'Scrie o întrebare mai clară.', code: 'INVALID_QUESTION' });
+      return;
+    }
+
+    const cleanChunks = sanitizeIncomingChunks(body.chunks);
+    if (cleanChunks.length === 0) {
+      res.json(
+        buildNotInBaseResponse(
+          subjectId,
+          'Нет чистых фрагментов учебника по теме — ответ сформирован без обращения к Gemini.',
+        ),
+      );
+      return;
+    }
+
+    const ai = getAiClient();
+    if (!ai) {
+      res.status(503).json({
+        error: 'Cheia GEMINI_API_KEY nu este configurată pe server.',
+        code: 'MISSING_API_KEY',
+      });
+      return;
+    }
+
+    const contextBlock = formatChunksForPrompt(cleanChunks);
+
+    try {
+      const interaction = await ai.interactions.create({
+        model: MODEL_NAME,
+        system_instruction: buildTutorSystemInstruction(subjectId),
+        input: [
+          `Materie: ${SUBJECT_LABELS[subjectId].ro}`,
+          `Întrebarea elevului: ${question}`,
+          '',
+          'Fragmente curate din manual (singura sursă permisă):',
+          contextBlock,
+        ].join('\n'),
+        generation_config: {
+          thinking_level: 'low',
+        },
+        response_format: {
+          type: 'text',
+          mime_type: 'application/json',
+          schema: {
+            type: 'object',
+            properties: {
+              answerRo: { type: 'string' },
+              notInBase: { type: 'boolean' },
+              sources: {
+                type: 'array',
+                items: {
+                  type: 'object',
+                  properties: {
+                    chapter: { type: 'string' },
+                    topic: { type: 'string' },
+                    page: { type: 'integer' },
+                  },
+                  required: ['chapter', 'topic', 'page'],
+                },
+              },
+              noteRu: { type: 'string' },
+            },
+            required: ['answerRo', 'notInBase', 'sources', 'noteRu'],
+          },
+        },
+        store: false,
+      });
+
+      const parsed = parseJsonSafe(interaction.output_text);
+      if (!parsed) {
+        res.status(502).json({
+          error: 'Răspunsul AI nu a putut fi interpretat. Încearcă din nou.',
+          code: 'INVALID_AI_JSON',
+        });
+        return;
+      }
+
+      const notInBase = Boolean(parsed.notInBase);
+      const answerRo = sanitizeOutputText(parsed.answerRo, 3500);
+      if (!answerRo) {
+        res.status(502).json({
+          error: 'Răspunsul AI a fost gol. Încearcă din nou.',
+          code: 'EMPTY_AI_RESPONSE',
+        });
+        return;
+      }
+
+      const validPages = new Set(cleanChunks.map((c) => c.page));
+      const sources: CleanSourceRef[] = [];
+      if (!notInBase && Array.isArray(parsed.sources)) {
+        for (const s of parsed.sources) {
+          if (!s || typeof s !== 'object') continue;
+          const src = s as Record<string, unknown>;
+          const pageNum = Math.round(Number(src.page));
+          if (!Number.isFinite(pageNum) || !validPages.has(pageNum)) continue;
+          sources.push({
+            chapter: sanitizeOutputText(src.chapter, 200),
+            topic: sanitizeOutputText(src.topic, 200),
+            page: pageNum,
+          });
+        }
+      }
+
+      const finalSources =
+        !notInBase && sources.length === 0
+          ? cleanChunks.slice(0, 2).map((chunk) => ({
+              chapter: chunk.chapter,
+              topic: chunk.topic,
+              page: chunk.page,
+            }))
+          : sources.slice(0, 4);
+
+      const noteRu = testMode ? sanitizeOutputText(parsed.noteRu, 500) : '';
+
+      res.json({
+        answerRo,
+        notInBase,
+        sources: finalSources,
+        noteRu: noteRu || undefined,
+      });
+    } catch (error) {
+      const mapped = extractHttpStatusAndMessage(error);
+      res.status(mapped.status).json({ error: mapped.message, code: mapped.code });
+    }
+  });
+
+  app.post('/api/quiz/generate', async (req: Request, res: Response) => {
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const subjectId = body.subjectId;
+    const rawCount = Number(body.questionCount);
+    const questionCount = Number.isFinite(rawCount)
+      ? Math.max(5, Math.min(10, Math.round(rawCount)))
+      : 7;
+
+    if (!isSubjectId(subjectId)) {
+      res.status(400).json({ error: 'Materia selectată este invalidă.', code: 'INVALID_SUBJECT' });
+      return;
+    }
+
+    const cleanChunks = sanitizeIncomingChunks(body.chunks);
+    if (cleanChunks.length === 0) {
+      res.status(400).json({
+        error: 'Nu există fragmente curate selectate pentru a genera testul.',
+        code: 'NO_CLEAN_CHUNKS',
+      });
+      return;
+    }
+
+    const ai = getAiClient();
+    if (!ai) {
+      res.status(503).json({
+        error: 'Cheia GEMINI_API_KEY nu este configurată pe server.',
+        code: 'MISSING_API_KEY',
+      });
+      return;
+    }
+
+    const fallbackTopic =
+      (typeof body.topicTitle === 'string' && body.topicTitle.trim().slice(0, 160)) ||
+      cleanChunks[0].topic ||
+      cleanChunks[0].chapter ||
+      SUBJECT_LABELS[subjectId].ro;
+
+    const contextBlock = formatChunksForPrompt(cleanChunks);
+
+    try {
+      const interaction = await ai.interactions.create({
+        model: MODEL_NAME,
+        system_instruction: buildQuizSystemInstruction(subjectId, questionCount),
+        input: [
+          `Materie: ${SUBJECT_LABELS[subjectId].ro}`,
+          `Tema principală: ${fallbackTopic}`,
+          `Număr dorit de întrebări: ${questionCount}`,
+          '',
+          'Fragmente curate din manual (singura sursă permisă):',
+          contextBlock,
+        ].join('\n'),
+        generation_config: {
+          thinking_level: 'low',
+        },
+        response_format: {
+          type: 'text',
+          mime_type: 'application/json',
+          schema: {
+            type: 'object',
+            properties: {
+              title: { type: 'string' },
+              insufficientMaterial: { type: 'boolean' },
+              materialNoteRo: { type: 'string' },
+              materialNoteRu: { type: 'string' },
+              questions: {
+                type: 'array',
+                items: {
+                  type: 'object',
+                  properties: {
+                    type: {
+                      type: 'string',
+                      enum: ['multiple_choice', 'true_false', 'short_answer'],
+                    },
+                    prompt: { type: 'string' },
+                    options: {
+                      type: 'array',
+                      items: { type: 'string' },
+                    },
+                    correctOptionIndex: { type: 'integer' },
+                    correctBoolean: { type: 'boolean' },
+                    expectedAnswer: { type: 'string' },
+                    acceptedKeywords: {
+                      type: 'array',
+                      items: { type: 'string' },
+                    },
+                    minKeywordsRequired: { type: 'integer' },
+                    explanationRo: { type: 'string' },
+                    explanationRu: { type: 'string' },
+                    category: {
+                      type: 'string',
+                      enum: ['chronology', 'terminology', 'comprehension', 'carelessness', 'other'],
+                    },
+                    topicTitle: { type: 'string' },
+                    sourcePage: { type: 'integer' },
+                  },
+                  required: [
+                    'type',
+                    'prompt',
+                    'explanationRo',
+                    'explanationRu',
+                    'category',
+                    'topicTitle',
+                    'sourcePage',
+                  ],
+                },
+              },
+            },
+            required: ['title', 'insufficientMaterial', 'materialNoteRo', 'materialNoteRu', 'questions'],
+          },
+        },
+        store: false,
+      });
+
+      const parsed = parseJsonSafe(interaction.output_text);
+      if (!parsed) {
+        res.status(502).json({
+          error: 'Testul generat nu a putut fi citit corect. Încearcă din nou.',
+          code: 'INVALID_AI_JSON',
+        });
+        return;
+      }
+
+      const questions = sanitizeQuizQuestions(
+        parsed.questions,
+        cleanChunks,
+        fallbackTopic,
+        questionCount,
+      );
+      if (questions.length === 0) {
+        res.status(502).json({
+          error: 'Nu s-au putut genera întrebări valide din fragmentele alese.',
+          code: 'EMPTY_QUIZ',
+        });
+        return;
+      }
+
+      const insufficientMaterial =
+        Boolean(parsed.insufficientMaterial) || questions.length < questionCount;
+      const materialNoteRo = insufficientMaterial
+        ? sanitizeOutputText(parsed.materialNoteRo, 350) ||
+          `În fragmentele selectate au fost suficiente fapte pentru ${questions.length} din ${questionCount} întrebări. Pentru un test complet, adaugă mai multe fragmente din această temă în baza de manuale.`
+        : '';
+      const materialNoteRu = insufficientMaterial
+        ? sanitizeOutputText(parsed.materialNoteRu, 350) ||
+          `В выбранных фрагментах хватило фактов на ${questions.length} из ${questionCount} вопросов без выдумки и дублей. Подгрузите больше фрагментов по теме.`
+        : '';
+
+      const title =
+        sanitizeOutputText(parsed.title, 160) || `Mini-test · ${fallbackTopic}`.slice(0, 160);
+
+      res.json({
+        title,
+        questions,
+        insufficientMaterial,
+        materialNoteRo: materialNoteRo || undefined,
+        materialNoteRu: materialNoteRu || undefined,
+      });
+    } catch (error) {
+      const mapped = extractHttpStatusAndMessage(error);
+      res.status(mapped.status).json({ error: mapped.message, code: mapped.code });
+    }
+  });
+
+  if (process.env.NODE_ENV !== 'production') {
+    const { createServer: createViteServer } = await import('vite');
+    const vite = await createViteServer({
+      server: { middlewareMode: true },
+      appType: 'spa',
+    });
+    app.use(vite.middlewares);
+  } else {
+    const distDir = path.resolve(process.cwd(), 'dist');
+    app.use(express.static(distDir));
+    app.get('*', (_req, res) => {
+      const indexFile = path.resolve(distDir, 'index.html');
+      if (indexFile.startsWith(distDir + path.sep) && fs.existsSync(indexFile)) {
+        res.sendFile(indexFile);
+        return;
+      }
+      res.status(404).send('Not found');
+    });
+  }
+
+  app.listen(PORT, '0.0.0.0', () => {
+    console.log(`EduMentor AI server listening on http://localhost:${PORT}`);
+  });
+}
+
+startServer().catch((err) => {
+  console.error('Failed to start EduMentor AI server:', err);
+  process.exit(1);
+});

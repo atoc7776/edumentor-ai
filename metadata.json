@@ -1,0 +1,6 @@
+{
+  "name": "EduMentor AI",
+  "description": "Calm bilingual learning workspace skeleton for 6th grade students (Romanian) and parents (Russian) running on local storage.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

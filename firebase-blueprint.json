@@ -1,0 +1,507 @@
+{
+  "entities": {
+    "ParentAccount": {
+      "title": "ParentAccount",
+      "description": "Private parent account root document isolated per authenticated UID. Holds PII email only for the owner.",
+      "type": "object",
+      "properties": {
+        "ownerUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "minLength": 3,
+          "maxLength": 254
+        },
+        "language": {
+          "type": "string",
+          "enum": ["ru"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["ownerUid", "email", "language", "createdAt", "updatedAt"]
+    },
+    "ParentSettingsDoc": {
+      "title": "ParentSettingsDoc",
+      "description": "Compact parent preferences document storing hidden verification mode state.",
+      "type": "object",
+      "properties": {
+        "ownerUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "testMode": {
+          "type": "boolean"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["ownerUid", "testMode", "updatedAt"]
+    },
+    "StudentProfileDoc": {
+      "title": "StudentProfileDoc",
+      "description": "Child profile (max 2 per parent recommended in UI). Stores only salted SHA-256 PIN hash fields — never plaintext PIN.",
+      "type": "object",
+      "properties": {
+        "ownerUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "grade": {
+          "type": "integer",
+          "enum": [6]
+        },
+        "language": {
+          "type": "string",
+          "enum": ["ro"]
+        },
+        "pinAlgorithm": {
+          "type": "string",
+          "enum": ["SHA-256"]
+        },
+        "pinSaltHex": {
+          "type": "string",
+          "minLength": 32,
+          "maxLength": 64,
+          "pattern": "^[a-f0-9]+$"
+        },
+        "pinHashHex": {
+          "type": "string",
+          "minLength": 64,
+          "maxLength": 64,
+          "pattern": "^[a-f0-9]+$"
+        },
+        "pinUpdatedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "lastActiveAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["ownerUid", "displayName", "grade", "language", "createdAt", "updatedAt"]
+    },
+    "SubjectProgressDoc": {
+      "title": "SubjectProgressDoc",
+      "description": "Lightweight rollup document per subject to minimize Firestore reads on the parent dashboard.",
+      "type": "object",
+      "properties": {
+        "ownerUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "studentId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "subjectId": {
+          "type": "string",
+          "enum": ["istorie", "limba_romana"]
+        },
+        "sessionsCount": {
+          "type": "integer"
+        },
+        "totalMinutes": {
+          "type": "integer"
+        },
+        "quizAttemptsCount": {
+          "type": "integer"
+        },
+        "totalCorrect": {
+          "type": "integer"
+        },
+        "totalQuestions": {
+          "type": "integer"
+        },
+        "unresolvedErrorsCount": {
+          "type": "integer"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerUid",
+        "studentId",
+        "subjectId",
+        "sessionsCount",
+        "totalMinutes",
+        "quizAttemptsCount",
+        "totalCorrect",
+        "totalQuestions",
+        "unresolvedErrorsCount",
+        "updatedAt"
+      ]
+    },
+    "StudySessionDoc": {
+      "title": "StudySessionDoc",
+      "description": "Individual study session entry for history logs.",
+      "type": "object",
+      "properties": {
+        "ownerUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "studentId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "subjectId": {
+          "type": "string",
+          "enum": ["istorie", "limba_romana"]
+        },
+        "topicTitle": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "durationMinutes": {
+          "type": "integer"
+        },
+        "kind": {
+          "type": "string",
+          "enum": ["lesson", "task", "quiz", "review"]
+        },
+        "completedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerUid",
+        "studentId",
+        "subjectId",
+        "topicTitle",
+        "durationMinutes",
+        "kind",
+        "completedAt"
+      ]
+    },
+    "QuizAttemptDoc": {
+      "title": "QuizAttemptDoc",
+      "description": "Compact completed quiz attempt result without storing full question payloads.",
+      "type": "object",
+      "properties": {
+        "ownerUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "studentId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "quizId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "subjectId": {
+          "type": "string",
+          "enum": ["istorie", "limba_romana"]
+        },
+        "topicTitle": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "correctCount": {
+          "type": "integer"
+        },
+        "totalQuestions": {
+          "type": "integer"
+        },
+        "completedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerUid",
+        "studentId",
+        "quizId",
+        "subjectId",
+        "topicTitle",
+        "correctCount",
+        "totalQuestions",
+        "completedAt"
+      ]
+    },
+    "ErrorRecordDoc": {
+      "title": "ErrorRecordDoc",
+      "description": "Compact error record with Romanian note for the student and Russian note for parent/test mode.",
+      "type": "object",
+      "properties": {
+        "ownerUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "studentId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "subjectId": {
+          "type": "string",
+          "enum": ["istorie", "limba_romana"]
+        },
+        "topicTitle": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "questionSummary": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 300
+        },
+        "category": {
+          "type": "string",
+          "enum": ["chronology", "terminology", "comprehension", "carelessness", "other"]
+        },
+        "noteRo": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "noteRu": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "resolved": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerUid",
+        "studentId",
+        "subjectId",
+        "topicTitle",
+        "questionSummary",
+        "category",
+        "noteRo",
+        "noteRu",
+        "resolved",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Textbook": {
+      "title": "Textbook",
+      "description": "Metadata for a real parent-registered textbook (no PDF binary stored in Firebase Storage).",
+      "type": "object",
+      "properties": {
+        "parentUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "subjectId": {
+          "type": "string",
+          "enum": ["istorie", "limba_romana"]
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "authors": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "publisher": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "year": {
+          "type": "integer"
+        },
+        "grade": {
+          "type": "integer",
+          "enum": [6]
+        },
+        "language": {
+          "type": "string",
+          "enum": ["ro"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "parentUid",
+        "subjectId",
+        "title",
+        "authors",
+        "publisher",
+        "year",
+        "grade",
+        "language",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "TextbookChunk": {
+      "title": "TextbookChunk",
+      "description": "Logical text chunk (~300-500 words with overlap) extracted locally from a textbook PDF or pasted text.",
+      "type": "object",
+      "properties": {
+        "parentUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "textbookId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "chapter": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "topic": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "page": {
+          "type": "integer"
+        },
+        "text": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 12000
+        },
+        "wordCount": {
+          "type": "integer"
+        },
+        "chunkIndex": {
+          "type": "integer"
+        },
+        "needsReview": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "parentUid",
+        "textbookId",
+        "chapter",
+        "topic",
+        "page",
+        "text",
+        "wordCount",
+        "chunkIndex",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/parents/{parentUid}": {
+      "schema": { "$ref": "#/entities/ParentAccount" },
+      "description": "Private parent account root document (PII email strictly owner-only)."
+    },
+    "/parents/{parentUid}/settings/{settingId}": {
+      "schema": { "$ref": "#/entities/ParentSettingsDoc" },
+      "description": "Parent settings documents (app doc stores hidden testMode flag)."
+    },
+    "/parents/{parentUid}/students/{studentId}": {
+      "schema": { "$ref": "#/entities/StudentProfileDoc" },
+      "description": "Child profiles with salted SHA-256 PIN hashes (never plaintext PIN)."
+    },
+    "/parents/{parentUid}/students/{studentId}/progress/{subjectId}": {
+      "schema": { "$ref": "#/entities/SubjectProgressDoc" },
+      "description": "Per-subject compact progress rollup (max 2 docs per child)."
+    },
+    "/parents/{parentUid}/students/{studentId}/sessions/{sessionId}": {
+      "schema": { "$ref": "#/entities/StudySessionDoc" },
+      "description": "Study session history entries."
+    },
+    "/parents/{parentUid}/students/{studentId}/quizAttempts/{attemptId}": {
+      "schema": { "$ref": "#/entities/QuizAttemptDoc" },
+      "description": "Completed quiz attempt summaries."
+    },
+    "/parents/{parentUid}/students/{studentId}/errors/{errorId}": {
+      "schema": { "$ref": "#/entities/ErrorRecordDoc" },
+      "description": "Mistake records with bilingual notes (noteRo / noteRu)."
+    },
+    "/textbooks/{textbookId}": {
+      "schema": { "$ref": "#/entities/Textbook" },
+      "description": "Parent-owned textbook metadata records (no PDF files stored)."
+    },
+    "/textbookChunks/{chunkId}": {
+      "schema": { "$ref": "#/entities/TextbookChunk" },
+      "description": "Parent-owned textbook text chunks (~300-500 words) for keyword-based tutor retrieval."
+    }
+  }
+}
