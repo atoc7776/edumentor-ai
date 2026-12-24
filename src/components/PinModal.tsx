@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { Delete, X } from 'lucide-react';
 
 interface PinModalProps {
@@ -96,16 +97,17 @@ export function PinModal({
 
   const activeError = localError ?? errorMessage;
 
-  return (
+  if (typeof document === 'undefined') return null;
+
+  return createPortal(
     <div
-      className="fixed inset-0 z-50 flex items-end justify-center bg-[#141923]/40 backdrop-blur-[2px] sm:items-center sm:p-4"
+      className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-[#141923]/40 p-4 pt-[max(4rem,calc(env(safe-area-inset-top,0px)+1rem))] pb-[max(1rem,env(safe-area-inset-bottom,0px))] backdrop-blur-[2px] sm:items-center sm:pt-4"
       role="dialog"
       aria-modal="true"
       aria-labelledby="pin-modal-title"
     >
-      <div className="w-full max-w-sm rounded-t-3xl border border-[#E2E6EC] bg-white px-6 pb-6 pt-5 shadow-xl sm:rounded-2xl">
-        <div className="mx-auto mb-3 h-1 w-10 rounded-full bg-[#CBD2DC] sm:hidden" />
-        <div className="flex items-start justify-between gap-4">
+      <div className="relative my-auto w-full max-w-sm max-h-[calc(100dvh-5rem)] overflow-y-auto rounded-2xl border border-[#E2E6EC] bg-white shadow-xl">
+        <div className="sticky top-0 z-10 flex items-start justify-between gap-4 border-b border-[#F0F2F5] bg-white px-6 pb-3 pt-5">
           <div className="space-y-1">
             <h2 id="pin-modal-title" className="font-editorial text-xl font-semibold text-[#141923]">
               {title}
@@ -118,72 +120,75 @@ export function PinModal({
             type="button"
             onClick={onCancel}
             aria-label={cancelLabel}
-            className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg text-[#526071] transition-colors hover:bg-[#F0F2F5] hover:text-[#141923]"
+            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg text-[#526071] transition-colors hover:bg-[#F0F2F5] hover:text-[#141923]"
           >
             <X className="h-5 w-5" aria-hidden="true" />
           </button>
         </div>
 
-        <div className="my-6 flex items-center justify-center gap-4" aria-label="PIN">
-          {[0, 1, 2, 3].map((slot) => {
-            const filled = slot < pin.length;
-            return (
-              <span
-                key={slot}
-                className={`h-3.5 w-3.5 rounded-full border transition-colors ${
-                  filled
-                    ? 'border-[#1E4E68] bg-[#1E4E68]'
-                    : 'border-[#CBD2DC] bg-[#F6F7F9]'
-                }`}
-              />
-            );
-          })}
-        </div>
+        <div className="px-6 pb-6 pt-5">
+          <div className="mb-6 flex items-center justify-center gap-4" aria-label="PIN">
+            {[0, 1, 2, 3].map((slot) => {
+              const filled = slot < pin.length;
+              return (
+                <span
+                  key={slot}
+                  className={`h-3.5 w-3.5 rounded-full border transition-colors ${
+                    filled
+                      ? 'border-[#1E4E68] bg-[#1E4E68]'
+                      : 'border-[#CBD2DC] bg-[#F6F7F9]'
+                  }`}
+                />
+              );
+            })}
+          </div>
 
-        {activeError && (
-          <p className="mb-4 text-center text-sm font-medium text-[#9F2B2B]" role="alert">
-            {activeError}
-          </p>
-        )}
+          {activeError && (
+            <p className="mb-4 text-center text-sm font-medium text-[#9F2B2B]" role="alert">
+              {activeError}
+            </p>
+          )}
 
-        <div className="grid grid-cols-3 gap-2.5">
-          {KEYPAD.map((digit) => (
+          <div className="grid grid-cols-3 gap-2.5">
+            {KEYPAD.map((digit) => (
+              <button
+                key={digit}
+                type="button"
+                disabled={busy}
+                onClick={() => handleDigit(digit)}
+                className="flex h-14 items-center justify-center rounded-xl border border-[#E2E6EC] bg-[#F6F7F9] font-mono text-lg font-medium text-[#141923] tabular-nums transition-colors hover:bg-[#E9F0F4] active:scale-[0.98] disabled:opacity-50"
+              >
+                {digit}
+              </button>
+            ))}
             <button
-              key={digit}
+              type="button"
+              onClick={onCancel}
+              className="flex h-14 items-center justify-center rounded-xl text-sm font-medium text-[#526071] transition-colors hover:bg-[#F0F2F5] hover:text-[#141923]"
+            >
+              {cancelLabel}
+            </button>
+            <button
               type="button"
               disabled={busy}
-              onClick={() => handleDigit(digit)}
+              onClick={() => handleDigit('0')}
               className="flex h-14 items-center justify-center rounded-xl border border-[#E2E6EC] bg-[#F6F7F9] font-mono text-lg font-medium text-[#141923] tabular-nums transition-colors hover:bg-[#E9F0F4] active:scale-[0.98] disabled:opacity-50"
             >
-              {digit}
+              0
             </button>
-          ))}
-          <button
-            type="button"
-            onClick={onCancel}
-            className="flex h-14 items-center justify-center rounded-xl text-sm font-medium text-[#526071] transition-colors hover:bg-[#F0F2F5] hover:text-[#141923]"
-          >
-            {cancelLabel}
-          </button>
-          <button
-            type="button"
-            disabled={busy}
-            onClick={() => handleDigit('0')}
-            className="flex h-14 items-center justify-center rounded-xl border border-[#E2E6EC] bg-[#F6F7F9] font-mono text-lg font-medium text-[#141923] tabular-nums transition-colors hover:bg-[#E9F0F4] active:scale-[0.98] disabled:opacity-50"
-          >
-            0
-          </button>
-          <button
-            type="button"
-            disabled={busy || pin.length === 0}
-            onClick={handleBackspace}
-            aria-label="Backspace"
-            className="flex h-14 items-center justify-center rounded-xl text-[#526071] transition-colors hover:bg-[#F0F2F5] hover:text-[#141923] disabled:opacity-35"
-          >
-            <Delete className="h-5 w-5" aria-hidden="true" />
-          </button>
+            <button
+              type="button"
+              disabled={busy || pin.length === 0}
+              onClick={handleBackspace}
+              aria-label="Backspace"
+              className="flex h-14 items-center justify-center rounded-xl text-[#526071] transition-colors hover:bg-[#F0F2F5] hover:text-[#141923] disabled:opacity-35"
+            >
+              <Delete className="h-5 w-5" aria-hidden="true" />
+            </button>
+          </div>
         </div>
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }
