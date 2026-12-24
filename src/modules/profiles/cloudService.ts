@@ -13,7 +13,12 @@ import {
   type Timestamp,
 } from 'firebase/firestore';
 import { OperationType, db, handleFirestoreError } from '@/src/modules/auth';
-import type { PinHashRecord } from '@/src/shared/types';
+import {
+  clampGradeLevel,
+  type GradeLevel,
+  type PinHashRecord,
+  type UiLanguage,
+} from '@/src/shared/types';
 import {
   BLUEPRINT_LIMITS,
   isValidFirestoreId,
@@ -66,8 +71,8 @@ export async function fetchCloudStudentProfiles(parentUid: string): Promise<Stud
       return {
         id: docSnap.id,
         displayName: String(data.displayName ?? ''),
-        grade: 6,
-        language: 'ro',
+        grade: clampGradeLevel(data.grade, 6),
+        language: data.language === 'ru' ? 'ru' : 'ro',
         pinHash: hasPin
           ? {
               algorithm: 'SHA-256',
@@ -101,8 +106,8 @@ export async function createCloudStudentProfile(
     await setDoc(ref, {
       ownerUid: parentUid,
       displayName: safeName,
-      grade: 6,
-      language: 'ro',
+      grade: clampGradeLevel(profile.grade, 6),
+      language: profile.language === 'ru' ? 'ru' : 'ro',
       ...(validPin
         ? {
             pinAlgorithm: 'SHA-256',
@@ -134,6 +139,44 @@ export async function renameCloudStudentProfile(
   try {
     await updateDoc(ref, {
       displayName: safeName,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function updateCloudStudentGrade(
+  parentUid: string,
+  studentId: string,
+  grade: GradeLevel,
+): Promise<void> {
+  if (!db || !isValidFirestoreId(parentUid) || !isValidFirestoreId(studentId)) return;
+  const path = `parents/${parentUid}/students/${studentId}`;
+  const ref = doc(db, 'parents', parentUid, 'students', studentId);
+
+  try {
+    await updateDoc(ref, {
+      grade: clampGradeLevel(grade, 6),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function updateCloudStudentLanguage(
+  parentUid: string,
+  studentId: string,
+  language: UiLanguage,
+): Promise<void> {
+  if (!db || !isValidFirestoreId(parentUid) || !isValidFirestoreId(studentId)) return;
+  const path = `parents/${parentUid}/students/${studentId}`;
+  const ref = doc(db, 'parents', parentUid, 'students', studentId);
+
+  try {
+    await updateDoc(ref, {
+      language: language === 'ru' ? 'ru' : 'ro',
       updatedAt: serverTimestamp(),
     });
   } catch (error) {

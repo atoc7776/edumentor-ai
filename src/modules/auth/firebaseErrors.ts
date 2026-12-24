@@ -1,3 +1,4 @@
+import type { UiLanguage } from '@/src/shared/types';
 import { auth } from './firebase';
 
 export enum OperationType {
@@ -53,11 +54,34 @@ export function handleFirestoreError(
   throw new Error(JSON.stringify(errInfo));
 }
 
-export function mapFirebaseAuthErrorRu(error: unknown): string {
+export function mapFirebaseAuthError(error: unknown, lang: UiLanguage = 'ru'): string {
   const code =
     typeof error === 'object' && error !== null && 'code' in error
       ? String((error as { code: unknown }).code)
       : '';
+
+  if (lang === 'ro') {
+    switch (code) {
+      case 'auth/invalid-email':
+        return 'Adresa de email este invalidă.';
+      case 'auth/invalid-credential':
+      case 'auth/wrong-password':
+      case 'auth/user-not-found':
+        return 'Email sau parolă incorecte.';
+      case 'auth/email-already-in-use':
+        return 'Acest email este deja înregistrat.';
+      case 'auth/weak-password':
+        return 'Parola trebuie să aibă cel puțin 6 caractere.';
+      case 'auth/too-many-requests':
+        return 'Prea multe încercări. Încearcă din nou mai târziu.';
+      case 'auth/operation-not-allowed':
+        return 'Autentificarea cu Email/Password nu este activată în Firebase Console.';
+      case 'auth/network-request-failed':
+        return 'Eroare de rețea. Verifică conexiunea la internet.';
+      default:
+        return 'Nu s-a putut finaliza autentificarea. Verifică configurarea Firebase.';
+    }
+  }
 
   switch (code) {
     case 'auth/invalid-email':
@@ -79,4 +103,8 @@ export function mapFirebaseAuthErrorRu(error: unknown): string {
     default:
       return 'Не удалось выполнить операцию авторизации. Проверьте настройки Firebase.';
   }
+}
+
+export function mapFirebaseAuthErrorRu(error: unknown): string {
+  return mapFirebaseAuthError(error, 'ru');
 }

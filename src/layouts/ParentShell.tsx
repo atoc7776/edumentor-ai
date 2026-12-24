@@ -11,11 +11,15 @@ import {
   Repeat2,
   Settings,
 } from 'lucide-react';
+import { LanguageToggle } from '@/src/components/LanguageToggle';
 import { LogoLongPress } from '@/src/components/LogoLongPress';
-import type { ParentSectionId } from '@/src/shared/types';
+import { UI_TEXT, getParentNavItems } from '@/src/shared/i18n';
+import type { ParentSectionId, UiLanguage } from '@/src/shared/types';
 
 interface ParentShellProps {
   activeSection: ParentSectionId;
+  uiLang: UiLanguage;
+  onChangeUiLang: (lang: UiLanguage) => void;
   testMode: boolean;
   onToggleTestMode: () => void;
   onSelectSection: (section: ParentSectionId) => void;
@@ -23,41 +27,45 @@ interface ParentShellProps {
   children: ReactNode;
 }
 
-const PARENT_NAV: Array<{
-  id: ParentSectionId;
-  label: string;
-  shortLabel: string;
-  icon: typeof Compass;
-}> = [
-  { id: 'overview', label: 'Общая картина', shortLabel: 'Обзор', icon: Compass },
-  { id: 'textbook_base', label: 'Учебная база', shortLabel: 'Учебники', icon: Library },
-  { id: 'subjects', label: 'Прогресс по предметам', shortLabel: 'Предметы', icon: BookOpen },
-  { id: 'quizzes', label: 'Результаты тестов', shortLabel: 'Тесты', icon: ClipboardList },
-  { id: 'history', label: 'История занятий', shortLabel: 'История', icon: History },
-  { id: 'problem_topics', label: 'Проблемные темы', shortLabel: 'Темы', icon: AlertCircle },
-  { id: 'recurring_errors', label: 'Повторяющиеся ошибки', shortLabel: 'Ошибки', icon: Repeat2 },
-  { id: 'recommendations', label: 'Рекомендации', shortLabel: 'Советы', icon: Lightbulb },
-  { id: 'settings', label: 'Настройки', shortLabel: 'Настройки', icon: Settings },
+const PARENT_NAV_ICONS: Array<{ id: ParentSectionId; icon: typeof Compass }> = [
+  { id: 'overview', icon: Compass },
+  { id: 'textbook_base', icon: Library },
+  { id: 'subjects', icon: BookOpen },
+  { id: 'quizzes', icon: ClipboardList },
+  { id: 'history', icon: History },
+  { id: 'problem_topics', icon: AlertCircle },
+  { id: 'recurring_errors', icon: Repeat2 },
+  { id: 'recommendations', icon: Lightbulb },
+  { id: 'settings', icon: Settings },
 ];
 
 export function ParentShell({
   activeSection,
+  uiLang,
+  onChangeUiLang,
   testMode,
   onToggleTestMode,
   onSelectSection,
   onExitParent,
   children,
 }: ParentShellProps) {
+  const navLabels = getParentNavItems(uiLang);
+  const c = UI_TEXT[uiLang].common;
+
   return (
-    <div className="min-h-screen bg-[#F6F7F9] lg:flex" lang="ru">
+    <div className="min-h-screen bg-[#F6F7F9] lg:flex" lang={uiLang}>
       {/* Desktop sidebar */}
       <aside className="hidden lg:flex lg:w-72 lg:shrink-0 lg:flex-col lg:border-r lg:border-[#E2E6EC] lg:bg-white">
-        <div className="flex h-16 items-center justify-between border-b border-[#E2E6EC] px-6">
+        <div className="flex h-16 items-center justify-between gap-2 border-b border-[#E2E6EC] px-5">
           <LogoLongPress onLongPress={onToggleTestMode} testMode={testMode} />
+          <LanguageToggle lang={uiLang} onChange={onChangeUiLang} compact />
         </div>
 
-        <nav className="flex-1 space-y-1 p-4" aria-label="Разделы родителя">
-          {PARENT_NAV.map((item) => {
+        <nav
+          className="flex-1 space-y-1 p-4"
+          aria-label={uiLang === 'ru' ? 'Разделы родителя' : 'Secțiunile părintelui'}
+        >
+          {PARENT_NAV_ICONS.map((item) => {
             const Icon = item.icon;
             const active = item.id === activeSection;
             return (
@@ -72,7 +80,7 @@ export function ParentShell({
                 }`}
               >
                 <Icon className="h-4 w-4 shrink-0" aria-hidden="true" />
-                <span className="truncate">{item.label}</span>
+                <span className="truncate">{navLabels[item.id].label}</span>
               </button>
             );
           })}
@@ -85,7 +93,7 @@ export function ParentShell({
             className="flex min-h-[44px] w-full items-center gap-2.5 rounded-xl px-3 text-sm font-medium text-[#526071] transition-colors hover:bg-[#F6F7F9] hover:text-[#141923] whitespace-nowrap shrink-0"
           >
             <ArrowLeft className="h-4 w-4 shrink-0" aria-hidden="true" />
-            <span>К профилям учеников</span>
+            <span>{c.toStudentProfiles}</span>
           </button>
         </div>
       </aside>
@@ -93,37 +101,38 @@ export function ParentShell({
       <div className="flex min-w-0 flex-1 flex-col">
         {testMode && (
           <div className="flex items-center justify-between gap-4 border-b border-[#E5C9A8] bg-[#FAF3EA] px-4 py-1.5 text-xs text-[#5C3409] sm:px-6">
-            <span className="truncate font-medium">
-              Тест / Проверка · активен в режиме ученика
-            </span>
+            <span className="truncate font-medium">{c.testModeBannerParent}</span>
             <button
               type="button"
               onClick={onToggleTestMode}
               className="font-semibold text-[#8F4F0E] hover:underline whitespace-nowrap shrink-0"
             >
-              Выключить
+              {c.off}
             </button>
           </div>
         )}
 
         {/* Mobile compact top bar */}
         <header className="sticky top-0 z-30 border-b border-[#E2E6EC] bg-white/95 backdrop-blur-md lg:hidden">
-          <div className="flex h-[52px] items-center justify-between gap-4 px-4">
+          <div className="flex h-[52px] items-center justify-between gap-2 px-4">
             <LogoLongPress onLongPress={onToggleTestMode} testMode={testMode} className="text-base" />
-            <button
-              type="button"
-              onClick={onExitParent}
-              className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border border-[#E2E6EC] bg-[#F6F7F9] px-3 text-xs font-medium text-[#141923] whitespace-nowrap shrink-0"
-            >
-              <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>К ученикам</span>
-            </button>
+            <div className="flex items-center gap-2 shrink-0">
+              <LanguageToggle lang={uiLang} onChange={onChangeUiLang} compact />
+              <button
+                type="button"
+                onClick={onExitParent}
+                className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border border-[#E2E6EC] bg-[#F6F7F9] px-3 text-xs font-medium text-[#141923] whitespace-nowrap shrink-0"
+              >
+                <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>{c.toStudents}</span>
+              </button>
+            </div>
           </div>
           <nav
-            aria-label="Разделы родителя"
+            aria-label={uiLang === 'ru' ? 'Разделы родителя' : 'Secțiunile părintelui'}
             className="flex gap-1.5 overflow-x-auto px-4 pb-2.5 pt-0.5"
           >
-            {PARENT_NAV.map((item) => {
+            {PARENT_NAV_ICONS.map((item) => {
               const active = item.id === activeSection;
               return (
                 <button
@@ -136,7 +145,7 @@ export function ParentShell({
                       : 'bg-[#F0F2F5] text-[#526071] hover:text-[#141923]'
                   }`}
                 >
-                  {item.shortLabel}
+                  {navLabels[item.id].shortLabel}
                 </button>
               );
             })}

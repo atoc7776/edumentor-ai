@@ -53,6 +53,8 @@ export interface TextbookMetadataInput {
   authors: string;
   publisher: string;
   year: number;
+  grade: GradeLevel;
+  language?: StudentLanguage;
 }
 
 export interface TextbookChunkRecord {

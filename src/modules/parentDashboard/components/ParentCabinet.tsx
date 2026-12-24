@@ -10,8 +10,19 @@ import {
 import { EmptyState } from '@/src/components/EmptyState';
 import type { ParentAuthUser } from '@/src/modules/auth';
 import type { StudentProfile } from '@/src/modules/profiles';
-import { TextbookBaseManager } from '@/src/modules/textbookBase';
-import type { ParentSectionId } from '@/src/shared/types';
+import { TextbookBaseManager, getChunksForOwnerAndSubject } from '@/src/modules/textbookBase';
+import {
+  UI_TEXT,
+  formatGradeShort,
+  getErrorCategoryLabel,
+  getParentNavItems,
+  getSessionKindLabel,
+  getSubjectDescription,
+  getSubjectShortTitle,
+  getSubjectTitle,
+  interpolate,
+} from '@/src/shared/i18n';
+import type { ParentSectionId, UiLanguage } from '@/src/shared/types';
 import { buildParentDashboardSnapshot } from '../service';
 import { ParentReviewNotes } from './ParentReviewNotes';
 import { ParentSettings } from './ParentSettings';
@@ -20,6 +31,8 @@ interface ParentCabinetProps {
   section: ParentSectionId;
   profiles: StudentProfile[];
   parentUser: ParentAuthUser | null;
+  uiLang: UiLanguage;
+  onChangeUiLang: (lang: UiLanguage) => void;
   selectedProfileId: string | null;
   onSelectProfileId: (profileId: string | null) => void;
   testMode: boolean;
@@ -33,50 +46,12 @@ interface ParentCabinetProps {
   onResetAllData: () => void;
 }
 
-const SECTION_META: Record<ParentSectionId, { title: string; subtitle: string }> = {
-  overview: {
-    title: 'Общая картина',
-    subtitle: 'Сводка по реальным локальным занятиям выбранного ученика без вымышленных оценок.',
-  },
-  textbook_base: {
-    title: 'Учебная база',
-    subtitle:
-      'Метаданные двух учебников, локальное извлечение текста из PDF и нарезка на фрагменты без Firebase Storage.',
-  },
-  subjects: {
-    title: 'Прогресс по предметам',
-    subtitle: 'Состояние подключения учебников и накопленные результаты по каждому предмету.',
-  },
-  quizzes: {
-    title: 'Результаты тестов',
-    subtitle: 'Реальные попытки прохождения тестов из локального хранилища.',
-  },
-  history: {
-    title: 'История занятий',
-    subtitle: 'Хронологический журнал уроков, заданий и повторений.',
-  },
-  problem_topics: {
-    title: 'Проблемные темы',
-    subtitle: 'Темы, в которых остались неразобранные ошибки.',
-  },
-  recurring_errors: {
-    title: 'Повторяющиеся ошибки',
-    subtitle: 'Группировка повторяющихся ошибок по темам и категориям.',
-  },
-  recommendations: {
-    title: 'Рекомендации',
-    subtitle: 'Формируются только после накопления реальных занятий и тестов.',
-  },
-  settings: {
-    title: 'Настройки',
-    subtitle: 'Управление профилями учеников (1–2), локальными PIN-кодами и режимом проверки.',
-  },
-};
-
 export function ParentCabinet({
   section,
   profiles,
   parentUser,
+  uiLang,
+  onChangeUiLang,
   selectedProfileId,
   onSelectProfileId,
   testMode,
@@ -89,27 +64,31 @@ export function ParentCabinet({
   onOpenParentAuth,
   onResetAllData,
 }: ParentCabinetProps) {
-  const effectiveProfileId =
-    selectedProfileId && profiles.some((item) => item.id === selectedProfileId)
-      ? selectedProfileId
-      : profiles[0]?.id ?? null;
+  const navMeta = getParentNavItems(uiLang)[section];
+  const t = UI_TEXT[uiLang].parent;
+  const c = UI_TEXT[uiLang].common;
 
+  const effectiveProfile =
+    (selectedProfileId ? profiles.find((item) => item.id === selectedProfileId) : null) ??
+    profiles[0] ??
+    null;
+  const effectiveProfileId = effectiveProfile?.id ?? null;
+  const effectiveGrade = effectiveProfile?.grade ?? 6;
   const snapshot = buildParentDashboardSnapshot(effectiveProfileId);
-  const meta = SECTION_META[section];
 
   return (
-    <section className="space-y-6" lang="ru">
+    <section className="space-y-6" lang={uiLang}>
       <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
         <div className="space-y-1.5">
-          <p className="text-xs font-medium text-[#6E7C8E]">Кабинет родителя · Русский язык</p>
+          <p className="text-xs font-medium text-[#6E7C8E]">{t.eyebrow}</p>
           <h1 className="font-editorial text-2xl font-semibold tracking-tight text-[#141923] sm:text-3xl">
-            {meta.title}
+            {navMeta.label}
           </h1>
-          <p className="max-w-2xl text-sm leading-relaxed text-[#526071]">{meta.subtitle}</p>
+          <p className="max-w-2xl text-sm leading-relaxed text-[#526071]">{navMeta.subtitle}</p>
         </div>
 
         {section !== 'settings' && section !== 'textbook_base' && profiles.length > 0 && (
-          <div className="flex items-center gap-1 rounded-xl border border-[#E2E6EC] bg-[#F0F2F5] p-1">
+          <div className="flex flex-wrap items-center gap-1 rounded-xl border border-[#E2E6EC] bg-[#F0F2F5] p-1">
             {profiles.map((profile) => {
               const active = profile.id === effectiveProfileId;
               return (
@@ -123,7 +102,7 @@ export function ParentCabinet({
                       : 'text-[#526071] hover:text-[#141923]'
                   }`}
                 >
-                  {profile.displayName}
+                  {profile.displayName} ({formatGradeShort(profile.grade, uiLang)})
                 </button>
               );
             })}
@@ -131,31 +110,37 @@ export function ParentCabinet({
         )}
       </div>
 
-      {section === 'textbook_base' && <TextbookBaseManager parentUser={parentUser} />}
+      {section === 'textbook_base' && (
+        <TextbookBaseManager
+          parentUser={parentUser}
+          defaultGrade={effectiveGrade}
+          uiLang={uiLang}
+        />
+      )}
 
       {section === 'overview' && (
         <div className="space-y-5">
           <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
             <div className="rounded-2xl border border-[#E2E6EC] bg-white p-5">
-              <p className="text-xs text-[#6E7C8E]">Занятий</p>
+              <p className="text-xs text-[#6E7C8E]">{t.sessions}</p>
               <p className="mt-2 font-editorial text-2xl font-semibold text-[#141923] tabular-nums">
                 {snapshot.overall.sessionsCount}
               </p>
             </div>
             <div className="rounded-2xl border border-[#E2E6EC] bg-white p-5">
-              <p className="text-xs text-[#6E7C8E]">Время занятий</p>
+              <p className="text-xs text-[#6E7C8E]">{t.studyTime}</p>
               <p className="mt-2 font-editorial text-2xl font-semibold text-[#141923] tabular-nums">
-                {snapshot.overall.totalMinutes} мин
+                {snapshot.overall.totalMinutes} {t.minUnit}
               </p>
             </div>
             <div className="rounded-2xl border border-[#E2E6EC] bg-white p-5">
-              <p className="text-xs text-[#6E7C8E]">Тестов пройдено</p>
+              <p className="text-xs text-[#6E7C8E]">{t.quizzesDone}</p>
               <p className="mt-2 font-editorial text-2xl font-semibold text-[#141923] tabular-nums">
                 {snapshot.overall.quizAttemptsCount}
               </p>
             </div>
             <div className="rounded-2xl border border-[#E2E6EC] bg-white p-5">
-              <p className="text-xs text-[#6E7C8E]">Средняя точность</p>
+              <p className="text-xs text-[#6E7C8E]">{t.avgAccuracy}</p>
               <p className="mt-2 font-editorial text-2xl font-semibold text-[#141923] tabular-nums">
                 {snapshot.overall.averageAccuracyPercent === null
                   ? '—'
@@ -167,27 +152,27 @@ export function ParentCabinet({
           {profiles.length === 0 ? (
             <EmptyState
               icon={Compass}
-              meta="Профили учеников: 0"
-              title="Сначала создайте профиль ученика"
-              description="Перейдите в раздел «Настройки», чтобы добавить одного или двух учеников 6 класса и при желании задать локальные PIN-коды."
+              meta={t.noProfilesMeta}
+              title={t.noProfilesTitle}
+              description={t.noProfilesDesc}
             />
           ) : snapshot.overall.sessionsCount === 0 &&
             snapshot.overall.quizAttemptsCount === 0 &&
             snapshot.overall.unresolvedErrorsCount === 0 ? (
             <EmptyState
               icon={Compass}
-              meta={`Ученик: ${profiles.find((p) => p.id === effectiveProfileId)?.displayName ?? '—'}`}
-              title="Данных о занятиях пока нет"
-              description="Учебники, оценки и статистика не подставляются заранее. Как только ученик задаст вопрос репетитору или пройдёт мини-тест, здесь появится фактическая картина."
+              meta={`${t.studentPrefix} ${effectiveProfile?.displayName ?? '—'}`}
+              title={t.noDataTitle}
+              description={t.noDataDesc}
             />
           ) : (
             <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
               <div className="rounded-2xl border border-[#E2E6EC] bg-white p-6">
                 <h2 className="font-editorial text-lg font-semibold text-[#141923]">
-                  Последние тесты
+                  {t.recentTests}
                 </h2>
                 {snapshot.quizAttempts.length === 0 ? (
-                  <p className="mt-3 text-sm text-[#526071]">Завершённых тестов пока нет.</p>
+                  <p className="mt-3 text-sm text-[#526071]">{t.noTestsYet}</p>
                 ) : (
                   <ul className="mt-3 divide-y divide-[#E2E6EC]">
                     {snapshot.quizAttempts.slice(0, 5).map((attempt) => (
@@ -198,7 +183,8 @@ export function ParentCabinet({
                         <div className="min-w-0">
                           <p className="truncate font-medium text-[#141923]">{attempt.topicTitle}</p>
                           <p className="text-xs text-[#6E7C8E] tabular-nums">
-                            {attempt.subjectId === 'limba_romana' ? 'Limba română' : 'Istorie'} ·{' '}
+                            {getSubjectShortTitle(attempt.subjectId, uiLang)} ·{' '}
+                            {formatGradeShort(attempt.grade ?? effectiveGrade, uiLang)} ·{' '}
                             {attempt.completedAt.slice(0, 10)}
                           </p>
                         </div>
@@ -213,12 +199,10 @@ export function ParentCabinet({
 
               <div className="rounded-2xl border border-[#E2E6EC] bg-white p-6">
                 <h2 className="font-editorial text-lg font-semibold text-[#141923]">
-                  Слабые темы и ошибки
+                  {t.weakTopics}
                 </h2>
                 {snapshot.problemTopics.length === 0 ? (
-                  <p className="mt-3 text-sm text-[#526071]">
-                    Открытых ошибок пока не зафиксировано.
-                  </p>
+                  <p className="mt-3 text-sm text-[#526071]">{t.noErrorsYet}</p>
                 ) : (
                   <ul className="mt-3 divide-y divide-[#E2E6EC]">
                     {snapshot.problemTopics.slice(0, 5).map((topic) => (
@@ -230,7 +214,7 @@ export function ParentCabinet({
                           {topic.topicTitle}
                         </span>
                         <span className="text-xs font-medium text-[#8C4A1C] tabular-nums whitespace-nowrap shrink-0">
-                          {topic.unresolvedErrorsCount} ош.
+                          {topic.unresolvedErrorsCount} {t.errShort}
                         </span>
                       </li>
                     ))}
@@ -242,64 +226,77 @@ export function ParentCabinet({
 
           <ParentReviewNotes
             parentUid={parentUser?.uid ?? null}
-            studentName={profiles.find((p) => p.id === effectiveProfileId)?.displayName ?? '—'}
+            studentName={effectiveProfile?.displayName ?? '—'}
             snapshot={snapshot}
+            uiLang={uiLang}
           />
         </div>
       )}
 
       {section === 'subjects' && (
         <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-          {snapshot.subjects.map(({ definition, progress, unitsCount, lessonsCount }) => (
-            <div
-              key={definition.id}
-              className="rounded-2xl border border-[#E2E6EC] bg-white p-6 space-y-4"
-            >
-              <div className="flex items-start justify-between gap-3">
-                <div className="flex items-center gap-3">
-                  <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#F0F2F5] text-[#1E4E68]">
-                    <BookOpen className="h-5 w-5" aria-hidden="true" />
+          {snapshot.subjects.map(({ definition, progress, unitsCount, lessonsCount }) => {
+            const cleanCount = getChunksForOwnerAndSubject(
+              parentUser?.uid ?? null,
+              definition.id,
+              effectiveGrade,
+            ).cleanChunks.length;
+            const isActive = definition.status === 'active' || cleanCount > 0;
+            return (
+              <div
+                key={definition.id}
+                className="rounded-2xl border border-[#E2E6EC] bg-white p-6 space-y-4"
+              >
+                <div className="flex items-start justify-between gap-3">
+                  <div className="flex items-center gap-3">
+                    <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#F0F2F5] text-[#1E4E68]">
+                      <BookOpen className="h-5 w-5" aria-hidden="true" />
+                    </span>
+                    <div>
+                      <h2 className="font-editorial text-lg font-semibold text-[#141923]">
+                        {getSubjectTitle(definition.id, uiLang)}
+                      </h2>
+                      <p className="text-xs text-[#6E7C8E]">
+                        {formatGradeShort(effectiveGrade, uiLang)}
+                      </p>
+                    </div>
+                  </div>
+                  <span className="text-xs font-medium text-[#526071] whitespace-nowrap shrink-0">
+                    {isActive ? c.active : c.comingSoon}
                   </span>
+                </div>
+
+                <p className="text-sm leading-relaxed text-[#526071]">
+                  {getSubjectDescription(definition.id, effectiveGrade, uiLang)}
+                </p>
+
+                <div className="grid grid-cols-2 gap-3 border-t border-[#E2E6EC] pt-4 text-xs text-[#526071] tabular-nums">
                   <div>
-                    <h2 className="font-editorial text-lg font-semibold text-[#141923]">
-                      {definition.titleRo}
-                    </h2>
-                    <p className="text-xs text-[#6E7C8E]">{definition.titleRu}</p>
+                    <span className="text-[#6E7C8E]">{t.cleanChunks}</span>{' '}
+                    <span className="font-medium text-[#141923]">{cleanCount}</span>
+                  </div>
+                  <div>
+                    <span className="text-[#6E7C8E]">{t.unitsLessons}</span>{' '}
+                    <span className="font-medium text-[#141923]">
+                      {unitsCount} / {lessonsCount}
+                    </span>
+                  </div>
+                  <div>
+                    <span className="text-[#6E7C8E]">{t.quizzesLabel}</span>{' '}
+                    <span className="font-medium text-[#141923]">{progress.quizAttemptsCount}</span>
+                  </div>
+                  <div>
+                    <span className="text-[#6E7C8E]">{t.accuracyLabel}</span>{' '}
+                    <span className="font-medium text-[#141923]">
+                      {progress.averageAccuracyPercent === null
+                        ? '—'
+                        : `${progress.averageAccuracyPercent}%`}
+                    </span>
                   </div>
                 </div>
-                <span className="text-xs font-medium text-[#526071] whitespace-nowrap shrink-0">
-                  {definition.statusLabelRu}
-                </span>
               </div>
-
-              <p className="text-sm leading-relaxed text-[#526071]">{definition.descriptionRu}</p>
-
-              <div className="grid grid-cols-2 gap-3 border-t border-[#E2E6EC] pt-4 text-xs text-[#526071] tabular-nums">
-                <div>
-                  <span className="text-[#6E7C8E]">Разделов / уроков:</span>{' '}
-                  <span className="font-medium text-[#141923]">
-                    {unitsCount} / {lessonsCount}
-                  </span>
-                </div>
-                <div>
-                  <span className="text-[#6E7C8E]">Занятий:</span>{' '}
-                  <span className="font-medium text-[#141923]">{progress.sessionsCount}</span>
-                </div>
-                <div>
-                  <span className="text-[#6E7C8E]">Тестов:</span>{' '}
-                  <span className="font-medium text-[#141923]">{progress.quizAttemptsCount}</span>
-                </div>
-                <div>
-                  <span className="text-[#6E7C8E]">Точность:</span>{' '}
-                  <span className="font-medium text-[#141923]">
-                    {progress.averageAccuracyPercent === null
-                      ? '—'
-                      : `${progress.averageAccuracyPercent}%`}
-                  </span>
-                </div>
-              </div>
-            </div>
-          ))}
+            );
+          })}
         </div>
       )}
 
@@ -307,9 +304,9 @@ export function ParentCabinet({
         (snapshot.quizAttempts.length === 0 ? (
           <EmptyState
             icon={ClipboardList}
-            meta="0 попыток"
-            title="Результаты тестов появятся здесь"
-            description="Сейчас нет ни одного завершённого теста. Тестовые задания и баллы не выдумываются."
+            meta={t.emptyQuizzesMeta}
+            title={t.emptyQuizzesTitle}
+            description={t.emptyQuizzesDesc}
           />
         ) : (
           <div className="divide-y divide-[#E2E6EC] rounded-2xl border border-[#E2E6EC] bg-white">
@@ -321,7 +318,8 @@ export function ParentCabinet({
                 <div>
                   <p className="text-sm font-semibold text-[#141923]">{attempt.topicTitle}</p>
                   <p className="text-xs text-[#6E7C8E] tabular-nums">
-                    {attempt.subjectId === 'limba_romana' ? 'Limba română' : 'Istorie'} ·{' '}
+                    {getSubjectShortTitle(attempt.subjectId, uiLang)} ·{' '}
+                    {formatGradeShort(attempt.grade ?? effectiveGrade, uiLang)} ·{' '}
                     {attempt.completedAt.slice(0, 10)}
                   </p>
                 </div>
@@ -337,9 +335,9 @@ export function ParentCabinet({
         (snapshot.sessionHistory.length === 0 ? (
           <EmptyState
             icon={History}
-            meta="0 записей"
-            title="История занятий пуста"
-            description="После подключения учебника и начала реальных уроков здесь отобразится время и состав каждой сессии."
+            meta={t.emptyHistoryMeta}
+            title={t.emptyHistoryTitle}
+            description={t.emptyHistoryDesc}
           />
         ) : (
           <div className="divide-y divide-[#E2E6EC] rounded-2xl border border-[#E2E6EC] bg-white">
@@ -351,11 +349,13 @@ export function ParentCabinet({
                 <div>
                   <p className="text-sm font-semibold text-[#141923]">{item.topicTitle}</p>
                   <p className="text-xs text-[#6E7C8E]">
-                    {item.kind} · {item.completedAt.slice(0, 10)}
+                    {getSessionKindLabel(item.kind, uiLang)} ·{' '}
+                    {formatGradeShort(item.grade ?? effectiveGrade, uiLang)} ·{' '}
+                    {item.completedAt.slice(0, 10)}
                   </p>
                 </div>
                 <p className="text-xs font-medium text-[#526071] tabular-nums">
-                  {item.durationMinutes} мин
+                  {item.durationMinutes} {t.minUnit}
                 </p>
               </div>
             ))}
@@ -366,9 +366,9 @@ export function ParentCabinet({
         (snapshot.problemTopics.length === 0 ? (
           <EmptyState
             icon={AlertCircle}
-            meta="0 проблемных тем"
-            title="Проблемных тем пока не зафиксировано"
-            description="Раздел заполняется автоматически, когда в реальных тестах или заданиях появляются неразобранные ошибки."
+            meta={t.emptyTopicsMeta}
+            title={t.emptyTopicsTitle}
+            description={t.emptyTopicsDesc}
           />
         ) : (
           <div className="space-y-4">
@@ -380,7 +380,7 @@ export function ParentCabinet({
                 >
                   <p className="text-sm font-semibold text-[#141923]">{topic.topicTitle}</p>
                   <p className="text-xs text-[#526071] tabular-nums">
-                    Неразобранных ошибок: {topic.unresolvedErrorsCount}
+                    {interpolate(t.unresolvedCount, { count: topic.unresolvedErrorsCount })}
                   </p>
                 </div>
               ))}
@@ -389,7 +389,7 @@ export function ParentCabinet({
             {snapshot.recentErrors.filter((e) => !e.resolved).length > 0 && (
               <div className="divide-y divide-[#E2E6EC] rounded-2xl border border-[#E2E6EC] bg-white">
                 <div className="px-6 py-3.5 text-xs font-medium text-[#6E7C8E]">
-                  Недавние ошибки ученика
+                  {t.recentErrorsHeading}
                 </div>
                 {snapshot.recentErrors
                   .filter((e) => !e.resolved)
@@ -397,12 +397,15 @@ export function ParentCabinet({
                   .map((err) => (
                     <div key={err.id} className="space-y-1.5 px-6 py-4">
                       <p className="text-xs text-[#6E7C8E]">
-                        {err.subjectId === 'limba_romana' ? 'Limba română' : 'Istorie'} ·{' '}
-                        {err.topicTitle} · {err.category}
+                        {getSubjectShortTitle(err.subjectId, uiLang)} ·{' '}
+                        {formatGradeShort(err.grade ?? effectiveGrade, uiLang)} · {err.topicTitle} ·{' '}
+                        {getErrorCategoryLabel(err.category, uiLang)}
                       </p>
                       <p className="text-sm font-medium text-[#141923]">{err.questionSummary}</p>
-                      {err.noteRu && (
-                        <p className="text-xs leading-relaxed text-[#526071]">{err.noteRu}</p>
+                      {(uiLang === 'ru' ? err.noteRu || err.noteRo : err.noteRo || err.noteRu) && (
+                        <p className="text-xs leading-relaxed text-[#526071]">
+                          {uiLang === 'ru' ? err.noteRu || err.noteRo : err.noteRo || err.noteRu}
+                        </p>
                       )}
                     </div>
                   ))}
@@ -414,8 +417,9 @@ export function ParentCabinet({
       {section === 'problem_topics' && (
         <ParentReviewNotes
           parentUid={parentUser?.uid ?? null}
-          studentName={profiles.find((p) => p.id === effectiveProfileId)?.displayName ?? '—'}
+          studentName={effectiveProfile?.displayName ?? '—'}
           snapshot={snapshot}
+          uiLang={uiLang}
         />
       )}
 
@@ -423,9 +427,9 @@ export function ParentCabinet({
         (snapshot.recurringErrors.length === 0 ? (
           <EmptyState
             icon={Repeat2}
-            meta="0 повторяющихся групп"
-            title="Повторяющихся ошибок пока нет"
-            description="Когда ученик допустит несколько однотипных ошибок по одной теме, здесь появится их группировка."
+            meta={t.emptyRecurringMeta}
+            title={t.emptyRecurringTitle}
+            description={t.emptyRecurringDesc}
           />
         ) : (
           <div className="divide-y divide-[#E2E6EC] rounded-2xl border border-[#E2E6EC] bg-white">
@@ -436,10 +440,12 @@ export function ParentCabinet({
               >
                 <div>
                   <p className="text-sm font-semibold text-[#141923]">{group.topicTitle}</p>
-                  <p className="text-xs text-[#6E7C8E]">Категория: {group.category}</p>
+                  <p className="text-xs text-[#6E7C8E]">
+                    {t.categoryLabel} {getErrorCategoryLabel(group.category, uiLang)}
+                  </p>
                 </div>
                 <p className="text-xs font-medium text-[#526071] tabular-nums">
-                  Всего: {group.count} · Открыто: {group.unresolvedCount}
+                  {t.totalLabel} {group.count} · {t.openLabel} {group.unresolvedCount}
                 </p>
               </div>
             ))}
@@ -449,9 +455,9 @@ export function ParentCabinet({
       {section === 'recommendations' && (
         <EmptyState
           icon={Lightbulb}
-          meta="Ожидание реальной истории"
-          title="Рекомендации пока не сформированы"
-          description="Чтобы советы родителям опирались на факты, модуль остаётся пустым до накопления реальных занятий и результатов тестов."
+          meta={t.emptyRecMeta}
+          title={t.emptyRecTitle}
+          description={t.emptyRecDesc}
         />
       )}
 
@@ -459,6 +465,8 @@ export function ParentCabinet({
         <ParentSettings
           profiles={profiles}
           parentUser={parentUser}
+          uiLang={uiLang}
+          onChangeUiLang={onChangeUiLang}
           testMode={testMode}
           onToggleTestMode={onToggleTestMode}
           onProfilesChanged={onProfilesChanged}

@@ -5,6 +5,8 @@ import express, { type Request, type Response } from 'express';
 import { GoogleGenAI } from '@google/genai';
 
 type SubjectId = 'istorie' | 'limba_romana';
+type UiLanguage = 'ru' | 'ro';
+type GradeLevel = 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12;
 type ErrorCategory = 'chronology' | 'terminology' | 'comprehension' | 'carelessness' | 'other';
 type QuizQuestionType = 'multiple_choice' | 'true_false' | 'short_answer';
 
@@ -30,13 +32,56 @@ const MAX_QUESTION_LENGTH = 600;
 const BROKEN_GLYPH_RE = /[\uFFFD\u25A0-\u25FF\uE000-\uF8FF]/g;
 const QUESTION_GARBAGE_RE = /\?(?:\s*\?){2,}/;
 
-const SUBJECT_LABELS: Record<SubjectId, { ro: string; ru: string }> = {
-  istorie: { ro: 'Istorie (clasa a VI-a)', ru: 'История (6 класс)' },
-  limba_romana: {
-    ro: 'Limba și literatura română (clasa a VI-a)',
-    ru: 'Румынский язык и литература (6 класс)',
-  },
+const ROMAN_GRADE: Record<GradeLevel, string> = {
+  5: 'V',
+  6: 'VI',
+  7: 'VII',
+  8: 'VIII',
+  9: 'IX',
+  10: 'X',
+  11: 'XI',
+  12: 'XII',
 };
+
+function clampGrade(value: unknown): GradeLevel {
+  const num = Math.round(Number(value));
+  if (Number.isFinite(num) && num >= 5 && num <= 12) {
+    return num as GradeLevel;
+  }
+  return 6;
+}
+
+function normalizeUiLang(value: unknown): UiLanguage {
+  return value === 'ru' ? 'ru' : 'ro';
+}
+
+function formatSubjectLabel(subjectId: SubjectId, grade: GradeLevel, lang: UiLanguage): string {
+  if (lang === 'ru') {
+    const name = subjectId === 'istorie' ? 'История' : 'Румынский язык и литература';
+    return `${name} (${grade} класс)`;
+  }
+  const name = subjectId === 'istorie' ? 'Istorie' : 'Limba și literatura română';
+  return `${name} (clasa a ${ROMAN_GRADE[grade]}-a)`;
+}
+
+function getGradeAdaptationGuide(grade: GradeLevel, lang: UiLanguage): string {
+  if (lang === 'ru') {
+    if (grade <= 6) {
+      return `Уровень: ${grade} класс (10–12 лет). Объясняй просто, спокойно, с понятными примерами из текста учебника, без перегруженных академических терминов и без детского сюсюканья.`;
+    }
+    if (grade <= 8) {
+      return `Уровень: ${grade} класс (12–14 лет). Давай чёткие причинно-следственные связи, используй стандартную школьную терминологию по предмету и аккуратную структуру ответа.`;
+    }
+    return `Уровень: ${grade} класс (14–18 лет). Объясняй аналитически и аргументированно, с точной академической терминологией и глубиной уровня старшей школы/лицея (строго опираясь на загруженные фрагменты).`;
+  }
+  if (grade <= 6) {
+    return `Nivel: clasa a ${ROMAN_GRADE[grade]}-a (10–12 ani). Explică simplu, calm, cu exemple concrete din fragment, fără termeni excesiv de dificili și fără ton infantil.`;
+  }
+  if (grade <= 8) {
+    return `Nivel: clasa a ${ROMAN_GRADE[grade]}-a (12–14 ani). Explică clar relațiile de cauză–efect, folosește terminologia școlară standard și o structură logică.`;
+  }
+  return `Nivel: clasa a ${ROMAN_GRADE[grade]}-a (14–18 ani). Folosește un stil analitic, argumentat, cu terminologie de liceu și profunzime conceptuală (strict în limitele fragmentelor din manual).`;
+}
 
 function getAiClient(): GoogleGenAI | null {
   const apiKey = process.env.GEMINI_API_KEY?.trim();
@@ -124,16 +169,30 @@ function formatChunksForPrompt(chunks: InputChunk[]): string {
     .join('\n\n---\n\n');
 }
 
-function buildNotInBaseResponse(subjectId: SubjectId, reasonRu: string) {
+function buildNotInBaseResponse(
+  subjectId: SubjectId,
+  grade: GradeLevel,
+  uiLang: UiLanguage,
+  reasonRu: string,
+) {
+  const label = formatSubjectLabel(subjectId, grade, uiLang);
+  const answer =
+    uiLang === 'ru'
+      ? `В загруженной базе учебников для «${label}» пока нет подходящих чистых фрагментов по этому вопросу. Я не буду выдумывать факты, которых нет в учебнике. Попробуйте переформулировать вопрос или попросите родителя загрузить нужную тему.`
+      : `În baza de manuale încărcată pentru ${label} nu există încă fragmente relevante și curate pentru această întrebare. Nu pot inventa informații care lipsesc din manual. Încearcă să reformulezi întrebarea sau roagă părintele să adauge tema în baza de manuale.`;
   return {
-    answerRo: `În baza de manuale încărcată pentru ${SUBJECT_LABELS[subjectId].ro} nu există încă fragmente relevante și curate pentru această întrebare. Nu pot inventa informații care lipsesc din manual. Încearcă să reformulezi întrebarea sau roagă părintele să adauge tema în baza de manuale.`,
+    answer,
+    answerRo: answer,
     sources: [] as CleanSourceRef[],
     notInBase: true,
     noteRu: reasonRu,
   };
 }
 
-function extractHttpStatusAndMessage(error: unknown): { status: number; message: string; code: string } {
+function extractHttpStatusAndMessage(
+  error: unknown,
+  uiLang: UiLanguage,
+): { status: number; message: string; code: string } {
   const errObj = error as { status?: number; code?: string | number; message?: string } | null;
   const rawMessage = errObj?.message ?? '';
   const statusCandidate = Number(errObj?.status ?? errObj?.code);
@@ -142,60 +201,143 @@ function extractHttpStatusAndMessage(error: unknown): { status: number; message:
     return {
       status: 429,
       code: 'RATE_LIMITED',
-      message: 'Serviciul AI este temporar ocupat. Te rugăm să încerci din nou peste câteva secunde.',
+      message:
+        uiLang === 'ru'
+          ? 'Сервис AI временно перегружен. Пожалуйста, попробуйте снова через несколько секунд.'
+          : 'Serviciul AI este temporar ocupat. Te rugăm să încerci din nou peste câteva secunde.',
     };
   }
   if (statusCandidate === 401 || statusCandidate === 403 || rawMessage.toLowerCase().includes('api key')) {
     return {
       status: 503,
       code: 'AI_AUTH_ERROR',
-      message: 'Cheia AI de pe server nu este configurată corect.',
+      message:
+        uiLang === 'ru'
+          ? 'Ключ AI на сервере настроен неверно.'
+          : 'Cheia AI de pe server nu este configurată corect.',
     };
   }
   return {
     status: 502,
     code: 'AI_UPSTREAM_ERROR',
-    message: 'Nu s-a putut genera răspunsul AI în acest moment. Încearcă din nou.',
+    message:
+      uiLang === 'ru'
+        ? 'Не удалось получить ответ AI в данный момент. Попробуйте снова.'
+        : 'Nu s-a putut genera răspunsul AI în acest moment. Încearcă din nou.',
   };
 }
 
-function buildTutorSystemInstruction(subjectId: SubjectId): string {
+function buildTutorSystemInstruction(
+  subjectId: SubjectId,
+  grade: GradeLevel,
+  uiLang: UiLanguage,
+): string {
+  const gradeGuide = getGradeAdaptationGuide(grade, uiLang);
+  const subjectLabel = formatSubjectLabel(subjectId, grade, uiLang);
+
+  if (uiLang === 'ru') {
+    const subjectGuidance =
+      subjectId === 'istorie'
+        ? `Для предмета ${subjectLabel}: опирайся строго на даты, события, исторические личности и термины из переданных фрагментов.`
+        : `Для предмета ${subjectLabel}: бережно сохраняй оригинальные цитаты, названия произведений, имена авторов и термины на языке учебника (включая румынские диакритики ă, â, î, ș, ț). Не искажай цитаты при объяснении на русском.`;
+
+    return [
+      `Ты — EduMentor AI, спокойный и терпеливый репетитор для ученика ${grade} класса.`,
+      gradeGuide,
+      'Обязательные правила:',
+      '1. Отвечай СТРОГО на основе переданных фрагментов учебника.',
+      '2. Если фрагменты НЕ содержат ответа на вопрос, установи notInBase=true, sources=[] и честно напиши на русском, что этой информации пока нет в загруженных фрагментах учебника. Никогда не выдумывай факты.',
+      '3. Ответ ученику (поле answer) пиши на понятном русском языке, но оригинальные термины, имена, определения и короткие цитаты из румынского учебника оставляй в точном оригинальном написании (с диакритиками ă, â, î, ș, ț).',
+      '4. Не включай битые символы (■, □, ) или обрезанные слова.',
+      `5. ${subjectGuidance}`,
+      '6. В поле sources укажи точные главу, тему и страницу использованных фрагментов.',
+      '7. В поле noteRu запиши короткую заметку (1–2 предложения) на русском для родителя/проверки.',
+    ].join('\n');
+  }
+
   const subjectGuidance =
     subjectId === 'istorie'
-      ? 'Pentru Istorie (clasa a VI-a): explică clar, calm și pe înțelesul unui elev de 11–12 ani, sprijinindu-te strict pe datele, evenimentele, personalitățile și termenii din fragmentele oferite. Nu adăuga date sau evenimente externe neprezente în text.'
-      : 'Pentru Limba și literatura română (clasa a VI-a): păstrează cu grijă toate diacriticele românești (ă, â, î, ș, ț). Ajută elevul să înțeleagă textul și să formuleze răspunsuri clare, folosind strict fragmentele oferite.';
+      ? `Pentru ${subjectLabel}: sprijină-te strict pe datele, evenimentele, personalitățile și termenii din fragmentele oferite. Nu adăuga informații externe neprezente în text.`
+      : `Pentru ${subjectLabel}: păstrează cu grijă toate diacriticele românești (ă, â, î, ș, ț) și citatele exacte din text. Ajută elevul să înțeleagă lecția folosind strict fragmentele oferite.`;
 
   return [
-    'Ești EduMentor AI, un meditator calm și răbdător pentru elevi de clasa a VI-a (10–12 ani).',
+    `Ești EduMentor AI, un meditator calm și răbdător pentru un elev din clasa a ${ROMAN_GRADE[grade]}-a.`,
+    gradeGuide,
     'Reguli obligatorii:',
     '1. Răspunde STRICT pe baza fragmentelor din manual furnizate în mesajul utilizatorului.',
-    '2. Dacă fragmentele NU conțin răspunsul la întrebare, setează notInBase=true, sources=[] și scrie sincer în română că această informație nu apare încă în fragmentele încărcate din manual. Nu inventa niciodată fapte din manual.',
-    '3. Răspunsul pentru elev (answerRo) trebuie să fie exclusiv în limba română, clar, politicos, potrivit vârstei (fără ton infantil).',
+    '2. Dacă fragmentele NU conțin răspunsul la întrebare, setează notInBase=true, sources=[] și scrie sincer în română că această informație nu apare încă în fragmentele încărcate din manual. Nu inventa niciodată fapte.',
+    '3. Răspunsul pentru elev (câmpul answer) trebuie să fie exclusiv în limba română, clar, politicos și potrivit nivelului clasei.',
     '4. Nu include simboluri defecte (■, □, ) sau texte trunchiate.',
     `5. ${subjectGuidance}`,
     '6. În sources, citează exact capitolul, tema și pagina fragmentelor folosite.',
-    '7. În noteRu, scrie o notă scurtă (1–2 propoziții) în limba rusă pentru părinte/dezvoltator (aceasta va fi afișată doar în modul de verificare).',
+    '7. În noteRu, scrie o notă scurtă (1–2 propoziții) în limba rusă pentru părinte/verificare.',
   ].join('\n');
 }
 
-function buildQuizSystemInstruction(subjectId: SubjectId, questionCount: number): string {
+function buildQuizSystemInstruction(
+  subjectId: SubjectId,
+  grade: GradeLevel,
+  uiLang: UiLanguage,
+  questionCount: number,
+): string {
   const shortAnswerTarget = questionCount >= 7 ? '2' : '1–2';
+  const gradeGuide = getGradeAdaptationGuide(grade, uiLang);
+  const difficultyGuide =
+    grade <= 6
+      ? uiLang === 'ru'
+        ? 'Сложность вопросов: базовая и понятная (прямые факты, простые причины, главные термины).'
+        : 'Dificultate: accesibilă (fapte clare, cauze simple, termeni de bază).'
+      : grade <= 8
+        ? uiLang === 'ru'
+          ? 'Сложность вопросов: средняя (связи между событиями/понятиями, применение терминов, сравнение фактов).'
+          : 'Dificultate: medie (relații cauză-efect, aplicarea noțiunilor, compararea faptelor).'
+        : uiLang === 'ru'
+          ? 'Сложность вопросов: повышенная, лицейская (анализ тезисов, точные определения, аргументация на основе текста).'
+          : 'Dificultate: nivel de liceu (analiză de text, definiții precise, argumentare pe baza fragmentelor).';
+
+  if (uiLang === 'ru') {
+    const subjectGuidance =
+      subjectId === 'istorie'
+        ? 'Используй категории: chronology (даты/порядок), terminology (термины), comprehension (причины/факты) или carelessness.'
+        : 'Обязательно сохраняй точные цитаты, названия произведений и термины из румынского учебника (ă, â, î, ș, ț). Используй категории: comprehension, terminology или carelessness.';
+
+    return [
+      `Сгенерируй до ${questionCount} коротких и РАЗНЫХ проверочных вопросов для ученика ${grade} класса, строго по переданным фрагментам учебника.`,
+      gradeGuide,
+      difficultyGuide,
+      'Обязательные правила:',
+      '1. Каждый вопрос, вариант ответа, верный ответ и пояснение должны на 100% опираться на факты из фрагментов. Не выдумывай внешние даты, имена или цитаты.',
+      `2. Баланс типов вопросов (для ${questionCount} вопросов):`,
+      '   - multiple_choice (4 чётких варианта, один верный);',
+      '   - true_false (утверждение для оценки Верно/Неверно);',
+      `   - short_answer — ровно ${shortAnswerTarget} коротких открытых вопроса (ответ 1–5 слов, год или ключевая идея) с expectedAnswer, acceptedKeywords (2–5 ключевых слов/форм) и minKeywordsRequired (1 или 2).`,
+      '3. ЗАПРЕЩЕНЫ дубли: каждый вопрос проверяет отдельный факт или понятие.',
+      `4. Если фактов НЕ хватает на ${questionCount} разных вопросов, сгенерируй максимум возможных (не выдумывая), поставь insufficientMaterial=true и заполни materialNoteRo (на румынском) и materialNoteRu (на русском). Иначе insufficientMaterial=false.`,
+      '5. Формулировки вопросов, вариантов и explanationRu пиши на русском языке, бережно сохраняя оригинальные термины/цитаты из учебника (в том числе румынские диакритики ă, â, î, ș, ț). В explanationRo продублируй короткое пояснение на румынском.',
+      '6. Без битых символов (■, □, ).',
+      `7. ${subjectGuidance}`,
+      '8. Укажи точный sourcePage и topicTitle из фрагмента.',
+    ].join('\n');
+  }
+
   const subjectGuidance =
     subjectId === 'istorie'
       ? 'Folosește categorii potrivite: chronology (date/ordine), terminology (concepte), comprehension (cauze/fapte) sau carelessness.'
-      : 'Păstrează impecabil diacriticele românești (ă, â, î, ș, ț, Ă, Â, Î, Ș, Ț). Folosește categorii potrivite: comprehension (înțelegerea textului), terminology (vocabular/noțiuni literare) sau carelessness.';
+      : 'Păstrează impecabil diacriticele românești (ă, â, î, ș, ț, Ă, Â, Î, Ș, Ț) și citatele exacte din text. Folosește categorii potrivite: comprehension, terminology sau carelessness.';
 
   return [
-    `Generează până la ${questionCount} întrebări scurte și DISTINCTE de verificare pentru un elev de clasa a VI-a (10–12 ani), strict din fragmentele de manual furnizate.`,
+    `Generează până la ${questionCount} întrebări scurte și DISTINCTE de verificare pentru un elev din clasa a ${ROMAN_GRADE[grade]}-a, strict din fragmentele de manual furnizate.`,
+    gradeGuide,
+    difficultyGuide,
     'Reguli obligatorii:',
     '1. Fiecare întrebare, opțiune, răspuns corect și explicație trebuie să se bazeze 100% pe faptele existente în fragmentele primite. Nu inventa niciodată date, nume, citate sau concepte externe.',
     `2. Păstrează echilibrul tipurilor de întrebări pentru testul cerut (${questionCount} întrebări):`,
-    '   - multiple_choice (4 opțiuni clare, un singur răspuns corect) — aproximativ jumătate sau puțin peste jumătate din întrebări;',
-    '   - true_false (afirmație clară de evaluat cu Adevărat/Fals) — restul întrebărilor închise;',
-    `   - short_answer — exact ${shortAnswerTarget} întrebări scurte deschise (răspuns de 1–5 cuvinte, un an sau o idee-cheie), cu expectedAnswer, acceptedKeywords (2–5 cuvinte-cheie exacte din text) și minKeywordsRequired (1 sau 2) pentru verificare deterministă în cod.`,
-    '3. INTERZIS dublurile: fiecare întrebare trebuie să verifice un fapt sau un concept diferit (nu reformula aceeași întrebare în două feluri).',
-    `4. Dacă fragmentele primite NU conțin suficiente fapte distincte pentru ${questionCount} întrebări (fără să inventezi sau să repeți), generează numărul maxim posibil de întrebări corecte (de preferat cel puțin 5 dacă textul permite), setează insufficientMaterial=true și scrie un avertisment scurt: materialNoteRo (română, pentru elev) și materialNoteRu (rusă, pentru părinte). Dacă materialul este suficient și ai generat exact ${questionCount} întrebări distincte, setează insufficientMaterial=false și lasă notele goale.`,
-    '5. Limba întrebărilor, opțiunilor și explanationRo este STRICT română, cu diacritice corecte (ă, â, î, ș, ț). explanationRu este 1 propoziție scurtă în rusă pentru părinte/test.',
+    '   - multiple_choice (4 opțiuni clare, un singur răspuns corect);',
+    '   - true_false (afirmație clară de evaluat cu Adevărat/Fals);',
+    `   - short_answer — exact ${shortAnswerTarget} întrebări scurte deschise (răspuns de 1–5 cuvinte, un an sau o idee-cheie), cu expectedAnswer, acceptedKeywords (2–5 cuvinte-cheie exacte din text) și minKeywordsRequired (1 sau 2).`,
+    '3. INTERZIS dublurile: fiecare întrebare trebuie să verifice un fapt sau un concept diferit.',
+    `4. Dacă fragmentele primite NU conțin suficiente fapte distincte pentru ${questionCount} întrebări, generează numărul maxim posibil fără să inventezi, setează insufficientMaterial=true și scrie un avertisment scurt: materialNoteRo (română) și materialNoteRu (rusă). Altfel insufficientMaterial=false.`,
+    '5. Limba întrebărilor, opțiunilor și explanationRo este STRICT română, cu diacritice corecte (ă, â, î, ș, ț). explanationRu este 1 propoziție scurtă în rusă pentru părinte.',
     '6. Nu folosi simboluri defecte (■, □, ).',
     `7. ${subjectGuidance}`,
     '8. Completează sourcePage cu numărul exact al paginii din fragmentul folosit și topicTitle cu tema fragmentului.',
@@ -277,12 +419,14 @@ function sanitizeQuizQuestions(
   chunks: InputChunk[],
   fallbackTopic: string,
   maxQuestions: number,
+  uiLang: UiLanguage,
 ) {
   if (!Array.isArray(rawQuestions)) return [];
   const validPages = new Set(chunks.map((c) => c.page));
   const defaultPage = chunks[0]?.page ?? 1;
   const result = [];
   const seenPrompts: string[] = [];
+  const tfLabels = uiLang === 'ru' ? ['Верно', 'Неверно'] : ['Adevărat', 'Fals'];
 
   for (let i = 0; i < rawQuestions.length && result.length < maxQuestions; i += 1) {
     const item = rawQuestions[i] as Record<string, unknown> | null;
@@ -343,7 +487,7 @@ function sanitizeQuizQuestions(
         id,
         type,
         prompt,
-        options: ['Adevărat', 'Fals'],
+        options: tfLabels,
         correctOptionIndex: correctBoolean ? 0 : 1,
         correctBoolean,
         explanation: explanationRo,
@@ -398,16 +542,24 @@ async function startServer() {
   app.post('/api/tutor/ask', async (req: Request, res: Response) => {
     const body = (req.body ?? {}) as Record<string, unknown>;
     const subjectId = body.subjectId;
+    const grade = clampGrade(body.grade);
+    const uiLang = normalizeUiLang(body.uiLang);
     const question =
       typeof body.question === 'string' ? body.question.trim().slice(0, MAX_QUESTION_LENGTH) : '';
     const testMode = Boolean(body.testMode);
 
     if (!isSubjectId(subjectId)) {
-      res.status(400).json({ error: 'Materia selectată este invalidă.', code: 'INVALID_SUBJECT' });
+      res.status(400).json({
+        error: uiLang === 'ru' ? 'Выбран неверный предмет.' : 'Materia selectată este invalidă.',
+        code: 'INVALID_SUBJECT',
+      });
       return;
     }
     if (question.length < 2) {
-      res.status(400).json({ error: 'Scrie o întrebare mai clară.', code: 'INVALID_QUESTION' });
+      res.status(400).json({
+        error: uiLang === 'ru' ? 'Сформулируйте вопрос точнее.' : 'Scrie o întrebare mai clară.',
+        code: 'INVALID_QUESTION',
+      });
       return;
     }
 
@@ -416,6 +568,8 @@ async function startServer() {
       res.json(
         buildNotInBaseResponse(
           subjectId,
+          grade,
+          uiLang,
           'Нет чистых фрагментов учебника по теме — ответ сформирован без обращения к Gemini.',
         ),
       );
@@ -425,21 +579,27 @@ async function startServer() {
     const ai = getAiClient();
     if (!ai) {
       res.status(503).json({
-        error: 'Cheia GEMINI_API_KEY nu este configurată pe server.',
+        error:
+          uiLang === 'ru'
+            ? 'Ключ GEMINI_API_KEY не настроен на сервере.'
+            : 'Cheia GEMINI_API_KEY nu este configurată pe server.',
         code: 'MISSING_API_KEY',
       });
       return;
     }
 
     const contextBlock = formatChunksForPrompt(cleanChunks);
+    const subjectLabel = formatSubjectLabel(subjectId, grade, uiLang);
 
     try {
       const interaction = await ai.interactions.create({
         model: MODEL_NAME,
-        system_instruction: buildTutorSystemInstruction(subjectId),
+        system_instruction: buildTutorSystemInstruction(subjectId, grade, uiLang),
         input: [
-          `Materie: ${SUBJECT_LABELS[subjectId].ro}`,
-          `Întrebarea elevului: ${question}`,
+          `Materie / Предмет: ${subjectLabel}`,
+          `Clasa / Класс: ${grade}`,
+          `Limba răspunsului / Язык ответа: ${uiLang === 'ru' ? 'Русский (с сохранением оригинальных терминов/цитат)' : 'Română'}`,
+          `Întrebarea elevului / Вопрос ученика: ${question}`,
           '',
           'Fragmente curate din manual (singura sursă permisă):',
           contextBlock,
@@ -453,7 +613,7 @@ async function startServer() {
           schema: {
             type: 'object',
             properties: {
-              answerRo: { type: 'string' },
+              answer: { type: 'string' },
               notInBase: { type: 'boolean' },
               sources: {
                 type: 'array',
@@ -469,7 +629,7 @@ async function startServer() {
               },
               noteRu: { type: 'string' },
             },
-            required: ['answerRo', 'notInBase', 'sources', 'noteRu'],
+            required: ['answer', 'notInBase', 'sources', 'noteRu'],
           },
         },
         store: false,
@@ -478,17 +638,23 @@ async function startServer() {
       const parsed = parseJsonSafe(interaction.output_text);
       if (!parsed) {
         res.status(502).json({
-          error: 'Răspunsul AI nu a putut fi interpretat. Încearcă din nou.',
+          error:
+            uiLang === 'ru'
+              ? 'Не удалось разобрать ответ AI. Попробуйте снова.'
+              : 'Răspunsul AI nu a putut fi interpretat. Încearcă din nou.',
           code: 'INVALID_AI_JSON',
         });
         return;
       }
 
       const notInBase = Boolean(parsed.notInBase);
-      const answerRo = sanitizeOutputText(parsed.answerRo, 3500);
-      if (!answerRo) {
+      const answer = sanitizeOutputText(parsed.answer ?? parsed.answerRo, 3500);
+      if (!answer) {
         res.status(502).json({
-          error: 'Răspunsul AI a fost gol. Încearcă din nou.',
+          error:
+            uiLang === 'ru'
+              ? 'Ответ AI оказался пустым. Попробуйте снова.'
+              : 'Răspunsul AI a fost gol. Încearcă din nou.',
           code: 'EMPTY_AI_RESPONSE',
         });
         return;
@@ -522,13 +688,14 @@ async function startServer() {
       const noteRu = testMode ? sanitizeOutputText(parsed.noteRu, 500) : '';
 
       res.json({
-        answerRo,
+        answer,
+        answerRo: answer,
         notInBase,
         sources: finalSources,
         noteRu: noteRu || undefined,
       });
     } catch (error) {
-      const mapped = extractHttpStatusAndMessage(error);
+      const mapped = extractHttpStatusAndMessage(error, uiLang);
       res.status(mapped.status).json({ error: mapped.message, code: mapped.code });
     }
   });
@@ -536,20 +703,28 @@ async function startServer() {
   app.post('/api/quiz/generate', async (req: Request, res: Response) => {
     const body = (req.body ?? {}) as Record<string, unknown>;
     const subjectId = body.subjectId;
+    const grade = clampGrade(body.grade);
+    const uiLang = normalizeUiLang(body.uiLang);
     const rawCount = Number(body.questionCount);
     const questionCount = Number.isFinite(rawCount)
       ? Math.max(5, Math.min(10, Math.round(rawCount)))
       : 7;
 
     if (!isSubjectId(subjectId)) {
-      res.status(400).json({ error: 'Materia selectată este invalidă.', code: 'INVALID_SUBJECT' });
+      res.status(400).json({
+        error: uiLang === 'ru' ? 'Выбран неверный предмет.' : 'Materia selectată este invalidă.',
+        code: 'INVALID_SUBJECT',
+      });
       return;
     }
 
     const cleanChunks = sanitizeIncomingChunks(body.chunks);
     if (cleanChunks.length === 0) {
       res.status(400).json({
-        error: 'Nu există fragmente curate selectate pentru a genera testul.',
+        error:
+          uiLang === 'ru'
+            ? 'Нет чистых фрагментов для генерации теста.'
+            : 'Nu există fragmente curate selectate pentru a genera testul.',
         code: 'NO_CLEAN_CHUNKS',
       });
       return;
@@ -558,26 +733,32 @@ async function startServer() {
     const ai = getAiClient();
     if (!ai) {
       res.status(503).json({
-        error: 'Cheia GEMINI_API_KEY nu este configurată pe server.',
+        error:
+          uiLang === 'ru'
+            ? 'Ключ GEMINI_API_KEY не настроен на сервере.'
+            : 'Cheia GEMINI_API_KEY nu este configurată pe server.',
         code: 'MISSING_API_KEY',
       });
       return;
     }
 
+    const subjectLabel = formatSubjectLabel(subjectId, grade, uiLang);
     const fallbackTopic =
       (typeof body.topicTitle === 'string' && body.topicTitle.trim().slice(0, 160)) ||
       cleanChunks[0].topic ||
       cleanChunks[0].chapter ||
-      SUBJECT_LABELS[subjectId].ro;
+      subjectLabel;
 
     const contextBlock = formatChunksForPrompt(cleanChunks);
 
     try {
       const interaction = await ai.interactions.create({
         model: MODEL_NAME,
-        system_instruction: buildQuizSystemInstruction(subjectId, questionCount),
+        system_instruction: buildQuizSystemInstruction(subjectId, grade, uiLang, questionCount),
         input: [
-          `Materie: ${SUBJECT_LABELS[subjectId].ro}`,
+          `Materie / Предмет: ${subjectLabel}`,
+          `Clasa / Класс: ${grade}`,
+          `Limba testului / Язык теста: ${uiLang === 'ru' ? 'Русский (с сохранением оригинальных терминов/цитат)' : 'Română'}`,
           `Tema principală: ${fallbackTopic}`,
           `Număr dorit de întrebări: ${questionCount}`,
           '',
@@ -649,7 +830,10 @@ async function startServer() {
       const parsed = parseJsonSafe(interaction.output_text);
       if (!parsed) {
         res.status(502).json({
-          error: 'Testul generat nu a putut fi citit corect. Încearcă din nou.',
+          error:
+            uiLang === 'ru'
+              ? 'Не удалось разобрать сгенерированный тест. Попробуйте снова.'
+              : 'Testul generat nu a putut fi citit corect. Încearcă din nou.',
           code: 'INVALID_AI_JSON',
         });
         return;
@@ -660,10 +844,14 @@ async function startServer() {
         cleanChunks,
         fallbackTopic,
         questionCount,
+        uiLang,
       );
       if (questions.length === 0) {
         res.status(502).json({
-          error: 'Nu s-au putut genera întrebări valide din fragmentele alese.',
+          error:
+            uiLang === 'ru'
+              ? 'Не удалось сгенерировать корректные вопросы из выбранных фрагментов.'
+              : 'Nu s-au putut genera întrebări valide din fragmentele alese.',
           code: 'EMPTY_QUIZ',
         });
         return;
@@ -681,7 +869,8 @@ async function startServer() {
         : '';
 
       const title =
-        sanitizeOutputText(parsed.title, 160) || `Mini-test · ${fallbackTopic}`.slice(0, 160);
+        sanitizeOutputText(parsed.title, 160) ||
+        `${uiLang === 'ru' ? 'Мини-тест' : 'Mini-test'} · ${fallbackTopic}`.slice(0, 160);
 
       res.json({
         title,
@@ -691,7 +880,7 @@ async function startServer() {
         materialNoteRu: materialNoteRu || undefined,
       });
     } catch (error) {
-      const mapped = extractHttpStatusAndMessage(error);
+      const mapped = extractHttpStatusAndMessage(error, uiLang);
       res.status(mapped.status).json({ error: mapped.message, code: mapped.code });
     }
   });

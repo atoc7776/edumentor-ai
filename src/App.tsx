@@ -29,6 +29,8 @@ import {
   setActiveProfileId,
   touchCloudStudentActivity,
   touchStudentProfileActivity,
+  updateCloudStudentLanguage,
+  updateStudentProfileLanguage,
   verifyStudentPin,
   type StudentProfile,
 } from '@/src/modules/profiles';
@@ -51,12 +53,19 @@ import {
 import { TutorWorkspace } from '@/src/modules/tutor';
 import { EntryScreen } from '@/src/pages/EntryScreen';
 import { StudentHomeView } from '@/src/pages/StudentHomeView';
-import { clearAllEduMentorStorage } from '@/src/shared/storage';
+import { UI_TEXT, interpolate } from '@/src/shared/i18n';
+import {
+  STORAGE_KEYS,
+  clearAllEduMentorStorage,
+  readStorage,
+  writeStorage,
+} from '@/src/shared/storage';
 import type {
   AppRole,
   ParentSectionId,
   StudentTabId,
   SubjectId,
+  UiLanguage,
 } from '@/src/shared/types';
 
 type PinPromptState =
@@ -65,6 +74,11 @@ type PinPromptState =
   | null;
 
 type ExtendedRole = AppRole | 'parent_auth';
+
+function loadInitialUiLang(): UiLanguage {
+  const stored = readStorage<string | null>(STORAGE_KEYS.uiLang, null);
+  return stored === 'ru' ? 'ru' : 'ro';
+}
 
 export default function App() {
   const [profiles, setProfiles] = useState<StudentProfile[]>(() => listStudentProfiles());
@@ -78,6 +92,7 @@ export default function App() {
   const [studentTab, setStudentTab] = useState<StudentTabId>('home');
   const [selectedSubjectId, setSelectedSubjectId] = useState<SubjectId>('istorie');
   const [parentSection, setParentSection] = useState<ParentSectionId>('overview');
+  const [uiLang, setUiLangState] = useState<UiLanguage>(() => loadInitialUiLang());
   const [testMode, setTestModeState] = useState<boolean>(() => getTestMode());
   const [pinPrompt, setPinPrompt] = useState<PinPromptState>(null);
   const [pinError, setPinError] = useState<string | null>(null);
@@ -92,10 +107,25 @@ export default function App() {
     profiles.find((item) => item.id === activeProfileId) ?? profiles[0] ?? null;
   const effectiveParentUid = parentUser?.uid ?? null;
   const canSyncCloud = Boolean(isFirebaseConfigured && parentUser?.emailVerified);
+  const pText = UI_TEXT[uiLang].pin;
+  const cText = UI_TEXT[uiLang].common;
 
   useEffect(() => {
-    document.documentElement.lang = role === 'parent' || role === 'parent_auth' ? 'ru' : 'ro';
-  }, [role]);
+    document.documentElement.lang = uiLang;
+  }, [uiLang]);
+
+  const handleChangeUiLang = (nextLang: UiLanguage) => {
+    const safeLang: UiLanguage = nextLang === 'ru' ? 'ru' : 'ro';
+    setUiLangState(safeLang);
+    writeStorage(STORAGE_KEYS.uiLang, safeLang);
+    if (role === 'student' && activeProfile) {
+      const updated = updateStudentProfileLanguage(activeProfile.id, safeLang);
+      setProfiles(updated);
+      if (parentUser?.emailVerified) {
+        void updateCloudStudentLanguage(parentUser.uid, activeProfile.id, safeLang).catch(() => {});
+      }
+    }
+  };
 
   useEffect(() => {
     if (isFirebaseConfigured) {
@@ -227,7 +257,7 @@ export default function App() {
     if (pinPrompt.kind === 'student') {
       const ok = await verifyStudentPin(pinPrompt.profile.id, pin);
       if (!ok) {
-        setPinError('Cod PIN incorect.');
+        setPinError(pText.incorrectStudent);
         return;
       }
       const target = pinPrompt.profile;
@@ -240,9 +270,7 @@ export default function App() {
     const result = await verifyParentPin(pin);
     if (!result.ok) {
       setPinError(
-        result.reason === 'crypto_unavailable'
-          ? 'Невозможно проверить PIN в этом браузере.'
-          : 'Неверный PIN-код.',
+        result.reason === 'crypto_unavailable' ? pText.cryptoUnavailable : pText.incorrectParent,
       );
       return;
     }
@@ -253,7 +281,10 @@ export default function App() {
   };
 
   const handleOpenSubject = (subjectId: SubjectId) => {
-    if (subjectId !== 'istorie' && !hasCleanChunksForSubject(effectiveParentUid, subjectId)) {
+    if (
+      subjectId !== 'istorie' &&
+      !hasCleanChunksForSubject(effectiveParentUid, subjectId, activeProfile?.grade)
+    ) {
       return;
     }
     setSelectedSubjectId(subjectId);
@@ -285,6 +316,8 @@ export default function App() {
     if (role === 'parent_auth') {
       return (
         <ParentAuthPanel
+          uiLang={uiLang}
+          onChangeUiLang={handleChangeUiLang}
           testMode={testMode}
           onToggleTestMode={() => handleToggleTestMode()}
           onAuthenticated={(user) => {
@@ -302,6 +335,8 @@ export default function App() {
       return (
         <ParentShell
           activeSection={parentSection}
+          uiLang={uiLang}
+          onChangeUiLang={handleChangeUiLang}
           testMode={testMode}
           onToggleTestMode={() => handleToggleTestMode()}
           onSelectSection={setParentSection}
@@ -312,6 +347,8 @@ export default function App() {
             section={parentSection}
             profiles={profiles}
             parentUser={parentUser}
+            uiLang={uiLang}
+            onChangeUiLang={handleChangeUiLang}
             selectedProfileId={parentSelectedProfileId}
             onSelectProfileId={setParentSelectedProfileId}
             testMode={testMode}
@@ -344,6 +381,8 @@ export default function App() {
         <StudentShell
           profile={activeProfile}
           activeTab={studentTab}
+          uiLang={uiLang}
+          onChangeUiLang={handleChangeUiLang}
           testMode={testMode}
           onToggleTestMode={() => handleToggleTestMode()}
           onSelectTab={setStudentTab}
@@ -352,9 +391,10 @@ export default function App() {
         >
           {studentTab === 'home' && (
             <StudentHomeView
-              key={`home-${dataSyncVersion}`}
+              key={`home-${dataSyncVersion}-${activeProfile.grade}`}
               profile={activeProfile}
               parentUid={effectiveParentUid}
+              uiLang={uiLang}
               testMode={testMode}
               onNavigate={setStudentTab}
               onOpenSubject={handleOpenSubject}
@@ -362,8 +402,10 @@ export default function App() {
           )}
           {studentTab === 'subjects' && (
             <SubjectList
-              key={`subjects-${dataSyncVersion}`}
+              key={`subjects-${dataSyncVersion}-${activeProfile.grade}`}
               parentUid={effectiveParentUid}
+              grade={activeProfile.grade}
+              uiLang={uiLang}
               selectedSubjectId={selectedSubjectId}
               onOpenSubject={handleOpenSubject}
               testMode={testMode}
@@ -372,6 +414,8 @@ export default function App() {
           {studentTab === 'tutor' && (
             <TutorWorkspace
               profileId={activeProfile.id}
+              grade={activeProfile.grade}
+              uiLang={uiLang}
               parentUid={effectiveParentUid}
               syncCloud={canSyncCloud}
               subjectId={selectedSubjectId}
@@ -384,6 +428,8 @@ export default function App() {
           {studentTab === 'quizzes' && (
             <QuizzesView
               profileId={activeProfile.id}
+              grade={activeProfile.grade}
+              uiLang={uiLang}
               parentUid={effectiveParentUid}
               syncCloud={canSyncCloud}
               subjectId={selectedSubjectId}
@@ -401,6 +447,8 @@ export default function App() {
           {studentTab === 'errors' && (
             <ErrorReviewView
               profileId={activeProfile.id}
+              grade={activeProfile.grade}
+              uiLang={uiLang}
               parentUid={effectiveParentUid}
               syncCloud={canSyncCloud}
               testMode={testMode}
@@ -408,8 +456,10 @@ export default function App() {
           )}
           {studentTab === 'progress' && (
             <StudentProgressView
-              key={`progress-${dataSyncVersion}`}
+              key={`progress-${dataSyncVersion}-${activeProfile.grade}`}
               profileId={activeProfile.id}
+              grade={activeProfile.grade}
+              uiLang={uiLang}
               testMode={testMode}
             />
           )}
@@ -421,6 +471,8 @@ export default function App() {
       <EntryScreen
         profiles={profiles}
         activeProfileId={activeProfileId}
+        uiLang={uiLang}
+        onChangeUiLang={handleChangeUiLang}
         testMode={testMode}
         onToggleTestMode={() => handleToggleTestMode()}
         onSelectProfile={handleRequestSelectProfile}
@@ -439,20 +491,12 @@ export default function App() {
         mode="verify"
         title={
           pinPrompt?.kind === 'parent'
-            ? 'Вход для родителя'
-            : `Profil · ${pinPrompt?.profile.displayName ?? ''}`
+            ? pText.parentTitle
+            : interpolate(pText.studentTitle, { name: pinPrompt?.profile.displayName ?? '' })
         }
-        description={
-          pinPrompt?.kind === 'parent'
-            ? 'Введите 4-значный PIN-код родителя.'
-            : 'Introdu codul PIN din 4 cifre.'
-        }
-        cancelLabel={pinPrompt?.kind === 'parent' ? 'Отмена' : 'Renunță'}
-        invalidError={
-          pinPrompt?.kind === 'parent'
-            ? 'Нужно ввести 4 цифры.'
-            : 'Introdu 4 cifre.'
-        }
+        description={pinPrompt?.kind === 'parent' ? pText.parentDesc : pText.studentDesc}
+        cancelLabel={cText.cancel}
+        invalidError={pText.invalid4}
         errorMessage={pinError}
         onCancel={() => {
           setPinPrompt(null);

@@ -65,7 +65,7 @@ service cloud.firestore {
         && data.ownerUid == parentUid
         && data.ownerUid == request.auth.uid
         && data.email is string && data.email.size() >= 3 && data.email.size() <= 254
-        && data.language is string && data.language == 'ru'
+        && data.language is string && data.language in ['ru', 'ro']
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -111,8 +111,8 @@ service cloud.firestore {
         && data.ownerUid == parentUid
         && data.ownerUid == request.auth.uid
         && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 60
-        && data.grade is int && data.grade == 6
-        && data.language is string && data.language == 'ro'
+        && data.grade is int && data.grade >= 5 && data.grade <= 12
+        && data.language is string && data.language in ['ru', 'ro']
         && hasValidOptionalPinFields(data)
         && data.createdAt is timestamp
         && data.updatedAt is timestamp
@@ -288,8 +288,8 @@ service cloud.firestore {
         && data.authors is string && data.authors.size() <= 200
         && data.publisher is string && data.publisher.size() <= 160
         && data.year is int && data.year >= 1990 && data.year <= 2100
-        && data.grade is int && data.grade == 6
-        && data.language is string && data.language == 'ro'
+        && data.grade is int && data.grade >= 5 && data.grade <= 12
+        && data.language is string && data.language in ['ru', 'ro']
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -408,12 +408,16 @@ service cloud.firestore {
           && isValidStudentProfile(incoming(), parentUid)
           && incoming().ownerUid == existing().ownerUid
           && incoming().createdAt == existing().createdAt
-          && incoming().grade == existing().grade
-          && incoming().language == existing().language
           && incoming().updatedAt == request.time
           && (
-            // Action: Rename profile
+            // Action: Rename profile, change grade (5-12), or change language (ru/ro)
             incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'updatedAt'])
+            || incoming().diff(existing()).affectedKeys().hasOnly(['grade', 'updatedAt'])
+            || incoming().diff(existing()).affectedKeys().hasOnly(['language', 'updatedAt'])
+            || incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'grade', 'updatedAt'])
+            || incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'language', 'updatedAt'])
+            || incoming().diff(existing()).affectedKeys().hasOnly(['grade', 'language', 'updatedAt'])
+            || incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'grade', 'language', 'updatedAt'])
             // Action: Set, rotate, or clear hashed PIN
             || incoming().diff(existing()).affectedKeys().hasOnly([
               'pinAlgorithm',
@@ -560,8 +564,6 @@ service cloud.firestore {
         && existing().parentUid == request.auth.uid
         && incoming().parentUid == existing().parentUid
         && incoming().subjectId == existing().subjectId
-        && incoming().grade == existing().grade
-        && incoming().language == existing().language
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && incoming().diff(existing()).affectedKeys().hasOnly([
@@ -569,6 +571,8 @@ service cloud.firestore {
           'authors',
           'publisher',
           'year',
+          'grade',
+          'language',
           'updatedAt'
         ]);
 

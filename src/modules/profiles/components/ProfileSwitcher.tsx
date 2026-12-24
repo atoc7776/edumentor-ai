@@ -1,4 +1,6 @@
 import { Lock, Plus, Shield, UserRound } from 'lucide-react';
+import { UI_TEXT, formatGradeLabel } from '@/src/shared/i18n';
+import type { UiLanguage } from '@/src/shared/types';
 import { MAX_STUDENT_PROFILES, type StudentProfile } from '../types';
 
 interface ProfileSwitcherProps {
@@ -7,30 +9,9 @@ interface ProfileSwitcherProps {
   onSelectProfile: (profile: StudentProfile) => void;
   onRequestAddProfile?: () => void;
   onOpenParent: () => void;
-  locale: 'ro' | 'ru';
+  locale: UiLanguage;
   compact?: boolean;
 }
-
-const COPY = {
-  ro: {
-    gradeLabel: 'Clasa a VI-a',
-    pinProtected: 'PIN activ',
-    noPin: 'Fără PIN',
-    addProfile: 'Adaugă profil',
-    parentEntry: 'Părinte',
-    active: 'Activ',
-    empty: 'Niciun profil creat încă.',
-  },
-  ru: {
-    gradeLabel: '6 класс',
-    pinProtected: 'PIN включён',
-    noPin: 'Без PIN',
-    addProfile: 'Добавить профиль',
-    parentEntry: 'Кабинет родителя',
-    active: 'Активен',
-    empty: 'Профили учеников ещё не созданы.',
-  },
-};
 
 export function ProfileSwitcher({
   profiles,
@@ -41,12 +22,13 @@ export function ProfileSwitcher({
   locale,
   compact = false,
 }: ProfileSwitcherProps) {
-  const t = COPY[locale];
+  const c = UI_TEXT[locale].common;
+  const e = UI_TEXT[locale].entry;
 
   return (
     <div className={compact ? 'space-y-2' : 'space-y-3'}>
       {profiles.length === 0 ? (
-        <p className="text-sm text-[#526071]">{t.empty}</p>
+        <p className="text-sm text-[#526071]">{e.emptyProfiles}</p>
       ) : (
         <div className={compact ? 'space-y-1.5' : 'grid grid-cols-1 gap-3 sm:grid-cols-2'}>
           {profiles.map((profile) => {
@@ -74,14 +56,14 @@ export function ProfileSwitcher({
                   </span>
                   <div className="min-w-0">
                     <div className="truncate text-sm font-semibold">{profile.displayName}</div>
-                    <div className="flex items-center gap-1.5 text-xs text-[#526071]">
-                      <span>{t.gradeLabel}</span>
+                    <div className="flex items-center gap-1.5 text-xs text-[#526071] tabular-nums">
+                      <span>{formatGradeLabel(profile.grade, locale)}</span>
                       <span aria-hidden="true">·</span>
-                      <span>{profile.pinHash ? t.pinProtected : t.noPin}</span>
+                      <span>{profile.pinHash ? c.pinActive : c.noPin}</span>
                       {isActive && (
                         <>
                           <span aria-hidden="true">·</span>
-                          <span className="font-medium text-[#1E4E68]">{t.active}</span>
+                          <span className="font-medium text-[#1E4E68]">{c.active}</span>
                         </>
                       )}
                     </div>
@@ -104,7 +86,7 @@ export function ProfileSwitcher({
             className="inline-flex min-h-[44px] items-center gap-2 rounded-lg border border-dashed border-[#CBD2DC] bg-white px-4 py-2 text-sm font-medium text-[#141923] transition-colors hover:border-[#1E4E68] hover:text-[#1E4E68] whitespace-nowrap shrink-0"
           >
             <Plus className="h-4 w-4" aria-hidden="true" />
-            <span>{t.addProfile}</span>
+            <span>{e.addProfile}</span>
           </button>
         )}
 
@@ -114,7 +96,7 @@ export function ProfileSwitcher({
           className="inline-flex min-h-[44px] items-center gap-2 rounded-lg border border-[#E2E6EC] bg-white px-4 py-2 text-sm font-medium text-[#526071] transition-colors hover:border-[#CBD2DC] hover:text-[#141923] whitespace-nowrap shrink-0"
         >
           <Shield className="h-4 w-4" aria-hidden="true" />
-          <span>{t.parentEntry}</span>
+          <span>{c.parent}</span>
         </button>
       </div>
     </div>

@@ -14,7 +14,7 @@ import {
 } from 'firebase/firestore';
 import { OperationType, db, handleFirestoreError } from '@/src/modules/auth';
 import { STORAGE_KEYS, readStorage, writeStorage } from '@/src/shared/storage';
-import type { SubjectId } from '@/src/shared/types';
+import { clampGradeLevel, type GradeLevel, type SubjectId } from '@/src/shared/types';
 import { BLUEPRINT_LIMITS, isValidFirestoreId } from '@/src/shared/validation';
 import { countWords } from './chunker';
 import type {
@@ -107,8 +107,8 @@ export async function fetchCloudTextbooks(parentUid: string): Promise<TextbookRe
         authors: String(data.authors ?? ''),
         publisher: String(data.publisher ?? ''),
         year: Number(data.year ?? new Date().getFullYear()),
-        grade: 6,
-        language: 'ro',
+        grade: clampGradeLevel(data.grade, 6),
+        language: data.language === 'ru' ? 'ru' : 'ro',
         createdAt: timestampToIso(data.createdAt),
         updatedAt: timestampToIso(data.updatedAt),
       };
@@ -169,8 +169,8 @@ export function buildLocalTextbookRecord(
     authors: input.authors.trim().slice(0, BLUEPRINT_LIMITS.textbookAuthorsMax),
     publisher: input.publisher.trim().slice(0, BLUEPRINT_LIMITS.textbookPublisherMax),
     year: clampYear(input.year),
-    grade: 6,
-    language: 'ro',
+    grade: clampGradeLevel(input.grade, 6),
+    language: input.language === 'ru' ? 'ru' : 'ro',
     createdAt: now,
     updatedAt: now,
   };
@@ -187,6 +187,8 @@ export async function saveTextbookMetadata(
   const ownerId = options.parentUid ?? 'local';
   const existing = options.existing ?? null;
   const now = new Date().toISOString();
+  const safeGrade = clampGradeLevel(input.grade, existing?.grade ?? 6);
+  const safeLanguage = input.language === 'ru' ? 'ru' : input.language === 'ro' ? 'ro' : (existing?.language ?? 'ro');
 
   const record: TextbookRecord = existing
     ? {
@@ -195,14 +197,26 @@ export async function saveTextbookMetadata(
         authors: input.authors.trim().slice(0, BLUEPRINT_LIMITS.textbookAuthorsMax),
         publisher: input.publisher.trim().slice(0, BLUEPRINT_LIMITS.textbookPublisherMax),
         year: clampYear(input.year),
+        grade: safeGrade,
+        language: safeLanguage,
         updatedAt: now,
       }
-    : buildLocalTextbookRecord(ownerId, input);
+    : buildLocalTextbookRecord(ownerId, { ...input, grade: safeGrade, language: safeLanguage });
 
   const currentList = listLocalTextbooks();
   const nextList = existing
     ? currentList.map((item) => (item.id === record.id ? record : item))
-    : [...currentList.filter((item) => item.subjectId !== record.subjectId), record];
+    : [
+        ...currentList.filter(
+          (item) =>
+            !(
+              item.subjectId === record.subjectId &&
+              clampGradeLevel(item.grade, 6) === record.grade &&
+              item.parentUid === record.parentUid
+            ),
+        ),
+        record,
+      ];
   saveLocalTextbooks(nextList);
 
   if (options.syncCloud && db && options.parentUid && isValidFirestoreId(options.parentUid)) {
@@ -215,6 +229,8 @@ export async function saveTextbookMetadata(
           authors: record.authors,
           publisher: record.publisher,
           year: record.year,
+          grade: record.grade,
+          language: record.language,
           updatedAt: serverTimestamp(),
         });
       } else {
@@ -225,8 +241,8 @@ export async function saveTextbookMetadata(
           authors: record.authors,
           publisher: record.publisher,
           year: record.year,
-          grade: 6,
-          language: 'ro',
+          grade: record.grade,
+          language: record.language,
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
         });
@@ -412,6 +428,15 @@ export async function removeTextbookChunksBatch(
   return { deletedCount: current.length - next.length, synced: false };
 }
 
-export function getLocalTextbookBySubject(subjectId: SubjectId): TextbookRecord | null {
-  return listLocalTextbooks().find((item) => item.subjectId === subjectId) ?? null;
+export function getLocalTextbookBySubject(
+  subjectId: SubjectId,
+  grade?: GradeLevel,
+): TextbookRecord | null {
+  return (
+    listLocalTextbooks().find(
+      (item) =>
+        item.subjectId === subjectId &&
+        (grade === undefined || clampGradeLevel(item.grade, 6) === grade),
+    ) ?? null
+  );
 }

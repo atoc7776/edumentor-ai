@@ -12,11 +12,19 @@ import { InspectionNote } from '@/src/components/InspectionNote';
 import { recordQuizCompletion } from '@/src/modules/progress';
 import {
   getChunksForOwnerAndSubject,
-  getSubjectById,
   listSubjects,
   type TextbookChunkRecord,
 } from '@/src/modules/textbookBase';
-import type { SubjectId } from '@/src/shared/types';
+import {
+  UI_TEXT,
+  formatGradeLabel,
+  formatGradeShort,
+  getQuestionTypeLabel,
+  getSubjectShortTitle,
+  getSubjectTitle,
+  interpolate,
+} from '@/src/shared/i18n';
+import type { GradeLevel, SubjectId, UiLanguage } from '@/src/shared/types';
 import { generateQuizApi } from '../api';
 import { gradeQuiz, type QuizGradingSummary } from '../grader';
 import {
@@ -28,6 +36,8 @@ import type { QuizAnswerValue, QuizAttempt, QuizDefinition } from '../types';
 
 interface QuizzesViewProps {
   profileId: string;
+  grade: GradeLevel;
+  uiLang: UiLanguage;
   parentUid: string | null;
   syncCloud: boolean;
   subjectId: SubjectId;
@@ -46,14 +56,10 @@ function createId(prefix: string): string {
   return `${prefix}_${Date.now()}_${Math.random().toString(36).slice(2, 9)}`;
 }
 
-const QUESTION_TYPE_LABEL_RO: Record<string, string> = {
-  multiple_choice: 'Alegere multiplă',
-  true_false: 'Adevărat / Fals',
-  short_answer: 'Răspuns scurt',
-};
-
 export function QuizzesView({
   profileId,
+  grade,
+  uiLang,
   parentUid,
   syncCloud,
   subjectId,
@@ -64,11 +70,15 @@ export function QuizzesView({
   onSelectSubject,
   onGoToLessons,
 }: QuizzesViewProps) {
-  const subject = getSubjectById(subjectId);
+  const t = UI_TEXT[uiLang].quizzes;
+  const gradeLabel = formatGradeLabel(grade, uiLang);
+  const subjectTitle = getSubjectTitle(subjectId, uiLang);
+  const subjectShort = getSubjectShortTitle(subjectId, uiLang);
   const allSubjects = listSubjects();
+
   const baseInfo = useMemo(
-    () => getChunksForOwnerAndSubject(parentUid, subjectId),
-    [parentUid, subjectId],
+    () => getChunksForOwnerAndSubject(parentUid, subjectId, grade),
+    [parentUid, subjectId, grade],
   );
 
   const [selectedChunkIds, setSelectedChunkIds] = useState<string[]>([]);
@@ -119,9 +129,9 @@ export function QuizzesView({
     () =>
       allSubjects.map((item) => ({
         definition: item,
-        cleanCount: getChunksForOwnerAndSubject(parentUid, item.id).cleanChunks.length,
+        cleanCount: getChunksForOwnerAndSubject(parentUid, item.id, grade).cleanChunks.length,
       })),
-    [allSubjects, parentUid],
+    [allSubjects, parentUid, grade],
   );
 
   const toggleChunkSelection = (chunkId: string) => {
@@ -153,11 +163,12 @@ export function QuizzesView({
         initialTopicTitle ||
         chosenChunks[0].topic ||
         chosenChunks[0].chapter ||
-        subject?.titleRo ||
-        'Mini-test';
+        subjectTitle;
 
       const generated = await generateQuizApi({
         subjectId,
+        grade,
+        uiLang,
         chunks: chosenChunks,
         questionCount,
         topicTitle,
@@ -166,6 +177,7 @@ export function QuizzesView({
       const definition: QuizDefinition = {
         id: createId('quiz'),
         subjectId,
+        grade,
         title: generated.title,
         lessonId: null,
         sourceChunkIds: chosenChunks.map((c) => c.id),
@@ -187,7 +199,9 @@ export function QuizzesView({
       setGenError(
         error instanceof Error
           ? error.message
-          : 'Nu s-a putut genera testul în acest moment. Încearcă din nou.',
+          : uiLang === 'ru'
+            ? 'Не удалось сгенерировать тест сейчас. Попробуйте снова.'
+            : 'Nu s-a putut genera testul în acest moment. Încearcă din nou.',
       );
     } finally {
       setIsGenerating(false);
@@ -215,16 +229,18 @@ export function QuizzesView({
   const handleSubmitQuiz = async () => {
     if (!activeQuiz || gradingSummary) return;
 
-    const summary = gradeQuiz(activeQuiz, answers, profileId);
+    const summary = gradeQuiz(activeQuiz, answers, profileId, uiLang);
     setGradingSummary(summary);
 
     const elapsedMinutes = Math.max(1, Math.min(60, Math.round((Date.now() - quizStartMs) / 60000)));
     const now = new Date().toISOString();
+    const attemptGrade = activeQuiz.grade ?? grade;
     const attempt: QuizAttempt = {
       id: createId('att'),
       profileId,
       quizId: activeQuiz.id,
       subjectId: activeQuiz.subjectId,
+      grade: attemptGrade,
       topicTitle: activeQuiz.title.slice(0, 160),
       correctCount: summary.correctCount,
       totalQuestions: summary.totalQuestions,
@@ -239,6 +255,7 @@ export function QuizzesView({
             id: createId('sess'),
             profileId,
             subjectId: activeQuiz.subjectId,
+            grade: attemptGrade,
             topicTitle: activeQuiz.title.slice(0, 160),
             durationMinutes: elapsedMinutes,
             kind: 'quiz',
@@ -255,13 +272,9 @@ export function QuizzesView({
           .sort((a, b) => new Date(b.completedAt).getTime() - new Date(a.completedAt).getTime()),
       );
 
-      setSaveNotice(
-        synced
-          ? 'Rezultatul a fost salvat și sincronizat.'
-          : 'Rezultatul a fost salvat în istoricul tău.',
-      );
+      setSaveNotice(synced ? t.savedSynced : t.savedLocal);
     } catch {
-      setSaveNotice('Rezultatul a fost salvat local.');
+      setSaveNotice(t.savedLocal);
     }
   };
 
@@ -270,15 +283,12 @@ export function QuizzesView({
       <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
         <div className="space-y-1.5">
           <p className="text-xs font-medium text-[#6E7C8E]">
-            Verificare · {subject?.titleRo ?? 'Istorie'} · Clasa a VI-a
+            {interpolate(t.eyebrow, { subject: subjectTitle, grade: gradeLabel })}
           </p>
           <h1 className="font-editorial text-2xl font-semibold tracking-tight text-[#141923] sm:text-3xl">
-            Teste
+            {t.title}
           </h1>
-          <p className="max-w-2xl text-sm leading-relaxed text-[#526071]">
-            Generează un test (5, 7 sau 10 întrebări) strict din fragmentele curate ale manualului:
-            alegere multiplă, adevărat/fals și 1–2 răspunsuri scurte.
-          </p>
+          <p className="max-w-2xl text-sm leading-relaxed text-[#526071]">{t.subtitle}</p>
         </div>
 
         <div className="flex flex-wrap items-center gap-1 rounded-xl border border-[#E2E6EC] bg-[#F0F2F5] p-1">
@@ -299,34 +309,32 @@ export function QuizzesView({
                       : 'cursor-not-allowed text-[#9AA4B2]'
                 }`}
               >
-                {definition.shortTitleRo}
+                {getSubjectShortTitle(definition.id, uiLang)}
               </button>
             );
           })}
         </div>
       </div>
 
-      <InspectionNote enabled={testMode} title="Модуль quizzes (детерминированная проверка)">
-        Вопросы генерируются через Gemini Flash (<code>gemini-helium</code>) только по выбранным
-        чистым фрагментам. Проверка ответов выполняется программно (<code>grader.ts</code>): точное
-        совпадение для закрытых вопросов и нормализованное сопоставление ключевых слов для{' '}
-        <code>short_answer</code>. Сохранённых тестов: {savedQuizzes.length}, попыток:{' '}
-        {attempts.length}.
+      <InspectionNote enabled={testMode} title={uiLang === 'ru' ? 'Модуль тестов (5–12 кл.)' : 'Modul teste (clasele V–XII)'}>
+        {uiLang === 'ru'
+          ? `Вопросы генерируются через gemini-helium строго по выбранным фрагментам для «${gradeLabel}». Язык: ${uiLang.toUpperCase()}. Проверка выполняется в коде (grader.ts).`
+          : `Întrebările sunt generate prin gemini-helium strict din fragmentele pentru ${gradeLabel}. Limbă: ${uiLang.toUpperCase()}. Verificarea este deterministă în cod (grader.ts).`}
       </InspectionNote>
 
       {baseInfo.cleanChunks.length === 0 ? (
         <EmptyState
           icon={ClipboardCheck}
-          meta="0 fragmente disponibile · 0 încercări înregistrate"
-          title="Niciun test disponibil momentan"
-          description="Testele pot fi generate doar după ce fragmente curate din manual sunt încărcate."
+          meta={t.emptyMeta}
+          title={t.emptyTitle}
+          description={interpolate(t.emptyDesc, { grade: gradeLabel })}
           action={
             <button
               type="button"
               onClick={onGoToLessons}
               className="inline-flex min-h-[44px] items-center justify-center rounded-xl border border-[#E2E6EC] bg-[#F6F7F9] px-4 py-2 text-sm font-medium text-[#141923] transition-colors hover:bg-[#E9F0F4] whitespace-nowrap shrink-0"
             >
-              Înapoi la lecții
+              {t.backToLessons}
             </button>
           }
         />
@@ -338,12 +346,17 @@ export function QuizzesView({
                 {activeQuiz.title}
               </h2>
               <p className="mt-0.5 text-xs text-[#6E7C8E] tabular-nums">
-                {activeQuiz.questions.length}
                 {activeQuiz.requestedQuestionCount &&
                 activeQuiz.requestedQuestionCount > activeQuiz.questions.length
-                  ? ` din ${activeQuiz.requestedQuestionCount}`
-                  : ''}{' '}
-                întrebări · {subject?.shortTitleRo}
+                  ? interpolate(t.questionsOf, {
+                      count: activeQuiz.questions.length,
+                      total: activeQuiz.requestedQuestionCount,
+                    })
+                  : interpolate(t.questionsSimple, { count: activeQuiz.questions.length })}
+                {' · '}
+                {subjectShort}
+                {' · '}
+                {formatGradeShort(activeQuiz.grade ?? grade, uiLang)}
               </p>
             </div>
             <button
@@ -356,21 +369,16 @@ export function QuizzesView({
               }}
               className="min-h-[40px] rounded-xl border border-[#E2E6EC] bg-[#F6F7F9] px-4 py-2 text-xs font-medium text-[#141923] transition-colors hover:bg-[#E9F0F4] whitespace-nowrap shrink-0"
             >
-              Alege alte fragmente
+              {t.chooseOtherChunks}
             </button>
           </div>
 
           {activeQuiz.insufficientMaterial && (
             <div className="space-y-1.5 rounded-2xl border border-[#E2D4C0] bg-[#FAF3EA] px-5 py-3.5 text-xs leading-relaxed text-[#5C3409]">
               <p>
-                {activeQuiz.materialNoteRo ||
-                  `În fragmentele selectate au fost suficiente fapte pentru ${activeQuiz.questions.length} întrebări distincte. Pentru un test mai lung, roagă părintele să adauge mai multe fragmente la această temă.`}
+                {(uiLang === 'ru' ? activeQuiz.materialNoteRu : activeQuiz.materialNoteRo) ||
+                  interpolate(t.insufficientFallback, { count: activeQuiz.questions.length })}
               </p>
-              {testMode && activeQuiz.materialNoteRu && (
-                <p lang="ru" className="opacity-90">
-                  Проверка (тест): {activeQuiz.materialNoteRu}
-                </p>
-              )}
             </div>
           )}
 
@@ -378,7 +386,7 @@ export function QuizzesView({
             <div className="rounded-2xl border border-[#E2E6EC] bg-white p-6">
               <div className="flex flex-wrap items-center justify-between gap-4">
                 <div>
-                  <p className="text-xs font-medium text-[#6E7C8E]">Rezultatul tău</p>
+                  <p className="text-xs font-medium text-[#6E7C8E]">{t.yourResult}</p>
                   <p className="mt-1 font-editorial text-3xl font-semibold text-[#141923] tabular-nums">
                     {gradingSummary.correctCount} / {gradingSummary.totalQuestions}
                     <span className="ml-3 text-lg font-medium text-[#526071]">
@@ -398,13 +406,12 @@ export function QuizzesView({
                   className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl border border-[#E2E6EC] bg-[#F6F7F9] px-4 py-2 text-sm font-medium text-[#141923] transition-colors hover:bg-[#E9F0F4] whitespace-nowrap shrink-0"
                 >
                   <RotateCcw className="h-4 w-4" aria-hidden="true" />
-                  <span>Încearcă din nou</span>
+                  <span>{t.retryBtn}</span>
                 </button>
               </div>
               {gradingSummary.errorRecords.length > 0 && (
                 <p className="mt-3 border-t border-[#E2E6EC] pt-3 text-xs text-[#526071]">
-                  {gradingSummary.errorRecords.length} întrebări au fost adăugate în secțiunea
-                  „Repetare” pentru consolidare.
+                  {interpolate(t.addedToReview, { count: gradingSummary.errorRecords.length })}
                 </p>
               )}
             </div>
@@ -422,7 +429,8 @@ export function QuizzesView({
                 >
                   <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[#6E7C8E] tabular-nums">
                     <span>
-                      Întrebarea {qIndex + 1} · {QUESTION_TYPE_LABEL_RO[question.type] ?? 'Întrebare'}
+                      {interpolate(t.questionIndex, { index: qIndex + 1 })} ·{' '}
+                      {getQuestionTypeLabel(question.type, uiLang)}
                       {question.sourcePage ? ` · p. ${question.sourcePage}` : ''}
                     </span>
                     {graded && (
@@ -436,7 +444,7 @@ export function QuizzesView({
                         ) : (
                           <XCircle className="h-4 w-4" aria-hidden="true" />
                         )}
-                        {graded.isCorrect ? 'Corect' : 'De revăzut'}
+                        {graded.isCorrect ? t.correct : t.needsReview}
                       </span>
                     )}
                   </div>
@@ -516,7 +524,7 @@ export function QuizzesView({
                             }
                             className={`min-h-[44px] rounded-xl border px-4 py-2.5 text-sm font-medium transition-colors ${styleClass}`}
                           >
-                            {boolVal ? 'Adevărat' : 'Fals'}
+                            {boolVal ? t.trueLabel : t.falseLabel}
                           </button>
                         );
                       })}
@@ -526,7 +534,7 @@ export function QuizzesView({
                   {question.type === 'short_answer' && (
                     <div className="space-y-2">
                       <label className="sr-only" htmlFor={`quiz-short-${question.id}`}>
-                        Răspuns scurt
+                        {getQuestionTypeLabel('short_answer', uiLang)}
                       </label>
                       <input
                         id={`quiz-short-${question.id}`}
@@ -540,7 +548,7 @@ export function QuizzesView({
                           }))
                         }
                         maxLength={200}
-                        placeholder="Scrie un răspuns scurt (1–5 cuvinte sau un an)..."
+                        placeholder={t.shortPlaceholder}
                         className="min-h-[44px] w-full max-w-lg rounded-xl border border-[#E2E6EC] bg-[#FAFBFC] px-4 py-2.5 text-sm text-[#141923] placeholder:text-[#8A94A3] outline-none focus:border-[#1E4E68]"
                       />
                     </div>
@@ -550,16 +558,21 @@ export function QuizzesView({
                     <div className="space-y-2 border-t border-[#E2E6EC] pt-3 text-sm">
                       {!graded.isCorrect && (
                         <p className="text-xs font-medium text-[#526071]">
-                          Răspuns corect: <span className="text-[#141923]">{graded.expectedAnswerDisplay}</span>
+                          {t.correctAnswerLabel}{' '}
+                          <span className="text-[#141923]">{graded.expectedAnswerDisplay}</span>
                         </p>
                       )}
-                      <p className="text-[#526071]">{graded.explanationRo}</p>
+                      <p className="text-[#526071]">
+                        {uiLang === 'ru' ? graded.explanationRu : graded.explanationRo}
+                      </p>
                       {testMode && (
                         <div
                           lang="ru"
                           className="space-y-1 rounded-xl bg-[#FAF3EA] px-3 py-2 text-xs text-[#5C3409]"
                         >
-                          <p>Проверка (тест): {graded.explanationRu}</p>
+                          <p>
+                            {uiLang === 'ru' ? `RO: ${graded.explanationRo}` : `RU: ${graded.explanationRu}`}
+                          </p>
                           {question.type === 'short_answer' && question.acceptedKeywords && (
                             <p className="font-mono text-[11px]">
                               Ключевые слова: [{question.acceptedKeywords.join(', ')}] · совпало: [
@@ -583,7 +596,7 @@ export function QuizzesView({
                 onClick={handleSubmitQuiz}
                 className="inline-flex min-h-[44px] items-center justify-center rounded-xl bg-[#1E4E68] px-6 py-2.5 text-sm font-medium text-white transition-colors hover:bg-[#173E53] disabled:cursor-not-allowed disabled:opacity-50 whitespace-nowrap shrink-0"
               >
-                Verifică răspunsurile
+                {t.checkAnswers}
               </button>
             </div>
           )}
@@ -593,11 +606,10 @@ export function QuizzesView({
           <div className="space-y-4 rounded-2xl border border-[#E2E6EC] bg-white p-6 lg:col-span-2">
             <div className="space-y-1">
               <h2 className="font-editorial text-lg font-semibold text-[#141923]">
-                Creează un test din manual
+                {t.createTitle}
               </h2>
               <p className="text-xs text-[#6E7C8E] tabular-nums">
-                Alege 1–5 fragmente curate ({selectedChunkIds.length} selectate) și numărul de
-                întrebări (echilibru între alegere multiplă, adevărat/fals și 1–2 răspunsuri scurte).
+                {interpolate(t.createDesc, { selected: selectedChunkIds.length })}
               </p>
             </div>
 
@@ -636,7 +648,7 @@ export function QuizzesView({
 
             <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
               <div className="flex items-center gap-2">
-                <span className="text-xs text-[#6E7C8E]">Întrebări:</span>
+                <span className="text-xs text-[#6E7C8E]">{t.questionsLabel}</span>
                 {([5, 7, 10] as const).map((count) => (
                   <button
                     key={count}
@@ -662,12 +674,12 @@ export function QuizzesView({
                 {isGenerating ? (
                   <>
                     <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
-                    <span>Se generează...</span>
+                    <span>{t.generating}</span>
                   </>
                 ) : (
                   <>
                     <Sparkles className="h-4 w-4" aria-hidden="true" />
-                    <span>Generează test ({questionCount})</span>
+                    <span>{interpolate(t.generateBtn, { count: questionCount })}</span>
                   </>
                 )}
               </button>
@@ -676,12 +688,10 @@ export function QuizzesView({
 
           <div className="space-y-4 rounded-2xl border border-[#E2E6EC] bg-white p-6">
             <h2 className="font-editorial text-lg font-semibold text-[#141923]">
-              Teste recente
+              {t.recentQuizzes}
             </h2>
             {savedQuizzes.length === 0 ? (
-              <p className="text-sm text-[#526071]">
-                Nu ai generat încă niciun mini-test la această materie.
-              </p>
+              <p className="text-sm text-[#526071]">{t.noQuizzes}</p>
             ) : (
               <ul className="divide-y divide-[#E2E6EC]">
                 {savedQuizzes.slice(0, 6).map((quiz) => (
@@ -695,7 +705,8 @@ export function QuizzesView({
                         {quiz.title}
                       </p>
                       <p className="mt-0.5 text-xs text-[#6E7C8E] tabular-nums">
-                        {quiz.questions.length} întrebări · reia testul
+                        {interpolate(t.questionsSimple, { count: quiz.questions.length })} ·{' '}
+                        {formatGradeShort(quiz.grade ?? grade, uiLang)} · {t.resumeQuiz}
                       </p>
                     </button>
                   </li>
@@ -705,14 +716,16 @@ export function QuizzesView({
 
             {attempts.length > 0 && (
               <div className="border-t border-[#E2E6EC] pt-4">
-                <p className="text-xs font-medium text-[#6E7C8E]">Ultimele încercări</p>
+                <p className="text-xs font-medium text-[#6E7C8E]">{t.recentAttempts}</p>
                 <ul className="mt-2 space-y-2">
                   {attempts.slice(0, 4).map((att) => (
                     <li
                       key={att.id}
                       className="flex items-center justify-between gap-2 text-xs text-[#526071] tabular-nums"
                     >
-                      <span className="line-clamp-1">{att.topicTitle}</span>
+                      <span className="line-clamp-1">
+                        {att.topicTitle} ({formatGradeShort(att.grade ?? grade, uiLang)})
+                      </span>
                       <span className="font-semibold text-[#141923] whitespace-nowrap shrink-0">
                         {att.correctCount}/{att.totalQuestions}
                       </span>

@@ -1,12 +1,13 @@
 import { useEffect, useState } from 'react';
+import { UI_TEXT, formatGradeLabel, getSubjectTitle, interpolate } from '@/src/shared/i18n';
+import { GRADE_LEVELS, type GradeLevel, type SubjectId, type UiLanguage } from '@/src/shared/types';
 import { BLUEPRINT_LIMITS } from '@/src/shared/validation';
-import type { SubjectId } from '@/src/shared/types';
 import type { TextbookMetadataInput, TextbookRecord } from '../types';
 
 interface TextbookMetadataFormProps {
   subjectId: SubjectId;
-  subjectTitleRu: string;
-  subjectTitleRo: string;
+  defaultGrade: GradeLevel;
+  uiLang: UiLanguage;
   existing: TextbookRecord | null;
   busy: boolean;
   onSave: (input: TextbookMetadataInput) => Promise<void>;
@@ -15,17 +16,22 @@ interface TextbookMetadataFormProps {
 
 export function TextbookMetadataForm({
   subjectId,
-  subjectTitleRu,
-  subjectTitleRo,
+  defaultGrade,
+  uiLang,
   existing,
   busy,
   onSave,
   onCancel,
 }: TextbookMetadataFormProps) {
+  const t = UI_TEXT[uiLang].textbookMeta;
+  const c = UI_TEXT[uiLang].common;
+
   const [title, setTitle] = useState(existing?.title ?? '');
   const [authors, setAuthors] = useState(existing?.authors ?? '');
   const [publisher, setPublisher] = useState(existing?.publisher ?? '');
   const [year, setYear] = useState(existing ? String(existing.year) : '');
+  const [grade, setGrade] = useState<GradeLevel>(existing?.grade ?? defaultGrade);
+  const [language, setLanguage] = useState<UiLanguage>(existing?.language ?? 'ro');
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -33,8 +39,10 @@ export function TextbookMetadataForm({
     setAuthors(existing?.authors ?? '');
     setPublisher(existing?.publisher ?? '');
     setYear(existing ? String(existing.year) : '');
+    setGrade(existing?.grade ?? defaultGrade);
+    setLanguage(existing?.language ?? 'ro');
     setError(null);
-  }, [existing, subjectId]);
+  }, [existing, subjectId, defaultGrade]);
 
   const handleSubmit = async (event: React.FormEvent) => {
     event.preventDefault();
@@ -42,7 +50,7 @@ export function TextbookMetadataForm({
 
     const trimmedTitle = title.trim();
     if (!trimmedTitle) {
-      setError('Укажите реальное название учебника.');
+      setError(t.errTitle);
       return;
     }
 
@@ -53,7 +61,10 @@ export function TextbookMetadataForm({
       parsedYear > BLUEPRINT_LIMITS.textbookYearMax
     ) {
       setError(
-        `Укажите год издания в диапазоне ${BLUEPRINT_LIMITS.textbookYearMin}–${BLUEPRINT_LIMITS.textbookYearMax}.`,
+        interpolate(t.errYear, {
+          min: BLUEPRINT_LIMITS.textbookYearMin,
+          max: BLUEPRINT_LIMITS.textbookYearMax,
+        }),
       );
       return;
     }
@@ -64,6 +75,8 @@ export function TextbookMetadataForm({
       authors: authors.trim(),
       publisher: publisher.trim(),
       year: parsedYear,
+      grade,
+      language,
     });
   };
 
@@ -74,21 +87,19 @@ export function TextbookMetadataForm({
     >
       <div className="space-y-1">
         <p className="text-xs font-medium text-[#6E7C8E]">
-          {subjectTitleRo} · {subjectTitleRu} · 6 класс · Румынский язык
+          {getSubjectTitle(subjectId, uiLang)} · {formatGradeLabel(grade, uiLang)} ·{' '}
+          {language.toUpperCase()}
         </p>
         <h3 className="font-editorial text-xl font-semibold text-[#141923]">
-          {existing ? 'Редактировать метаданные учебника' : 'Добавить метаданные учебника'}
+          {existing ? t.editTitle : t.addTitle}
         </h3>
-        <p className="text-sm text-[#526071]">
-          Заполните данные реального печатного или PDF-учебника. Оригинальный PDF никуда не
-          загружается — в коллекцию <code>textbooks</code> сохраняются только эти поля.
-        </p>
+        <p className="text-sm text-[#526071]">{t.desc}</p>
       </div>
 
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
         <div className="space-y-1.5 sm:col-span-2">
           <label htmlFor="tb-title" className="block text-sm font-medium text-[#141923]">
-            Название учебника *
+            {t.titleLabel}
           </label>
           <input
             id="tb-title"
@@ -96,14 +107,14 @@ export function TextbookMetadataForm({
             maxLength={BLUEPRINT_LIMITS.textbookTitleMax}
             value={title}
             onChange={(event) => setTitle(event.target.value)}
-            placeholder="Например, название с обложки вашего учебника"
+            placeholder={t.titlePlaceholder}
             className="min-h-[44px] w-full rounded-xl border border-[#CBD2DC] bg-[#F6F7F9] px-4 text-sm text-[#141923] placeholder:text-[#6E7C8E] focus:bg-white"
           />
         </div>
 
         <div className="space-y-1.5 sm:col-span-2">
           <label htmlFor="tb-authors" className="block text-sm font-medium text-[#141923]">
-            Авторы
+            {t.authorsLabel}
           </label>
           <input
             id="tb-authors"
@@ -111,14 +122,14 @@ export function TextbookMetadataForm({
             maxLength={BLUEPRINT_LIMITS.textbookAuthorsMax}
             value={authors}
             onChange={(event) => setAuthors(event.target.value)}
-            placeholder="Укажите авторов с титульной страницы"
+            placeholder={t.authorsPlaceholder}
             className="min-h-[44px] w-full rounded-xl border border-[#CBD2DC] bg-[#F6F7F9] px-4 text-sm text-[#141923] placeholder:text-[#6E7C8E] focus:bg-white"
           />
         </div>
 
         <div className="space-y-1.5">
           <label htmlFor="tb-publisher" className="block text-sm font-medium text-[#141923]">
-            Издательство
+            {t.publisherLabel}
           </label>
           <input
             id="tb-publisher"
@@ -126,14 +137,14 @@ export function TextbookMetadataForm({
             maxLength={BLUEPRINT_LIMITS.textbookPublisherMax}
             value={publisher}
             onChange={(event) => setPublisher(event.target.value)}
-            placeholder="Название издательства"
+            placeholder={t.publisherPlaceholder}
             className="min-h-[44px] w-full rounded-xl border border-[#CBD2DC] bg-[#F6F7F9] px-4 text-sm text-[#141923] placeholder:text-[#6E7C8E] focus:bg-white"
           />
         </div>
 
         <div className="space-y-1.5">
           <label htmlFor="tb-year" className="block text-sm font-medium text-[#141923]">
-            Год издания *
+            {t.yearLabel}
           </label>
           <input
             id="tb-year"
@@ -143,24 +154,42 @@ export function TextbookMetadataForm({
             max={BLUEPRINT_LIMITS.textbookYearMax}
             value={year}
             onChange={(event) => setYear(event.target.value)}
-            placeholder="ГГГГ"
+            placeholder={uiLang === 'ru' ? 'ГГГГ' : 'AAAA'}
             className="min-h-[44px] w-full rounded-xl border border-[#CBD2DC] bg-[#F6F7F9] px-4 text-sm text-[#141923] tabular-nums placeholder:text-[#6E7C8E] focus:bg-white"
           />
         </div>
-      </div>
 
-      <div className="grid grid-cols-3 gap-3 rounded-xl bg-[#F6F7F9] px-4 py-3 text-xs text-[#526071]">
-        <div>
-          <span className="text-[#6E7C8E]">Предмет:</span>{' '}
-          <span className="font-medium text-[#141923]">{subjectTitleRo}</span>
+        <div className="space-y-1.5">
+          <label htmlFor="tb-grade" className="block text-sm font-medium text-[#141923]">
+            {t.gradeLabel}
+          </label>
+          <select
+            id="tb-grade"
+            value={grade}
+            onChange={(event) => setGrade(Number(event.target.value) as GradeLevel)}
+            className="min-h-[44px] w-full rounded-xl border border-[#CBD2DC] bg-[#F6F7F9] px-3 text-sm text-[#141923] focus:bg-white"
+          >
+            {GRADE_LEVELS.map((g) => (
+              <option key={g} value={g}>
+                {formatGradeLabel(g, uiLang)}
+              </option>
+            ))}
+          </select>
         </div>
-        <div>
-          <span className="text-[#6E7C8E]">Класс:</span>{' '}
-          <span className="font-medium text-[#141923]">6</span>
-        </div>
-        <div>
-          <span className="text-[#6E7C8E]">Язык:</span>{' '}
-          <span className="font-medium text-[#141923]">ro</span>
+
+        <div className="space-y-1.5">
+          <label htmlFor="tb-language" className="block text-sm font-medium text-[#141923]">
+            {t.langLabel}
+          </label>
+          <select
+            id="tb-language"
+            value={language}
+            onChange={(event) => setLanguage(event.target.value === 'ru' ? 'ru' : 'ro')}
+            className="min-h-[44px] w-full rounded-xl border border-[#CBD2DC] bg-[#F6F7F9] px-3 text-sm text-[#141923] focus:bg-white"
+          >
+            <option value="ro">Română (RO)</option>
+            <option value="ru">Русский (RU)</option>
+          </select>
         </div>
       </div>
 
@@ -176,7 +205,7 @@ export function TextbookMetadataForm({
           disabled={busy}
           className="inline-flex min-h-[44px] items-center justify-center rounded-xl bg-[#1E4E68] px-5 py-2.5 text-sm font-medium text-white transition-colors hover:bg-[#173E53] disabled:opacity-50 whitespace-nowrap shrink-0"
         >
-          {busy ? 'Сохранение...' : existing ? 'Сохранить изменения' : 'Сохранить учебник'}
+          {busy ? t.saving : existing ? c.saveChanges : t.saveCreate}
         </button>
         {onCancel && (
           <button
@@ -184,7 +213,7 @@ export function TextbookMetadataForm({
             onClick={onCancel}
             className="inline-flex min-h-[44px] items-center justify-center rounded-xl border border-[#E2E6EC] bg-white px-4 py-2.5 text-sm font-medium text-[#526071] hover:bg-[#F6F7F9] whitespace-nowrap shrink-0"
           >
-            Отмена
+            {c.cancel}
           </button>
         )}
       </div>

@@ -1,4 +1,4 @@
-import type { GradeLevel, PinHashRecord, StudentLanguage } from '@/src/shared/types';
+import type { GradeLevel, PinHashRecord, StudentLanguage, UiLanguage } from '@/src/shared/types';
 
 export const MAX_STUDENT_PROFILES = 2;
 
@@ -14,5 +14,7 @@ export interface StudentProfile {
 
 export interface CreateProfileInput {
   displayName: string;
+  grade?: GradeLevel;
+  language?: UiLanguage;
   pinHash?: PinHashRecord | null;
 }

@@ -9,13 +9,17 @@ import {
   Shield,
   Users,
 } from 'lucide-react';
+import { LanguageToggle } from '@/src/components/LanguageToggle';
 import { LogoLongPress } from '@/src/components/LogoLongPress';
 import type { StudentProfile } from '@/src/modules/profiles';
-import type { StudentTabId } from '@/src/shared/types';
+import { UI_TEXT, formatGradeLabel, getStudentNavItems } from '@/src/shared/i18n';
+import type { StudentTabId, UiLanguage } from '@/src/shared/types';
 
 interface StudentShellProps {
   profile: StudentProfile;
   activeTab: StudentTabId;
+  uiLang: UiLanguage;
+  onChangeUiLang: (lang: UiLanguage) => void;
   testMode: boolean;
   onToggleTestMode: () => void;
   onSelectTab: (tab: StudentTabId) => void;
@@ -24,20 +28,20 @@ interface StudentShellProps {
   children: ReactNode;
 }
 
-const NAV_ITEMS: Array<{ id: StudentTabId; label: string; shortLabel: string; icon: typeof Home }> = [
-  { id: 'home', label: 'Acasă', shortLabel: 'Acasă', icon: Home },
-  { id: 'subjects', label: 'Materii', shortLabel: 'Materii', icon: BookOpen },
-  { id: 'tutor', label: 'Lecții și sarcini', shortLabel: 'Lecții', icon: BookOpenCheck },
-  { id: 'quizzes', label: 'Teste', shortLabel: 'Teste', icon: ClipboardCheck },
-  { id: 'errors', label: 'Repetarea greșelilor', shortLabel: 'Greșeli', icon: RotateCcw },
-  { id: 'progress', label: 'Progres', shortLabel: 'Progres', icon: BarChart3 },
+const NAV_ICONS: Array<{ id: StudentTabId; icon: typeof Home }> = [
+  { id: 'home', icon: Home },
+  { id: 'subjects', icon: BookOpen },
+  { id: 'tutor', icon: BookOpenCheck },
+  { id: 'quizzes', icon: ClipboardCheck },
+  { id: 'errors', icon: RotateCcw },
+  { id: 'progress', icon: BarChart3 },
 ];
-
-const MOBILE_NAV_ITEMS = NAV_ITEMS.slice(0, 5);
 
 export function StudentShell({
   profile,
   activeTab,
+  uiLang,
+  onChangeUiLang,
   testMode,
   onToggleTestMode,
   onSelectTab,
@@ -45,8 +49,12 @@ export function StudentShell({
   onOpenParent,
   children,
 }: StudentShellProps) {
+  const navLabels = getStudentNavItems(uiLang);
+  const c = UI_TEXT[uiLang].common;
+  const mobileNav = NAV_ICONS.slice(0, 5);
+
   return (
-    <div className="min-h-screen bg-[#F6F7F9] lg:flex">
+    <div className="min-h-screen bg-[#F6F7F9] lg:flex" lang={uiLang}>
       {/* Desktop sidebar */}
       <aside className="hidden lg:flex lg:w-64 lg:shrink-0 lg:flex-col lg:border-r lg:border-[#E2E6EC] lg:bg-white">
         <div className="flex h-16 items-center border-b border-[#E2E6EC] px-6">
@@ -57,8 +65,11 @@ export function StudentShell({
           />
         </div>
 
-        <nav className="flex-1 space-y-1 p-4" aria-label="Navigare principală">
-          {NAV_ITEMS.map((item) => {
+        <nav
+          className="flex-1 space-y-1 p-4"
+          aria-label={uiLang === 'ru' ? 'Основная навигация' : 'Navigare principală'}
+        >
+          {NAV_ICONS.map((item) => {
             const Icon = item.icon;
             const active = item.id === activeTab;
             return (
@@ -73,16 +84,19 @@ export function StudentShell({
                 }`}
               >
                 <Icon className="h-4 w-4 shrink-0" aria-hidden="true" />
-                <span className="truncate">{item.label}</span>
+                <span className="truncate">{navLabels[item.id].label}</span>
               </button>
             );
           })}
         </nav>
 
-        <div className="space-y-2 border-t border-[#E2E6EC] p-4">
-          <div className="px-2 pb-1">
-            <p className="truncate text-sm font-semibold text-[#141923]">{profile.displayName}</p>
-            <p className="text-xs text-[#6E7C8E]">Clasa a VI-a</p>
+        <div className="space-y-2.5 border-t border-[#E2E6EC] p-4">
+          <div className="flex items-center justify-between gap-2 px-2 pb-0.5">
+            <div className="min-w-0">
+              <p className="truncate text-sm font-semibold text-[#141923]">{profile.displayName}</p>
+              <p className="text-xs text-[#6E7C8E]">{formatGradeLabel(profile.grade, uiLang)}</p>
+            </div>
+            <LanguageToggle lang={uiLang} onChange={onChangeUiLang} compact />
           </div>
           <button
             type="button"
@@ -90,7 +104,7 @@ export function StudentShell({
             className="flex min-h-[40px] w-full items-center gap-2.5 rounded-lg px-2.5 text-xs font-medium text-[#526071] transition-colors hover:bg-[#F6F7F9] hover:text-[#141923] whitespace-nowrap shrink-0"
           >
             <Users className="h-4 w-4 shrink-0" aria-hidden="true" />
-            <span>Schimbă profilul</span>
+            <span>{c.switchProfile}</span>
           </button>
           <button
             type="button"
@@ -98,7 +112,7 @@ export function StudentShell({
             className="flex min-h-[40px] w-full items-center gap-2.5 rounded-lg px-2.5 text-xs font-medium text-[#526071] transition-colors hover:bg-[#F6F7F9] hover:text-[#141923] whitespace-nowrap shrink-0"
           >
             <Shield className="h-4 w-4 shrink-0" aria-hidden="true" />
-            <span>Părinte</span>
+            <span>{c.parent}</span>
           </button>
         </div>
       </aside>
@@ -106,23 +120,20 @@ export function StudentShell({
       {/* Main column */}
       <div className="flex min-w-0 flex-1 flex-col">
         {testMode && (
-          <div
-            lang="ru"
-            className="flex items-center justify-between gap-4 border-b border-[#E5C9A8] bg-[#FAF3EA] px-4 py-1.5 text-xs text-[#5C3409] sm:px-6"
-          >
-            <span className="truncate font-medium">Тест / Проверка · подсказки включены</span>
+          <div className="flex items-center justify-between gap-4 border-b border-[#E5C9A8] bg-[#FAF3EA] px-4 py-1.5 text-xs text-[#5C3409] sm:px-6">
+            <span className="truncate font-medium">{c.testModeBannerStudent}</span>
             <button
               type="button"
               onClick={onToggleTestMode}
               className="font-semibold text-[#8F4F0E] hover:underline whitespace-nowrap shrink-0"
             >
-              Выключить
+              {c.off}
             </button>
           </div>
         )}
 
-        {/* Mobile compact top bar (52px) */}
-        <header className="sticky top-0 z-30 flex h-[52px] items-center justify-between gap-4 border-b border-[#E2E6EC] bg-white/95 px-4 backdrop-blur-md lg:hidden">
+        {/* Mobile compact top bar */}
+        <header className="sticky top-0 z-30 flex h-[52px] items-center justify-between gap-2 border-b border-[#E2E6EC] bg-white/95 px-3 backdrop-blur-md lg:hidden">
           <LogoLongPress
             onLongPress={onToggleTestMode}
             onClick={() => onSelectTab('home')}
@@ -130,11 +141,12 @@ export function StudentShell({
             className="text-base"
           />
           <div className="flex items-center gap-1 shrink-0">
+            <LanguageToggle lang={uiLang} onChange={onChangeUiLang} compact />
             <button
               type="button"
               onClick={() => onSelectTab('progress')}
-              aria-label="Progres"
-              className={`flex h-10 w-10 items-center justify-center rounded-lg transition-colors ${
+              aria-label={navLabels.progress.label}
+              className={`flex h-9 w-9 items-center justify-center rounded-lg transition-colors ${
                 activeTab === 'progress'
                   ? 'bg-[#E9F0F4] text-[#1E4E68]'
                   : 'text-[#526071] hover:bg-[#F6F7F9]'
@@ -145,16 +157,16 @@ export function StudentShell({
             <button
               type="button"
               onClick={onSwitchProfile}
-              aria-label="Schimbă profilul"
-              className="flex h-10 w-10 items-center justify-center rounded-lg text-[#526071] transition-colors hover:bg-[#F6F7F9]"
+              aria-label={c.switchProfile}
+              className="flex h-9 w-9 items-center justify-center rounded-lg text-[#526071] transition-colors hover:bg-[#F6F7F9]"
             >
               <Users className="h-4 w-4" aria-hidden="true" />
             </button>
             <button
               type="button"
               onClick={onOpenParent}
-              aria-label="Părinte"
-              className="flex h-10 w-10 items-center justify-center rounded-lg text-[#526071] transition-colors hover:bg-[#F6F7F9]"
+              aria-label={c.parent}
+              className="flex h-9 w-9 items-center justify-center rounded-lg text-[#526071] transition-colors hover:bg-[#F6F7F9]"
             >
               <Shield className="h-4 w-4" aria-hidden="true" />
             </button>
@@ -165,13 +177,13 @@ export function StudentShell({
           {children}
         </main>
 
-        {/* Mobile bottom tab bar (60px) — aggregate sticky height = 112px (~14% of 800px) */}
+        {/* Mobile bottom tab bar */}
         <nav
-          aria-label="Navigare inferioară"
+          aria-label={uiLang === 'ru' ? 'Нижняя навигация' : 'Navigare inferioară'}
           className="fixed bottom-0 left-0 right-0 z-40 border-t border-[#E2E6EC] bg-white/95 backdrop-blur-md pb-safe lg:hidden"
         >
           <div className="grid h-[60px] grid-cols-5 items-center">
-            {MOBILE_NAV_ITEMS.map((item) => {
+            {mobileNav.map((item) => {
               const Icon = item.icon;
               const active = item.id === activeTab;
               return (
@@ -185,7 +197,7 @@ export function StudentShell({
                 >
                   <Icon className="h-[19px] w-[19px] shrink-0" aria-hidden="true" />
                   <span className="truncate text-[10px] font-medium leading-tight">
-                    {item.shortLabel}
+                    {navLabels[item.id].shortLabel}
                   </span>
                 </button>
               );

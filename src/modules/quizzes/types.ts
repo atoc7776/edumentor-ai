@@ -1,5 +1,5 @@
 import type { ErrorCategory } from '@/src/modules/errorAnalysis';
-import type { SubjectId } from '@/src/shared/types';
+import type { GradeLevel, SubjectId } from '@/src/shared/types';
 
 export type QuizQuestionType = 'multiple_choice' | 'true_false' | 'short_answer';
 
@@ -23,6 +23,7 @@ export interface QuizQuestion {
 export interface QuizDefinition {
   id: string;
   subjectId: SubjectId;
+  grade?: GradeLevel;
   title: string;
   lessonId: string | null;
   sourceChunkIds?: string[];
@@ -39,6 +40,7 @@ export interface QuizAttempt {
   profileId: string;
   quizId: string;
   subjectId: SubjectId;
+  grade?: GradeLevel;
   topicTitle: string;
   correctCount: number;
   totalQuestions: number;

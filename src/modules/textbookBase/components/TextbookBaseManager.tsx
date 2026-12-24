@@ -1,7 +1,19 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { BookOpen, Clock3, FileUp, RefreshCw } from 'lucide-react';
 import { isFirebaseConfigured, type ParentAuthUser } from '@/src/modules/auth';
-import type { SubjectId } from '@/src/shared/types';
+import {
+  UI_TEXT,
+  formatGradeLabel,
+  getSubjectTitle,
+  interpolate,
+} from '@/src/shared/i18n';
+import {
+  GRADE_LEVELS,
+  clampGradeLevel,
+  type GradeLevel,
+  type SubjectId,
+  type UiLanguage,
+} from '@/src/shared/types';
 import {
   addTextbookChunksBatch,
   fetchCloudTextbookChunks,
@@ -28,11 +40,18 @@ import { TextbookMetadataForm } from './TextbookMetadataForm';
 
 interface TextbookBaseManagerProps {
   parentUser: ParentAuthUser | null;
+  defaultGrade?: GradeLevel;
+  uiLang: UiLanguage;
 }
 
 type ManagerTab = 'import' | 'chunks' | 'metadata';
 
-export function TextbookBaseManager({ parentUser }: TextbookBaseManagerProps) {
+export function TextbookBaseManager({
+  parentUser,
+  defaultGrade = 6,
+  uiLang,
+}: TextbookBaseManagerProps) {
+  const t = UI_TEXT[uiLang].textbookManager;
   const subjects = listSubjects();
   const cardInputRefs = useRef<Partial<Record<SubjectId, HTMLInputElement | null>>>({});
 
@@ -45,6 +64,7 @@ export function TextbookBaseManager({ parentUser }: TextbookBaseManagerProps) {
   const [chunks, setChunks] = useState<TextbookChunkRecord[]>(() =>
     listLocalTextbookChunks().filter((item) => item.parentUid === ownerUid),
   );
+  const [selectedGrade, setSelectedGrade] = useState<GradeLevel>(clampGradeLevel(defaultGrade, 6));
   const [selectedSubjectId, setSelectedSubjectId] = useState<SubjectId>('istorie');
   const [tab, setTab] = useState<ManagerTab>('import');
   const [incomingPdf, setIncomingPdf] = useState<{ subjectId: SubjectId; file: File } | null>(null);
@@ -64,7 +84,11 @@ export function TextbookBaseManager({ parentUser }: TextbookBaseManagerProps) {
 
   const selectedSubject = subjects.find((s) => s.id === selectedSubjectId) ?? subjects[0];
   const selectedTextbook =
-    textbooks.find((item) => item.subjectId === selectedSubjectId) ?? null;
+    textbooks.find(
+      (item) =>
+        item.subjectId === selectedSubjectId &&
+        clampGradeLevel(item.grade, 6) === selectedGrade,
+    ) ?? null;
   const selectedChunks = selectedTextbook
     ? chunks
         .filter((item) => item.textbookId === selectedTextbook.id)
@@ -80,7 +104,6 @@ export function TextbookBaseManager({ parentUser }: TextbookBaseManagerProps) {
         fetchCloudTextbooks(parentUser.uid),
         fetchCloudTextbookChunks(parentUser.uid),
       ]);
-      // Обновляем строго кэш текущего parentUid, не затрагивая и не подмешивая записи других аккаунтов.
       const otherBooks = listLocalTextbooks().filter((item) => item.parentUid !== parentUser.uid);
       const otherChunks = listLocalTextbookChunks().filter(
         (item) => item.parentUid !== parentUser.uid,
@@ -90,19 +113,25 @@ export function TextbookBaseManager({ parentUser }: TextbookBaseManagerProps) {
       setTextbooks(cloudBooks);
       setChunks(cloudChunks);
       setFeedback(
-        `Синхронизация завершена: учебников ${cloudBooks.length}, фрагментов ${cloudChunks.length}.`,
+        uiLang === 'ru'
+          ? `Синхронизация завершена: учебников ${cloudBooks.length}, фрагментов ${cloudChunks.length}.`
+          : `Sincronizare finalizată: ${cloudBooks.length} manuale, ${cloudChunks.length} fragmente.`,
       );
     } catch {
       const offline = typeof navigator !== 'undefined' && navigator.onLine === false;
       setError(
         offline
-          ? 'Нет подключения к интернету. Показаны сохранённые локально данные.'
-          : 'Не удалось загрузить учебную базу из Firestore. Проверьте подтверждение email и правила безопасности.',
+          ? uiLang === 'ru'
+            ? 'Нет подключения к интернету. Показаны сохранённые локально данные.'
+            : 'Nu există conexiune la internet. Sunt afișate datele salvate local.'
+          : uiLang === 'ru'
+            ? 'Не удалось загрузить учебную базу из Firestore. Проверьте подтверждение email и правила безопасности.'
+            : 'Nu s-a putut încărca baza de manuale din Firestore. Verifică emailul și regulile de securitate.',
       );
     } finally {
       setBusy(false);
     }
-  }, [canSyncCloud, parentUser]);
+  }, [canSyncCloud, parentUser, uiLang]);
 
   useEffect(() => {
     if (canSyncCloud) {
@@ -113,7 +142,7 @@ export function TextbookBaseManager({ parentUser }: TextbookBaseManagerProps) {
   const handleCardPdfPick = (subjectId: SubjectId, file: File | null) => {
     if (!file) return;
     if (!file.name.toLowerCase().endsWith('.pdf') && file.type !== 'application/pdf') {
-      setError('Выберите файл формата .pdf.');
+      setError(uiLang === 'ru' ? 'Выберите файл формата .pdf.' : 'Selectează un fișier .pdf.');
       return;
     }
     setError(null);
@@ -128,22 +157,37 @@ export function TextbookBaseManager({ parentUser }: TextbookBaseManagerProps) {
     setError(null);
     setFeedback(null);
     try {
+      const targetExisting =
+        textbooks.find(
+          (item) =>
+            item.subjectId === input.subjectId &&
+            clampGradeLevel(item.grade, 6) === input.grade,
+        ) ?? selectedTextbook;
       const { record, synced } = await saveTextbookMetadata(input, {
-        existing: selectedTextbook,
+        existing: targetExisting,
         parentUid: parentUser?.uid ?? null,
         syncCloud: canSyncCloud,
       });
+      setSelectedGrade(record.grade);
       setTextbooks(listLocalTextbooks().filter((item) => item.parentUid === ownerUid));
       setFeedback(
         synced
-          ? `Учебник «${record.title}» сохранён в Firestore (коллекция textbooks).`
-          : `Учебник «${record.title}» сохранён локально.`,
+          ? uiLang === 'ru'
+            ? `Учебник «${record.title}» (${formatGradeLabel(record.grade, uiLang)}) сохранён в Firestore.`
+            : `Manualul „${record.title}” (${formatGradeLabel(record.grade, uiLang)}) a fost salvat în Firestore.`
+          : uiLang === 'ru'
+            ? `Учебник «${record.title}» (${formatGradeLabel(record.grade, uiLang)}) сохранён локально.`
+            : `Manualul „${record.title}” (${formatGradeLabel(record.grade, uiLang)}) a fost salvat local.`,
       );
-      if (!selectedTextbook) {
+      if (!targetExisting) {
         setTab('import');
       }
     } catch {
-      setError('Ошибка сохранения метаданных учебника. Проверьте интернет, подтверждение email и правила.');
+      setError(
+        uiLang === 'ru'
+          ? 'Ошибка сохранения метаданных учебника. Проверьте интернет, подтверждение email и правила.'
+          : 'Eroare la salvarea metadatelor manualului. Verifică rețeaua și regulile.',
+      );
     } finally {
       setBusy(false);
     }
@@ -160,7 +204,11 @@ export function TextbookBaseManager({ parentUser }: TextbookBaseManagerProps) {
       let targetTextbook = selectedTextbook;
       if (!targetTextbook) {
         if (!quickTextbookMeta) {
-          setError('Сначала сохраните метаданные учебника.');
+          setError(
+            uiLang === 'ru'
+              ? 'Сначала сохраните метаданные учебника.'
+              : 'Salvează mai întâi metadatele manualului.',
+          );
           return;
         }
         const { record } = await saveTextbookMetadata(
@@ -170,6 +218,8 @@ export function TextbookBaseManager({ parentUser }: TextbookBaseManagerProps) {
             authors: '',
             publisher: '',
             year: quickTextbookMeta.year,
+            grade: selectedGrade,
+            language: 'ro',
           },
           {
             existing: null,
@@ -188,16 +238,24 @@ export function TextbookBaseManager({ parentUser }: TextbookBaseManagerProps) {
       reloadOwnerCache();
       setFeedback(
         synced
-          ? `Сохранено фрагментов: ${saved.length} в Firestore (коллекция textbookChunks).`
-          : `Сохранено локально: ${saved.length} фрагментов. После входа родителя и подтверждения email сохранение будет выполняться в Firestore.`,
+          ? uiLang === 'ru'
+            ? `Сохранено фрагментов: ${saved.length} в Firestore (textbookChunks).`
+            : `Fragmente salvate: ${saved.length} în Firestore (textbookChunks).`
+          : uiLang === 'ru'
+            ? `Сохранено локально: ${saved.length} фрагментов.`
+            : `Fragmente salvate local: ${saved.length}.`,
       );
       setTab('chunks');
     } catch {
       const offline = typeof navigator !== 'undefined' && navigator.onLine === false;
       setError(
         offline
-          ? 'Нет подключения к интернету. Фрагменты сохранены локально, повторите синхронизацию позже.'
-          : 'Ошибка записи фрагментов в Firestore. Проверьте подтверждение email и квоту Spark.',
+          ? uiLang === 'ru'
+            ? 'Нет подключения к интернету. Фрагменты сохранены локально.'
+            : 'Nu există conexiune la internet. Fragmentele au fost salvate local.'
+          : uiLang === 'ru'
+            ? 'Ошибка записи фрагментов в Firestore. Проверьте подтверждение email и квоту Spark.'
+            : 'Eroare la scrierea fragmentelor în Firestore. Verifică emailul și cota Spark.',
       );
     } finally {
       setBusy(false);
@@ -217,9 +275,21 @@ export function TextbookBaseManager({ parentUser }: TextbookBaseManagerProps) {
         syncCloud: canSyncCloud,
       });
       reloadOwnerCache();
-      setFeedback(synced ? 'Фрагмент обновлён в Firestore.' : 'Фрагмент обновлён локально.');
+      setFeedback(
+        synced
+          ? uiLang === 'ru'
+            ? 'Фрагмент обновлён в Firestore.'
+            : 'Fragment actualizat în Firestore.'
+          : uiLang === 'ru'
+            ? 'Фрагмент обновлён локально.'
+            : 'Fragment actualizat local.',
+      );
     } catch {
-      setError('Ошибка обновления фрагмента. Проверьте сеть и права доступа.');
+      setError(
+        uiLang === 'ru'
+          ? 'Ошибка обновления фрагмента. Проверьте сеть и права доступа.'
+          : 'Eroare la actualizarea fragmentului.',
+      );
     } finally {
       setBusy(false);
     }
@@ -235,9 +305,21 @@ export function TextbookBaseManager({ parentUser }: TextbookBaseManagerProps) {
         syncCloud: canSyncCloud,
       });
       reloadOwnerCache();
-      setFeedback(synced ? 'Фрагмент удалён из Firestore.' : 'Фрагмент удалён локально.');
+      setFeedback(
+        synced
+          ? uiLang === 'ru'
+            ? 'Фрагмент удалён из Firestore.'
+            : 'Fragment șters din Firestore.'
+          : uiLang === 'ru'
+            ? 'Фрагмент удалён локально.'
+            : 'Fragment șters local.',
+      );
     } catch {
-      setError('Ошибка удаления фрагмента. Проверьте сеть и права доступа.');
+      setError(
+        uiLang === 'ru'
+          ? 'Ошибка удаления фрагмента. Проверьте сеть и права доступа.'
+          : 'Eroare la ștergerea fragmentului.',
+      );
     } finally {
       setBusy(false);
     }
@@ -256,45 +338,73 @@ export function TextbookBaseManager({ parentUser }: TextbookBaseManagerProps) {
       reloadOwnerCache();
       setFeedback(
         synced
-          ? `Удалено фрагментов: ${deletedCount} (из Firestore и локального кэша).`
-          : `Удалено фрагментов: ${deletedCount} (локально).`,
+          ? uiLang === 'ru'
+            ? `Удалено фрагментов: ${deletedCount} (из Firestore и локального кэша).`
+            : `Fragmente șterse: ${deletedCount} (din Firestore și local).`
+          : uiLang === 'ru'
+            ? `Удалено фрагментов: ${deletedCount} (локально).`
+            : `Fragmente șterse: ${deletedCount} (local).`,
       );
     } catch {
-      setError('Ошибка при массовом удалении фрагментов.');
+      setError(
+        uiLang === 'ru'
+          ? 'Ошибка при массовом удалении фрагментов.'
+          : 'Eroare la ștergerea multiplă a fragmentelor.',
+      );
     } finally {
       setBusy(false);
     }
   };
 
   return (
-    <div className="space-y-6" lang="ru">
-      {/* Режим хранения и ручная синхронизация */}
+    <div className="space-y-6" lang={uiLang}>
+      {/* Режим хранения, фильтр класса и синхронизация */}
       <div className="flex flex-col gap-3 rounded-2xl border border-[#E2E6EC] bg-white px-5 py-4 sm:flex-row sm:items-center sm:justify-between">
         <p className="text-xs leading-relaxed text-[#526071]">
-          {canSyncCloud
-            ? 'Хранение: Firestore (коллекции textbooks и textbookChunks) + локальный кэш. Оригинальные PDF остаются в браузере.'
-            : 'Хранение: локально в браузере (localStorage). После подключения VITE_FIREBASE_*, входа родителя и подтверждения email фрагменты записываются в Firestore.'}
+          {canSyncCloud ? t.storageCloud : t.storageLocal}
         </p>
-        {canSyncCloud && (
-          <button
-            type="button"
-            disabled={busy}
-            onClick={() => void syncFromCloud()}
-            className="inline-flex min-h-[38px] items-center justify-center gap-2 rounded-lg border border-[#E2E6EC] bg-[#F6F7F9] px-3.5 text-xs font-medium text-[#141923] hover:bg-[#E9F0F4] disabled:opacity-50 whitespace-nowrap shrink-0"
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <label htmlFor="tb-grade-filter" className="text-xs font-medium text-[#526071]">
+            {t.gradeFilter}
+          </label>
+          <select
+            id="tb-grade-filter"
+            value={selectedGrade}
+            onChange={(e) => setSelectedGrade(Number(e.target.value) as GradeLevel)}
+            className="min-h-[38px] rounded-lg border border-[#CBD2DC] bg-[#F6F7F9] px-3 text-xs font-semibold text-[#141923] focus:bg-white"
           >
-            <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
-            <span>Обновить из Firestore</span>
-          </button>
-        )}
+            {GRADE_LEVELS.map((g) => (
+              <option key={g} value={g}>
+                {formatGradeLabel(g, uiLang)}
+              </option>
+            ))}
+          </select>
+          {canSyncCloud && (
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => void syncFromCloud()}
+              className="inline-flex min-h-[38px] items-center justify-center gap-2 rounded-lg border border-[#E2E6EC] bg-[#F6F7F9] px-3.5 text-xs font-medium text-[#141923] hover:bg-[#E9F0F4] disabled:opacity-50 whitespace-nowrap shrink-0"
+            >
+              <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>{t.refreshCloud}</span>
+            </button>
+          )}
+        </div>
       </div>
 
-      {/* Карточки двух учебников с прямой загрузкой PDF и drag-and-drop */}
+      {/* Карточки учебников для выбранного класса (5–12) */}
       <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
         {subjects.map((subject) => {
-          const book = textbooks.find((item) => item.subjectId === subject.id) ?? null;
+          const book =
+            textbooks.find(
+              (item) =>
+                item.subjectId === subject.id &&
+                clampGradeLevel(item.grade, 6) === selectedGrade,
+            ) ?? null;
           const count = book ? chunks.filter((c) => c.textbookId === book.id).length : 0;
           const isSelected = subject.id === selectedSubjectId;
-          const isActiveSubject = subject.status === 'active';
+          const isActiveSubject = subject.status === 'active' || count > 0;
           const isDraggingOver = dragSubjectId === subject.id;
 
           return (
@@ -363,15 +473,17 @@ export function TextbookBaseManager({ parentUser }: TextbookBaseManagerProps) {
                     )}
                   </span>
                   <span className="text-xs font-medium text-[#526071] whitespace-nowrap shrink-0">
-                    {isActiveSubject ? 'Активный предмет' : 'Готов к загрузке'}
+                    {isActiveSubject ? t.activeSubject : t.readyToUpload}
                   </span>
                 </div>
 
                 <div className="space-y-1">
                   <h2 className="font-editorial text-lg font-semibold text-[#141923]">
-                    {subject.titleRo} (clasa a VI-a)
+                    {getSubjectTitle(subject.id, uiLang)} ({formatGradeLabel(selectedGrade, uiLang)})
                   </h2>
-                  <p className="text-xs text-[#6E7C8E]">{subject.titleRu}</p>
+                  <p className="text-xs text-[#6E7C8E]">
+                    {book ? book.language.toUpperCase() : 'RO / RU'}
+                  </p>
                 </div>
 
                 {book ? (
@@ -382,21 +494,21 @@ export function TextbookBaseManager({ parentUser }: TextbookBaseManagerProps) {
                     </p>
                   </div>
                 ) : (
-                  <p className="text-sm text-[#6E7C8E]">
-                    Перетащите PDF прямо на карточку или нажмите «Загрузить PDF».
-                  </p>
+                  <p className="text-sm text-[#6E7C8E]">{t.dropHint}</p>
                 )}
               </button>
 
               <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[#E2E6EC] pt-3">
-                <span className="text-xs text-[#526071] tabular-nums">{count} фрагментов</span>
+                <span className="text-xs text-[#526071] tabular-nums">
+                  {interpolate(t.chunksCount, { count })}
+                </span>
                 <button
                   type="button"
                   onClick={() => cardInputRefs.current[subject.id]?.click()}
                   className="inline-flex min-h-[40px] items-center gap-2 rounded-xl bg-[#1E4E68] px-3.5 py-2 text-xs font-medium text-white transition-colors hover:bg-[#173E53] whitespace-nowrap shrink-0"
                 >
                   <FileUp className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>Загрузить PDF</span>
+                  <span>{t.uploadPdf}</span>
                 </button>
               </div>
             </div>
@@ -414,7 +526,6 @@ export function TextbookBaseManager({ parentUser }: TextbookBaseManagerProps) {
         </p>
       )}
 
-      {/* Вкладки управления выбранным учебником — все доступны сразу */}
       <div className="space-y-4">
         <div className="flex flex-wrap items-center gap-1 rounded-xl border border-[#E2E6EC] bg-[#F0F2F5] p-1 w-full sm:w-fit">
           <button
@@ -424,7 +535,7 @@ export function TextbookBaseManager({ parentUser }: TextbookBaseManagerProps) {
               tab === 'import' ? 'bg-white text-[#141923] shadow-sm' : 'text-[#526071]'
             }`}
           >
-            Импорт PDF / текста
+            {t.tabImport}
           </button>
           <button
             type="button"
@@ -433,7 +544,7 @@ export function TextbookBaseManager({ parentUser }: TextbookBaseManagerProps) {
               tab === 'chunks' ? 'bg-white text-[#141923] shadow-sm' : 'text-[#526071]'
             }`}
           >
-            Фрагменты и поиск ({selectedChunks.length})
+            {interpolate(t.tabChunks, { count: selectedChunks.length })}
           </button>
           <button
             type="button"
@@ -442,7 +553,7 @@ export function TextbookBaseManager({ parentUser }: TextbookBaseManagerProps) {
               tab === 'metadata' ? 'bg-white text-[#141923] shadow-sm' : 'text-[#526071]'
             }`}
           >
-            Метаданные
+            {t.tabMetadata}
           </button>
         </div>
 
@@ -473,8 +584,8 @@ export function TextbookBaseManager({ parentUser }: TextbookBaseManagerProps) {
         {tab === 'metadata' && (
           <TextbookMetadataForm
             subjectId={selectedSubject.id}
-            subjectTitleRo={selectedSubject.titleRo}
-            subjectTitleRu={selectedSubject.titleRu}
+            defaultGrade={selectedGrade}
+            uiLang={uiLang}
             existing={selectedTextbook}
             busy={busy}
             onSave={handleSaveMetadata}

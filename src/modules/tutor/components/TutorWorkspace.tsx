@@ -11,19 +11,27 @@ import { InspectionNote } from '@/src/components/InspectionNote';
 import { recordStudySession } from '@/src/modules/progress';
 import {
   getChunksForOwnerAndSubject,
-  getSubjectById,
   listSubjects,
   listUniqueTopicsFromChunks,
   retrieveCleanChunksForStudent,
   type TextbookChunkRecord,
 } from '@/src/modules/textbookBase';
-import type { SubjectId } from '@/src/shared/types';
+import {
+  UI_TEXT,
+  formatGradeLabel,
+  getSubjectShortTitle,
+  getSubjectTitle,
+  interpolate,
+} from '@/src/shared/i18n';
+import type { GradeLevel, SubjectId, UiLanguage } from '@/src/shared/types';
 import { askTutorApi } from '../api';
 import { listTutorSessions, saveTutorSessions } from '../service';
 import type { TutorMessage, TutorSession } from '../types';
 
 interface TutorWorkspaceProps {
   profileId: string;
+  grade: GradeLevel;
+  uiLang: UiLanguage;
   parentUid: string | null;
   syncCloud: boolean;
   subjectId: SubjectId;
@@ -42,6 +50,8 @@ function createId(prefix: string): string {
 
 export function TutorWorkspace({
   profileId,
+  grade,
+  uiLang,
   parentUid,
   syncCloud,
   subjectId,
@@ -50,11 +60,15 @@ export function TutorWorkspace({
   onGoToSubjects,
   onStartQuizFromChunks,
 }: TutorWorkspaceProps) {
-  const subject = getSubjectById(subjectId);
+  const t = UI_TEXT[uiLang].tutor;
+  const gradeLabel = formatGradeLabel(grade, uiLang);
+  const subjectTitle = getSubjectTitle(subjectId, uiLang);
+  const subjectShort = getSubjectShortTitle(subjectId, uiLang);
   const allSubjects = listSubjects();
+
   const baseInfo = useMemo(
-    () => getChunksForOwnerAndSubject(parentUid, subjectId),
-    [parentUid, subjectId],
+    () => getChunksForOwnerAndSubject(parentUid, subjectId, grade),
+    [parentUid, subjectId, grade],
   );
   const topics = useMemo(
     () => listUniqueTopicsFromChunks(baseInfo.cleanChunks),
@@ -89,9 +103,9 @@ export function TutorWorkspace({
     () =>
       allSubjects.map((item) => ({
         definition: item,
-        cleanCount: getChunksForOwnerAndSubject(parentUid, item.id).cleanChunks.length,
+        cleanCount: getChunksForOwnerAndSubject(parentUid, item.id, grade).cleanChunks.length,
       })),
-    [allSubjects, parentUid],
+    [allSubjects, parentUid, grade],
   );
 
   const persistSessionUpdate = (nextSession: TutorSession) => {
@@ -125,6 +139,7 @@ export function TutorWorkspace({
     const retrieval = retrieveCleanChunksForStudent({
       parentUid,
       subjectId,
+      grade,
       query: trimmed,
       topicFilter: selectedTopic,
       maxResults: 4,
@@ -148,12 +163,12 @@ export function TutorWorkspace({
           role: 'mentor',
           content:
             baseInfo.cleanChunks.length === 0
-              ? `În baza de manuale încărcată pentru ${subject?.titleRo ?? 'această materie'} nu există încă lecții verificate. Cere părintelui să adauge fragmente din manual.`
-              : `Nu am găsit această temă în fragmentele încărcate din manualul de ${subject?.titleRo ?? 'studiu'}. Nu inventez informații care lipsesc din manual. Încearcă alte cuvinte-cheie sau alege o temă din listă.`,
+              ? interpolate(t.notInBaseNoChunks, { subject: subjectTitle, grade: gradeLabel })
+              : interpolate(t.notInBaseNoMatch, { subject: subjectTitle, grade: gradeLabel }),
           createdAt: new Date().toISOString(),
           notInBase: true,
           sources: [],
-          noteRu: `Чистых фрагментов в базе: ${retrieval.cleanBaseCount} (исключено бракованных/needsReview: ${retrieval.excludedCount}). Совпадений по запросу нет — вызов Gemini не выполнялся.`,
+          noteRu: `Чистых фрагментов в базе (${grade} кл.): ${retrieval.cleanBaseCount} (исключено бракованных/needsReview: ${retrieval.excludedCount}). Совпадений по запросу нет — вызов Gemini не выполнялся.`,
           matchedChunkIds: [],
           matchedScores: [],
         };
@@ -161,6 +176,8 @@ export function TutorWorkspace({
         const matchedChunks = retrieval.matchedHits.map((hit) => hit.chunk);
         const apiReply = await askTutorApi({
           subjectId,
+          grade,
+          uiLang,
           question: trimmed,
           chunks: matchedChunks,
           testMode,
@@ -169,7 +186,7 @@ export function TutorWorkspace({
         if (!apiReply.notInBase) {
           setLastMatchedChunks(matchedChunks);
           setLastTopicTitle(
-            matchedChunks[0].topic || matchedChunks[0].chapter || subject?.titleRo || 'Lecție',
+            matchedChunks[0].topic || matchedChunks[0].chapter || subjectTitle,
           );
         } else {
           setLastMatchedChunks([]);
@@ -178,13 +195,13 @@ export function TutorWorkspace({
         mentorMessage = {
           id: createId('msg'),
           role: 'mentor',
-          content: apiReply.answerRo,
+          content: apiReply.answer,
           createdAt: new Date().toISOString(),
           notInBase: apiReply.notInBase,
           sources: apiReply.sources,
           noteRu:
             apiReply.noteRu ||
-            `Использовано фрагментов: ${matchedChunks.length} (исключено брака: ${retrieval.excludedCount}).`,
+            `Использовано фрагментов (${grade} кл., ${uiLang}): ${matchedChunks.length} (исключено брака: ${retrieval.excludedCount}).`,
           matchedChunkIds: matchedChunks.map((c) => c.id),
           matchedScores: retrieval.matchedHits.map((h) => ({
             id: h.chunk.id,
@@ -227,6 +244,7 @@ export function TutorWorkspace({
             id: createId('sess'),
             profileId,
             subjectId,
+            grade,
             topicTitle: derivedTopic.slice(0, 160),
             durationMinutes: 3,
             kind: 'lesson',
@@ -239,7 +257,9 @@ export function TutorWorkspace({
       setErrorMessage(
         error instanceof Error
           ? error.message
-          : 'A apărut o eroare la conectarea cu meditatorul AI. Încearcă din nou.',
+          : uiLang === 'ru'
+            ? 'Произошла ошибка при обращении к AI-репетитору. Попробуйте снова.'
+            : 'A apărut o eroare la conectarea cu meditatorul AI. Încearcă din nou.',
       );
     } finally {
       setIsAsking(false);
@@ -251,14 +271,17 @@ export function TutorWorkspace({
       <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
         <div className="space-y-1.5">
           <p className="text-xs font-medium text-[#6E7C8E] tabular-nums">
-            {subject?.titleRo ?? 'Istorie'} · Clasa a VI-a · {baseInfo.cleanChunks.length} fragmente curate
+            {interpolate(t.eyebrow, {
+              subject: subjectTitle,
+              grade: gradeLabel,
+              count: baseInfo.cleanChunks.length,
+            })}
           </p>
           <h1 className="font-editorial text-2xl font-semibold tracking-tight text-[#141923] sm:text-3xl">
-            Lecții și întrebări
+            {t.title}
           </h1>
           <p className="max-w-2xl text-sm leading-relaxed text-[#526071]">
-            Pune o întrebare din lecție. Răspunsurile se bazează strict pe fragmentele verificate
-            din manualul încărcat, cu indicarea paginii.
+            {interpolate(t.subtitle, { grade: gradeLabel })}
           </p>
         </div>
 
@@ -280,18 +303,17 @@ export function TutorWorkspace({
                       : 'cursor-not-allowed text-[#9AA4B2]'
                 }`}
               >
-                {definition.shortTitleRo}
+                {getSubjectShortTitle(definition.id, uiLang)}
               </button>
             );
           })}
         </div>
       </div>
 
-      <InspectionNote enabled={testMode} title="Модуль tutor (RAG без векторной БД)">
-        Поиск идёт по <code>textbookChunks</code> владельца <code>{parentUid ?? 'local'}</code> и
-        предмету <code>{subjectId}</code>. Чистых фрагментов: {baseInfo.cleanChunks.length},
-        исключено с <code>needsReview: true</code> или битыми символами: {baseInfo.excludedCount}.
-        В обычном режиме ученик не видит русские заметки и кнопки редактирования базы.
+      <InspectionNote enabled={testMode} title="RAG (grades 5–12, no vector DB)">
+        {uiLang === 'ru'
+          ? `Поиск по textbookChunks (${parentUid ?? 'local'}, ${subjectId}, ${grade} кл.). Чистых: ${baseInfo.cleanChunks.length}, исключено: ${baseInfo.excludedCount}. Ответ AI: ${uiLang.toUpperCase()}.`
+          : `Căutare în textbookChunks (${parentUid ?? 'local'}, ${subjectId}, ${gradeLabel}). Curate: ${baseInfo.cleanChunks.length}, excluse: ${baseInfo.excludedCount}. Răspuns AI: ${uiLang.toUpperCase()}.`}
       </InspectionNote>
 
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
@@ -299,16 +321,16 @@ export function TutorWorkspace({
           {baseInfo.cleanChunks.length === 0 ? (
             <EmptyState
               icon={BookOpenCheck}
-              meta="Bază curentă · 0 fragmente disponibile"
-              title="Încă nu există fragmente încărcate"
-              description={`Pentru a primi răspunsuri la ${subject?.titleRo ?? 'această materie'}, adaugă mai întâi lecții curate în baza de manuale.`}
+              meta={interpolate(t.emptyMeta, { grade: gradeLabel })}
+              title={t.emptyTitle}
+              description={interpolate(t.emptyDesc, { subject: subjectTitle, grade: gradeLabel })}
               action={
                 <button
                   type="button"
                   onClick={onGoToSubjects}
                   className="inline-flex min-h-[44px] items-center justify-center rounded-xl border border-[#E2E6EC] bg-[#F6F7F9] px-4 py-2 text-sm font-medium text-[#141923] transition-colors hover:bg-[#E9F0F4] whitespace-nowrap shrink-0"
                 >
-                  Vezi materiile
+                  {t.seeSubjects}
                 </button>
               }
             />
@@ -316,20 +338,18 @@ export function TutorWorkspace({
             <div className="rounded-2xl border border-[#E2E6EC] bg-white">
               <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#E2E6EC] px-5 py-4">
                 <div className="flex flex-wrap items-center gap-2 text-xs text-[#6E7C8E]">
-                  <span>{baseInfo.textbookTitle ?? subject?.titleRo}</span>
+                  <span>{baseInfo.textbookTitle ?? subjectTitle}</span>
                   {topics.length > 0 && (
                     <>
                       <span aria-hidden="true">·</span>
-                      <label className="sr-only" htmlFor="tutor-topic-filter">
-                        Filtrează după temă
-                      </label>
                       <select
                         id="tutor-topic-filter"
+                        aria-label={t.allTopics}
                         value={selectedTopic}
                         onChange={(e) => setSelectedTopic(e.target.value)}
                         className="rounded-lg border border-[#E2E6EC] bg-[#F6F7F9] px-2.5 py-1 text-xs font-medium text-[#141923] outline-none focus:border-[#1E4E68]"
                       >
-                        <option value="">Toate temele</option>
+                        <option value="">{t.allTopics}</option>
                         {topics.map((topic) => (
                           <option key={topic} value={topic}>
                             {topic}
@@ -346,7 +366,7 @@ export function TutorWorkspace({
                     onClick={handleNewConversation}
                     className="min-h-[36px] text-xs font-medium text-[#1E4E68] hover:underline whitespace-nowrap shrink-0"
                   >
-                    Întrebare nouă
+                    {t.newQuestion}
                   </button>
                 )}
               </div>
@@ -355,11 +375,10 @@ export function TutorWorkspace({
                 {!activeSession || activeSession.messages.length === 0 ? (
                   <div className="space-y-2 py-6 text-center">
                     <p className="font-editorial text-lg font-semibold text-[#141923]">
-                      Cu ce întrebare începem?
+                      {t.startTitle}
                     </p>
                     <p className="mx-auto max-w-md text-sm leading-relaxed text-[#526071]">
-                      Scrie un an, un concept, o personalitate sau o întrebare din lecție. Răspunsul
-                      va cita direct pagina din manual.
+                      {t.startDesc}
                     </p>
                   </div>
                 ) : (
@@ -385,7 +404,7 @@ export function TutorWorkspace({
                           <div className="border-t border-[#E2E6EC] pt-2 text-xs text-[#6E7C8E] tabular-nums">
                             {msg.sources.map((src, idx) => (
                               <p key={`${src.page}-${idx}`}>
-                                Sursă: {subject?.shortTitleRo ?? subjectId}
+                                {t.sourcePrefix}: {subjectShort}
                                 {src.chapter ? ` · ${src.chapter}` : ''}
                                 {src.topic ? ` · ${src.topic}` : ''}
                                 {` · p. ${src.page}`}
@@ -420,7 +439,7 @@ export function TutorWorkspace({
                 {isAsking && (
                   <div className="flex items-center gap-2 text-xs text-[#6E7C8E]">
                     <Loader2 className="h-4 w-4 animate-spin text-[#1E4E68]" aria-hidden="true" />
-                    <span>Caut în fragmentele manualului...</span>
+                    <span>{t.searching}</span>
                   </div>
                 )}
               </div>
@@ -434,7 +453,7 @@ export function TutorWorkspace({
               {lastMatchedChunks.length > 0 && !isAsking && (
                 <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[#E2E6EC] bg-[#F6F7F9] px-5 py-3">
                   <p className="text-xs text-[#526071] tabular-nums">
-                    {lastMatchedChunks.length} fragmente relevante găsite · poți exersa imediat
+                    {interpolate(t.foundReady, { count: lastMatchedChunks.length })}
                   </p>
                   <button
                     type="button"
@@ -442,13 +461,13 @@ export function TutorWorkspace({
                       onStartQuizFromChunks(
                         subjectId,
                         lastMatchedChunks,
-                        lastTopicTitle || subject?.titleRo || 'Mini-test',
+                        lastTopicTitle || subjectTitle,
                       )
                     }
                     className="inline-flex min-h-[40px] items-center justify-center gap-2 rounded-xl border border-[#1E4E68] bg-white px-4 py-2 text-xs font-semibold text-[#1E4E68] transition-colors hover:bg-[#E9F0F4] whitespace-nowrap shrink-0"
                   >
                     <ClipboardCheck className="h-4 w-4" aria-hidden="true" />
-                    <span>Generează un mini-test</span>
+                    <span>{t.generateQuizBtn}</span>
                   </button>
                 </div>
               )}
@@ -458,7 +477,7 @@ export function TutorWorkspace({
                 className="flex flex-col gap-2.5 border-t border-[#E2E6EC] p-4 sm:flex-row"
               >
                 <label className="sr-only" htmlFor="tutor-question-input">
-                  Întrebarea ta
+                  {t.newQuestion}
                 </label>
                 <input
                   id="tutor-question-input"
@@ -468,9 +487,7 @@ export function TutorWorkspace({
                   maxLength={600}
                   disabled={isAsking}
                   placeholder={
-                    subjectId === 'limba_romana'
-                      ? 'Ex.: Care este ideea principală a textului?'
-                      : 'Ex.: Explică pe scurt cauzele evenimentului din manual...'
+                    subjectId === 'limba_romana' ? t.placeholderRomana : t.placeholderIstorie
                   }
                   className="min-h-[44px] flex-1 rounded-xl border border-[#E2E6EC] bg-[#FAFBFC] px-4 py-2.5 text-sm text-[#141923] placeholder:text-[#8A94A3] outline-none focus:border-[#1E4E68]"
                 />
@@ -480,7 +497,7 @@ export function TutorWorkspace({
                   className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl bg-[#1E4E68] px-5 py-2.5 text-sm font-medium text-white transition-colors hover:bg-[#173E53] disabled:cursor-not-allowed disabled:opacity-50 whitespace-nowrap shrink-0"
                 >
                   <Send className="h-4 w-4" aria-hidden="true" />
-                  <span>Întreabă</span>
+                  <span>{t.askBtn}</span>
                 </button>
               </form>
             </div>
@@ -490,12 +507,10 @@ export function TutorWorkspace({
         <div className="rounded-2xl border border-[#E2E6EC] bg-white p-6">
           <div className="flex items-center gap-2.5 text-[#141923]">
             <ListChecks className="h-5 w-5 text-[#1E4E68]" aria-hidden="true" />
-            <h2 className="font-editorial text-lg font-semibold">Sesiuni recente</h2>
+            <h2 className="font-editorial text-lg font-semibold">{t.recentSessions}</h2>
           </div>
           {sessions.length === 0 ? (
-            <p className="mt-3 text-sm leading-relaxed text-[#526071]">
-              Nu ai început încă nicio sesiune de lucru la această materie.
-            </p>
+            <p className="mt-3 text-sm leading-relaxed text-[#526071]">{t.noSessions}</p>
           ) : (
             <ul className="mt-4 divide-y divide-[#E2E6EC]">
               {sessions.slice(0, 8).map((session) => {
@@ -511,7 +526,10 @@ export function TutorWorkspace({
                     >
                       <p className="line-clamp-1 text-sm font-medium">{session.topicTitle}</p>
                       <p className="mt-0.5 text-xs text-[#6E7C8E] tabular-nums">
-                        {session.updatedAt.slice(0, 10)} · {Math.max(1, Math.floor(session.messages.length / 2))} întrebări
+                        {session.updatedAt.slice(0, 10)} ·{' '}
+                        {interpolate(t.questionsCount, {
+                          count: Math.max(1, Math.floor(session.messages.length / 2)),
+                        })}
                       </p>
                     </button>
                   </li>

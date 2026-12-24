@@ -1,9 +1,10 @@
-import type { SubjectId } from '@/src/shared/types';
+import type { GradeLevel, SubjectId } from '@/src/shared/types';
 
 export interface StudySessionRecord {
   id: string;
   profileId: string;
   subjectId: SubjectId;
+  grade?: GradeLevel;
   topicTitle: string;
   durationMinutes: number;
   kind: 'lesson' | 'task' | 'quiz' | 'review';

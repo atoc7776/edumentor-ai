@@ -1,58 +1,75 @@
 import { BarChart3 } from 'lucide-react';
 import { EmptyState } from '@/src/components/EmptyState';
 import { InspectionNote } from '@/src/components/InspectionNote';
+import {
+  UI_TEXT,
+  formatGradeLabel,
+  getSubjectTitle,
+  interpolate,
+} from '@/src/shared/i18n';
+import type { GradeLevel, UiLanguage } from '@/src/shared/types';
 import { getOverallProgress, getSubjectProgress, listStudySessions } from '../service';
 
 interface StudentProgressViewProps {
   profileId: string;
+  grade: GradeLevel;
+  uiLang: UiLanguage;
   testMode: boolean;
 }
 
-export function StudentProgressView({ profileId, testMode }: StudentProgressViewProps) {
+export function StudentProgressView({
+  profileId,
+  grade,
+  uiLang,
+  testMode,
+}: StudentProgressViewProps) {
+  const t = UI_TEXT[uiLang].progress;
+  const gradeLabel = formatGradeLabel(grade, uiLang);
   const overall = getOverallProgress(profileId);
   const istorie = getSubjectProgress('istorie', profileId);
   const romana = getSubjectProgress('limba_romana', profileId);
   const sessions = listStudySessions(profileId);
+  const minUnit = UI_TEXT[uiLang].parent.minUnit;
 
   return (
     <section className="space-y-6">
       <div className="space-y-1.5">
-        <p className="text-xs font-medium text-[#6E7C8E]">Rezumat personal · Clasa a VI-a</p>
-        <h1 className="font-editorial text-2xl font-semibold tracking-tight text-[#141923] sm:text-3xl">
-          Progres
-        </h1>
-        <p className="max-w-2xl text-sm leading-relaxed text-[#526071]">
-          Aici vezi doar date reale din sesiunile tale de lucru, fără estimări sau note fictive.
+        <p className="text-xs font-medium text-[#6E7C8E]">
+          {interpolate(t.eyebrow, { grade: gradeLabel })}
         </p>
+        <h1 className="font-editorial text-2xl font-semibold tracking-tight text-[#141923] sm:text-3xl">
+          {t.title}
+        </h1>
+        <p className="max-w-2xl text-sm leading-relaxed text-[#526071]">{t.subtitle}</p>
       </div>
 
-      <InspectionNote enabled={testMode} title="Модуль progress">
-        Все показатели вычисляются из реальных записей (<code>localStorage</code> + синхронизация с
-        Firestore). При отсутствии попыток тестов средняя точность равна <code>null</code> и
-        отображается как «—».
+      <InspectionNote enabled={testMode} title={uiLang === 'ru' ? 'Модуль progress' : 'Modulul progress'}>
+        {uiLang === 'ru'
+          ? 'Показатели вычисляются из реальных записей (localStorage + Firestore). История не очищается при смене класса.'
+          : 'Indicatorii sunt calculați din înregistrări reale (localStorage + Firestore). Istoricul nu se șterge la schimbarea clasei.'}
       </InspectionNote>
 
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
         <div className="rounded-2xl border border-[#E2E6EC] bg-white p-5">
-          <p className="text-xs text-[#6E7C8E]">Sesiuni</p>
+          <p className="text-xs text-[#6E7C8E]">{t.sessions}</p>
           <p className="mt-2 font-editorial text-2xl font-semibold text-[#141923] tabular-nums">
             {overall.sessionsCount}
           </p>
         </div>
         <div className="rounded-2xl border border-[#E2E6EC] bg-white p-5">
-          <p className="text-xs text-[#6E7C8E]">Timp studiat</p>
+          <p className="text-xs text-[#6E7C8E]">{t.timeStudied}</p>
           <p className="mt-2 font-editorial text-2xl font-semibold text-[#141923] tabular-nums">
-            {overall.totalMinutes} min
+            {overall.totalMinutes} {minUnit}
           </p>
         </div>
         <div className="rounded-2xl border border-[#E2E6EC] bg-white p-5">
-          <p className="text-xs text-[#6E7C8E]">Teste finalizate</p>
+          <p className="text-xs text-[#6E7C8E]">{t.quizzesDone}</p>
           <p className="mt-2 font-editorial text-2xl font-semibold text-[#141923] tabular-nums">
             {overall.quizAttemptsCount}
           </p>
         </div>
         <div className="rounded-2xl border border-[#E2E6EC] bg-white p-5">
-          <p className="text-xs text-[#6E7C8E]">Acuratețe medie</p>
+          <p className="text-xs text-[#6E7C8E]">{t.avgAccuracy}</p>
           <p className="mt-2 font-editorial text-2xl font-semibold text-[#141923] tabular-nums">
             {overall.averageAccuracyPercent === null ? '—' : `${overall.averageAccuracyPercent}%`}
           </p>
@@ -62,31 +79,35 @@ export function StudentProgressView({ profileId, testMode }: StudentProgressView
       <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
         <div className="rounded-2xl border border-[#E2E6EC] bg-white p-6">
           <div className="flex flex-wrap items-baseline justify-between gap-2">
-            <h2 className="font-editorial text-lg font-semibold text-[#141923]">Istorie</h2>
+            <h2 className="font-editorial text-lg font-semibold text-[#141923]">
+              {getSubjectTitle('istorie', uiLang)}
+            </h2>
             <span className="text-xs text-[#6E7C8E] tabular-nums">
-              {istorie.sessionsCount} sesiuni · {istorie.unresolvedErrorsCount} puncte de revăzut
+              {interpolate(t.sessionsCount, { count: istorie.sessionsCount })} ·{' '}
+              {interpolate(t.pointsToReview, { count: istorie.unresolvedErrorsCount })}
             </span>
           </div>
           <p className="mt-2 text-sm text-[#526071]">
             {istorie.averageAccuracyPercent === null
-              ? 'Încă nu există rezultate la teste pentru Istorie.'
-              : `Acuratețe medie calculată: ${istorie.averageAccuracyPercent}%.`}
+              ? interpolate(t.noQuizResults, { subject: getSubjectTitle('istorie', uiLang) })
+              : interpolate(t.accuracyValue, { percent: istorie.averageAccuracyPercent })}
           </p>
         </div>
 
         <div className="rounded-2xl border border-[#E2E6EC] bg-white p-6">
           <div className="flex flex-wrap items-baseline justify-between gap-2">
             <h2 className="font-editorial text-lg font-semibold text-[#141923]">
-              Limba și literatura română
+              {getSubjectTitle('limba_romana', uiLang)}
             </h2>
             <span className="text-xs text-[#6E7C8E] tabular-nums">
-              {romana.sessionsCount} sesiuni · {romana.unresolvedErrorsCount} puncte de revăzut
+              {interpolate(t.sessionsCount, { count: romana.sessionsCount })} ·{' '}
+              {interpolate(t.pointsToReview, { count: romana.unresolvedErrorsCount })}
             </span>
           </div>
           <p className="mt-2 text-sm text-[#526071]">
             {romana.averageAccuracyPercent === null
-              ? 'Încă nu există rezultate la teste pentru Limba română.'
-              : `Acuratețe medie calculată: ${romana.averageAccuracyPercent}%.`}
+              ? interpolate(t.noQuizResults, { subject: getSubjectTitle('limba_romana', uiLang) })
+              : interpolate(t.accuracyValue, { percent: romana.averageAccuracyPercent })}
           </p>
         </div>
       </div>
@@ -94,9 +115,9 @@ export function StudentProgressView({ profileId, testMode }: StudentProgressView
       {sessions.length === 0 && (
         <EmptyState
           icon={BarChart3}
-          meta="Istoric local gol"
-          title="Activitatea ta va apărea aici"
-          description="Când vei începe prima lecție sau vei finaliza primul test, acest ecran va păstra automat evoluția ta reală."
+          meta={t.emptyMeta}
+          title={t.emptyTitle}
+          description={t.emptyDesc}
         />
       )}
     </section>

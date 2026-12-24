@@ -1,4 +1,4 @@
-import type { SubjectId } from '@/src/shared/types';
+import { clampGradeLevel, type GradeLevel, type SubjectId } from '@/src/shared/types';
 import { isCoherentChunkText } from './chunker';
 import { countBrokenGlyphs } from './pdfExtractor';
 import { listLocalTextbookChunks, listLocalTextbooks } from './repository';
@@ -82,14 +82,19 @@ export function isCleanChunkForRag(chunk: TextbookChunkRecord): boolean {
 export function getChunksForOwnerAndSubject(
   parentUid: string | null,
   subjectId: SubjectId,
+  grade?: GradeLevel,
 ): {
   cleanChunks: TextbookChunkRecord[];
   excludedCount: number;
   textbookTitle: string | null;
+  textbookLanguage: 'ru' | 'ro' | null;
 } {
   const ownerId = parentUid ?? 'local';
   const effectiveTextbooks = listLocalTextbooks().filter(
-    (tb) => tb.subjectId === subjectId && tb.parentUid === ownerId,
+    (tb) =>
+      tb.subjectId === subjectId &&
+      tb.parentUid === ownerId &&
+      (grade === undefined || clampGradeLevel(tb.grade, 6) === grade),
   );
 
   const textbookIds = new Set(effectiveTextbooks.map((tb) => tb.id));
@@ -115,21 +120,24 @@ export function getChunksForOwnerAndSubject(
     cleanChunks,
     excludedCount,
     textbookTitle: effectiveTextbooks[0]?.title ?? null,
+    textbookLanguage: effectiveTextbooks[0]?.language ?? null,
   };
 }
 
 export function listCleanChunksBySubject(
   parentUid: string | null,
   subjectId: SubjectId,
+  grade?: GradeLevel,
 ): TextbookChunkRecord[] {
-  return getChunksForOwnerAndSubject(parentUid, subjectId).cleanChunks;
+  return getChunksForOwnerAndSubject(parentUid, subjectId, grade).cleanChunks;
 }
 
 export function hasCleanChunksForSubject(
   parentUid: string | null,
   subjectId: SubjectId,
+  grade?: GradeLevel,
 ): boolean {
-  return listCleanChunksBySubject(parentUid, subjectId).length > 0;
+  return listCleanChunksBySubject(parentUid, subjectId, grade).length > 0;
 }
 
 function buildEffectiveRagQuery(rawQuery: string): string {
@@ -154,14 +162,16 @@ export interface RagRetrievalResult {
 export function retrieveCleanChunksForStudent(options: {
   parentUid: string | null;
   subjectId: SubjectId;
+  grade?: GradeLevel;
   query: string;
   topicFilter?: string;
   maxResults?: number;
 }): RagRetrievalResult {
-  const { parentUid, subjectId, query, topicFilter = '', maxResults = 4 } = options;
+  const { parentUid, subjectId, grade, query, topicFilter = '', maxResults = 4 } = options;
   const { cleanChunks, excludedCount, textbookTitle } = getChunksForOwnerAndSubject(
     parentUid,
     subjectId,
+    grade,
   );
 
   if (cleanChunks.length === 0) {

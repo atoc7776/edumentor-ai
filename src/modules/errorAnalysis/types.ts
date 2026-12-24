@@ -1,4 +1,4 @@
-import type { SubjectId } from '@/src/shared/types';
+import type { GradeLevel, SubjectId } from '@/src/shared/types';
 
 export type ErrorCategory =
   | 'chronology'
@@ -11,6 +11,7 @@ export interface ErrorRecord {
   id: string;
   profileId: string;
   subjectId: SubjectId;
+  grade?: GradeLevel;
   topicTitle: string;
   questionSummary: string;
   category: ErrorCategory;

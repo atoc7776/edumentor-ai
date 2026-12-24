@@ -1,8 +1,9 @@
 import type { TextbookChunkRecord } from '@/src/modules/textbookBase';
-import type { SubjectId } from '@/src/shared/types';
+import type { GradeLevel, SubjectId, UiLanguage } from '@/src/shared/types';
 import type { TutorSourceRef } from './types';
 
 export interface TutorAskResponse {
+  answer: string;
   answerRo: string;
   notInBase: boolean;
   sources: TutorSourceRef[];
@@ -11,27 +12,45 @@ export interface TutorAskResponse {
 
 const REQUEST_TIMEOUT_MS = 45000;
 
-function mapTutorHttpError(status: number, serverMessage?: string): string {
+function mapTutorHttpError(status: number, lang: UiLanguage, serverMessage?: string): string {
   if (status === 429) {
-    return 'Limita temporară pentru serviciul AI a fost atinsă. Așteaptă câteva secunde și încearcă din nou.';
+    return lang === 'ru'
+      ? 'Достигнут временный лимит сервиса AI. Подождите несколько секунд и попробуйте снова.'
+      : 'Limita temporară pentru serviciul AI a fost atinsă. Așteaptă câteva secunde și încearcă din nou.';
   }
   if (status === 503) {
-    return 'Serviciul AI nu este disponibil momentan. Verifică configurarea cheii pe server sau încearcă mai târziu.';
+    return lang === 'ru'
+      ? 'Сервис AI временно недоступен. Проверьте настройку ключа на сервере или попробуйте позже.'
+      : 'Serviciul AI nu este disponibil momentan. Verifică configurarea cheii pe server sau încearcă mai târziu.';
   }
   if (status >= 500) {
-    return 'Serviciul AI nu a putut răspunde acum. Încearcă din nou peste câteva momente.';
+    return lang === 'ru'
+      ? 'Сервис AI не смог ответить сейчас. Попробуйте снова через несколько мгновений.'
+      : 'Serviciul AI nu a putut răspunde acum. Încearcă din nou peste câteva momente.';
   }
-  return serverMessage || 'Nu s-a putut obține răspunsul în acest moment. Încearcă din nou.';
+  return (
+    serverMessage ||
+    (lang === 'ru'
+      ? 'Не удалось получить ответ сейчас. Попробуйте снова.'
+      : 'Nu s-a putut obține răspunsul în acest moment. Încearcă din nou.')
+  );
 }
 
 export async function askTutorApi(params: {
   subjectId: SubjectId;
+  grade: GradeLevel;
+  uiLang: UiLanguage;
   question: string;
   chunks: TextbookChunkRecord[];
   testMode: boolean;
 }): Promise<TutorAskResponse> {
+  const { uiLang } = params;
   if (typeof navigator !== 'undefined' && navigator.onLine === false) {
-    throw new Error('Nu există conexiune la internet. Verifică rețeaua și încearcă din nou.');
+    throw new Error(
+      uiLang === 'ru'
+        ? 'Нет подключения к интернету. Проверьте сеть и попробуйте снова.'
+        : 'Nu există conexiune la internet. Verifică rețeaua și încearcă din nou.',
+    );
   }
 
   const controller = new AbortController();
@@ -45,6 +64,8 @@ export async function askTutorApi(params: {
       signal: controller.signal,
       body: JSON.stringify({
         subjectId: params.subjectId,
+        grade: params.grade,
+        uiLang: params.uiLang,
         question: params.question,
         testMode: params.testMode,
         chunks: params.chunks.map((chunk) => ({
@@ -59,23 +80,39 @@ export async function askTutorApi(params: {
     });
   } catch (error) {
     if (error instanceof DOMException && error.name === 'AbortError') {
-      throw new Error('Răspunsul a durat prea mult. Încearcă din nou.');
+      throw new Error(
+        uiLang === 'ru'
+          ? 'Ответ занял слишком много времени. Попробуйте снова.'
+          : 'Răspunsul a durat prea mult. Încearcă din nou.',
+      );
     }
-    throw new Error('Nu s-a putut stabili conexiunea cu serverul. Verifică internetul și încearcă din nou.');
+    throw new Error(
+      uiLang === 'ru'
+        ? 'Не удалось соединиться с сервером. Проверьте интернет и попробуйте снова.'
+        : 'Nu s-a putut stabili conexiunea cu serverul. Verifică internetul și încearcă din nou.',
+    );
   } finally {
     window.clearTimeout(timeoutId);
   }
 
   const data = (await response.json().catch(() => null)) as
-    | (TutorAskResponse & { error?: string })
+    | (Partial<TutorAskResponse> & { error?: string })
     | null;
 
-  if (!response.ok || !data || typeof data.answerRo !== 'string') {
-    throw new Error(mapTutorHttpError(response.status, data?.error));
+  const answerText =
+    typeof data?.answer === 'string'
+      ? data.answer
+      : typeof data?.answerRo === 'string'
+        ? data.answerRo
+        : '';
+
+  if (!response.ok || !data || !answerText) {
+    throw new Error(mapTutorHttpError(response.status, uiLang, data?.error));
   }
 
   return {
-    answerRo: data.answerRo,
+    answer: answerText,
+    answerRo: typeof data.answerRo === 'string' ? data.answerRo : answerText,
     notInBase: Boolean(data.notInBase),
     sources: Array.isArray(data.sources) ? data.sources : [],
     noteRu: typeof data.noteRu === 'string' ? data.noteRu : undefined,

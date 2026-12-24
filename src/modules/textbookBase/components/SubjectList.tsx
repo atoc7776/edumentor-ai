@@ -1,11 +1,20 @@
 import { ArrowRight, BookOpen, Clock3 } from 'lucide-react';
 import { InspectionNote } from '@/src/components/InspectionNote';
-import type { SubjectId } from '@/src/shared/types';
+import {
+  UI_TEXT,
+  formatGradeLabel,
+  getSubjectDescription,
+  getSubjectTitle,
+  interpolate,
+} from '@/src/shared/i18n';
+import type { GradeLevel, SubjectId, UiLanguage } from '@/src/shared/types';
 import { getChunksForOwnerAndSubject } from '../rag';
 import { getTextbookCounts, listSubjects } from '../service';
 
 interface SubjectListProps {
   parentUid: string | null;
+  grade: GradeLevel;
+  uiLang: UiLanguage;
   selectedSubjectId: SubjectId;
   onOpenSubject: (subjectId: SubjectId) => void;
   testMode: boolean;
@@ -13,34 +22,40 @@ interface SubjectListProps {
 
 export function SubjectList({
   parentUid,
+  grade,
+  uiLang,
   selectedSubjectId,
   onOpenSubject,
   testMode,
 }: SubjectListProps) {
   const subjects = listSubjects();
+  const t = UI_TEXT[uiLang].subjects;
+  const c = UI_TEXT[uiLang].common;
+  const gradeLabel = formatGradeLabel(grade, uiLang);
 
   return (
     <section className="space-y-6">
       <div className="space-y-1.5">
-        <p className="text-xs font-medium text-[#6E7C8E]">Clasa a VI-a · Programa de studiu</p>
+        <p className="text-xs font-medium text-[#6E7C8E]">
+          {interpolate(t.eyebrow, { grade: gradeLabel })}
+        </p>
         <h1 className="font-editorial text-2xl font-semibold tracking-tight text-[#141923] sm:text-3xl">
-          Materii
+          {t.title}
         </h1>
         <p className="max-w-2xl text-sm leading-relaxed text-[#526071]">
-          Alege materia pe care vrei să o deschizi. Manualele și fragmentele verificate apar aici
-          imediat ce sunt adăugate în baza de manuale.
+          {interpolate(t.subtitle, { grade: gradeLabel })}
         </p>
       </div>
 
-      <InspectionNote enabled={testMode} title="Модуль textbookBase">
-        Карточки предметов показывают реальное число чистых фрагментов (<code>needsReview != true</code>{' '}
-        и без битых символов). Предмет «Limba și literatura română» автоматически открывается для
-        ученика, как только в базе есть хотя бы один чистый фрагмент.
+      <InspectionNote enabled={testMode} title={uiLang === 'ru' ? 'Модуль textbookBase' : 'Modulul textbookBase'}>
+        {uiLang === 'ru'
+          ? `Карточки показывают число чистых фрагментов для класса «${gradeLabel}» (needsReview != true и без битых символов). Предмет «Limba și literatura română» автоматически открывается, как только загружен хотя бы один чистый фрагмент.`
+          : `Cardurile arată numărul real de fragmente curate pentru ${gradeLabel} (needsReview != true și fără simboluri defecte). Materia „Limba și literatura română” se deschide automat când există cel puțin un fragment curat.`}
       </InspectionNote>
 
       <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
         {subjects.map((subject) => {
-          const chunkInfo = getChunksForOwnerAndSubject(parentUid, subject.id);
+          const chunkInfo = getChunksForOwnerAndSubject(parentUid, subject.id, grade);
           const isActive = subject.status === 'active' || chunkInfo.cleanChunks.length > 0;
           const isSelected = subject.id === selectedSubjectId && isActive;
           const counts = getTextbookCounts(subject.id);
@@ -72,30 +87,33 @@ export function SubjectList({
                   <span className="text-xs font-medium text-[#526071] tabular-nums">
                     {isActive
                       ? chunkInfo.cleanChunks.length > 0
-                        ? 'Activ · Manual conectat'
-                        : subject.statusLabelRo
-                      : subject.statusLabelRo}
+                        ? t.connected
+                        : c.active
+                      : c.comingSoon}
                   </span>
                 </div>
 
                 <div className="space-y-1.5">
                   <h2 className="font-editorial text-xl font-semibold text-[#141923]">
-                    {subject.titleRo}
+                    {getSubjectTitle(subject.id, uiLang)}
                   </h2>
-                  <p className="text-sm leading-relaxed text-[#526071]">{subject.descriptionRo}</p>
+                  <p className="text-sm leading-relaxed text-[#526071]">
+                    {getSubjectDescription(subject.id, grade, uiLang)}
+                  </p>
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2 border-t border-[#E2E6EC] pt-4 text-xs text-[#6E7C8E] tabular-nums">
                   {chunkInfo.cleanChunks.length > 0 ? (
-                    <span>{chunkInfo.cleanChunks.length} fragmente curate disponibile</span>
-                  ) : isActive ? (
-                    <>
-                      <span>{counts.unitsCount} unități încărcate</span>
-                      <span aria-hidden="true">·</span>
-                      <span>{counts.lessonsCount} lecții disponibile</span>
-                    </>
+                    <span>{interpolate(t.cleanAvailable, { count: chunkInfo.cleanChunks.length })}</span>
+                  ) : isActive && (counts.unitsCount > 0 || counts.lessonsCount > 0) ? (
+                    <span>
+                      {interpolate(t.unitsLessons, {
+                        units: counts.unitsCount,
+                        lessons: counts.lessonsCount,
+                      })}
+                    </span>
                   ) : (
-                    <span>Baza de manual nu este conectată</span>
+                    <span>{t.notConnected}</span>
                   )}
                 </div>
               </div>
@@ -107,7 +125,7 @@ export function SubjectList({
                     onClick={() => onOpenSubject(subject.id)}
                     className="inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl bg-[#1E4E68] px-4 py-2.5 text-sm font-medium text-white transition-colors hover:bg-[#173E53] whitespace-nowrap shrink-0 sm:w-auto"
                   >
-                    <span>Deschide lecțiile</span>
+                    <span>{t.openLessons}</span>
                     <ArrowRight className="h-4 w-4" aria-hidden="true" />
                   </button>
                 ) : (
@@ -116,7 +134,7 @@ export function SubjectList({
                     disabled
                     className="inline-flex min-h-[44px] w-full cursor-not-allowed items-center justify-center rounded-xl border border-[#E2E6EC] bg-white px-4 py-2.5 text-sm font-medium text-[#6E7C8E] whitespace-nowrap shrink-0 sm:w-auto"
                   >
-                    În curând / Pregătire
+                    {c.comingSoon}
                   </button>
                 )}
               </div>

@@ -15,6 +15,7 @@ export const STORAGE_KEYS = {
   errorRecords: `${STORAGE_PREFIX}errors.records`,
   studySessions: `${STORAGE_PREFIX}progress.sessions`,
   parentReviewNotes: `${STORAGE_PREFIX}parent.reviewNotes`,
+  uiLang: `${STORAGE_PREFIX}ui.lang`,
 } as const;
 
 export function readStorage<T>(key: string, fallback: T): T {

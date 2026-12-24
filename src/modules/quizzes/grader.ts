@@ -1,4 +1,5 @@
 import type { ErrorCategory, ErrorRecord } from '@/src/modules/errorAnalysis';
+import type { UiLanguage } from '@/src/shared/types';
 import { BLUEPRINT_LIMITS } from '@/src/shared/validation';
 import type {
   GradedQuestionResult,
@@ -53,11 +54,15 @@ function keywordMatchesText(normalizedAnswer: string, keyword: string): boolean 
 export function gradeQuizQuestion(
   question: QuizQuestion,
   answer: QuizAnswerValue | undefined,
+  uiLang: UiLanguage = 'ro',
 ): GradedQuestionResult {
   const category: ErrorCategory = question.category ?? 'comprehension';
   const explanationRo = question.explanation || 'Verifică din nou fragmentul din manual.';
   const explanationRu =
     question.explanationRu || 'Проверьте соответствующий фрагмент учебника.';
+  const noAnswer = uiLang === 'ru' ? 'Без ответа' : 'Fără răspuns';
+  const trueLabel = uiLang === 'ru' ? 'Верно' : 'Adevărat';
+  const falseLabel = uiLang === 'ru' ? 'Неверно' : 'Fals';
 
   if (question.type === 'true_false') {
     const expectedBool =
@@ -76,8 +81,8 @@ export function gradeQuizQuestion(
       questionId: question.id,
       isCorrect,
       studentAnswerDisplay:
-        selectedBool === null ? 'Fără răspuns' : selectedBool ? 'Adevărat' : 'Fals',
-      expectedAnswerDisplay: expectedBool ? 'Adevărat' : 'Fals',
+        selectedBool === null ? noAnswer : selectedBool ? trueLabel : falseLabel,
+      expectedAnswerDisplay: expectedBool ? trueLabel : falseLabel,
       matchedKeywords: [],
       explanationRo,
       explanationRu,
@@ -108,7 +113,7 @@ export function gradeQuizQuestion(
     return {
       questionId: question.id,
       isCorrect,
-      studentAnswerDisplay: rawStudent || 'Fără răspuns',
+      studentAnswerDisplay: rawStudent || noAnswer,
       expectedAnswerDisplay: expectedAnswer || keywords.join(', '),
       matchedKeywords,
       explanationRo,
@@ -132,7 +137,7 @@ export function gradeQuizQuestion(
     studentAnswerDisplay:
       selectedIndex !== null && question.options[selectedIndex]
         ? question.options[selectedIndex]
-        : 'Fără răspuns',
+        : noAnswer,
     expectedAnswerDisplay: question.options[question.correctOptionIndex] ?? '—',
     matchedKeywords: [],
     explanationRo,
@@ -159,9 +164,12 @@ export function gradeQuiz(
   quiz: QuizDefinition,
   answers: Record<string, QuizAnswerValue>,
   profileId: string,
+  uiLang: UiLanguage = 'ro',
 ): QuizGradingSummary {
   const now = new Date().toISOString();
-  const results = quiz.questions.map((question) => gradeQuizQuestion(question, answers[question.id]));
+  const results = quiz.questions.map((question) =>
+    gradeQuizQuestion(question, answers[question.id], uiLang),
+  );
   const correctCount = results.filter((res) => res.isCorrect).length;
   const totalQuestions = quiz.questions.length;
   const accuracyPercent =
@@ -186,6 +194,7 @@ export function gradeQuiz(
       id: createErrorId(),
       profileId,
       subjectId: quiz.subjectId,
+      grade: quiz.grade,
       topicTitle: (result.topicTitle || quiz.title).slice(0, BLUEPRINT_LIMITS.topicTitleMax),
       questionSummary: question.prompt.slice(0, BLUEPRINT_LIMITS.questionSummaryMax),
       category: result.category,

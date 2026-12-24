@@ -2,11 +2,15 @@ export type SubjectId = 'istorie' | 'limba_romana';
 
 export type SubjectStatus = 'active' | 'coming_soon';
 
-export type GradeLevel = 6;
+export const GRADE_LEVELS = [5, 6, 7, 8, 9, 10, 11, 12] as const;
 
-export type StudentLanguage = 'ro';
+export type GradeLevel = (typeof GRADE_LEVELS)[number];
 
-export type ParentLanguage = 'ru';
+export type UiLanguage = 'ru' | 'ro';
+
+export type StudentLanguage = UiLanguage;
+
+export type ParentLanguage = UiLanguage;
 
 export type AppRole = 'entry' | 'student' | 'parent';
 
@@ -34,4 +38,12 @@ export interface PinHashRecord {
   saltHex: string;
   hashHex: string;
   updatedAt: string;
+}
+
+export function clampGradeLevel(value: unknown, fallback: GradeLevel = 6): GradeLevel {
+  const num = Number(value);
+  if (Number.isInteger(num) && num >= 5 && num <= 12) {
+    return num as GradeLevel;
+  }
+  return fallback;
 }
