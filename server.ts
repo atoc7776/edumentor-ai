@@ -885,6 +885,80 @@ async function startServer() {
     }
   });
 
+  app.post('/api/chunks/clean', async (req: Request, res: Response) => {
+    const uiLang = normalizeUiLang(req.body?.uiLang);
+    const language: 'ru' | 'ro' = req.body?.language === 'ru' ? 'ru' : 'ro';
+    const rawText = typeof req.body?.text === 'string' ? req.body.text.trim() : '';
+
+    if (!rawText) {
+      res.status(400).json({
+        error:
+          uiLang === 'ru'
+            ? 'Пустой текст фрагмента.'
+            : 'Textul fragmentului este gol.',
+        code: 'EMPTY_TEXT',
+      });
+      return;
+    }
+
+    const clippedInput = rawText.slice(0, MAX_CHUNK_TEXT_LENGTH);
+    const ai = getAiClient();
+    if (!ai) {
+      res.json({
+        text: sanitizeOutputText(clippedInput, MAX_CHUNK_TEXT_LENGTH),
+        usedAi: false,
+      });
+      return;
+    }
+
+    try {
+      const langInstruction =
+        language === 'ro'
+          ? 'The text is primarily in Romanian (possibly with short Russian notes). Restore authentic Romanian diacritics (ă, â, î, ș, ț and uppercase Ă, Â, Î, Ș, Ț) wherever they are clearly missing or corrupted by PDF encoding. Never use legacy cedilla forms (ş/ţ).'
+          : 'The text is primarily in Russian (possibly with Romanian textbook terms/quotes). Preserve Russian Cyrillic exactly and restore authentic Romanian diacritics (ă, â, î, ș, ț) only inside Romanian words/names/quotes.';
+
+      const systemPrompt = [
+        'You are a strict PDF textbook text-cleanup editor for EduMentor AI.',
+        'Fix ONLY technical PDF import artifacts:',
+        '1. Remove stray broken glyphs, replacement symbols, squares (■, □, ), and encoding garbage.',
+        '2. Fix broken/hyphenated words split across lines and separate accidentally glued words.',
+        '3. Normalize spacing, punctuation, quotes, and paragraph breaks.',
+        `4. ${langInstruction}`,
+        'Strict rules:',
+        '- Do NOT summarize, shorten, translate, rewrite, or add explanations.',
+        '- Do NOT invent missing facts, dates, or names. Keep exact meaning and facts.',
+        '- Return ONLY the cleaned plain text without markdown fences, headers, or commentary.',
+      ].join('\n');
+
+      const interaction = await ai.interactions.create({
+        model: MODEL_NAME,
+        system_instruction: systemPrompt,
+        input: clippedInput,
+        store: false,
+        generation_config: {
+          thinking_level: 'low',
+        },
+      });
+
+      const cleaned = sanitizeOutputText(interaction.output_text, MAX_CHUNK_TEXT_LENGTH);
+      if (!cleaned || cleaned.length < Math.min(20, Math.floor(clippedInput.length * 0.45))) {
+        res.json({
+          text: sanitizeOutputText(clippedInput, MAX_CHUNK_TEXT_LENGTH),
+          usedAi: false,
+        });
+        return;
+      }
+
+      res.json({
+        text: cleaned,
+        usedAi: true,
+      });
+    } catch (error) {
+      const mapped = extractHttpStatusAndMessage(error, uiLang);
+      res.status(mapped.status).json({ error: mapped.message, code: mapped.code });
+    }
+  });
+
   if (process.env.NODE_ENV !== 'production') {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({

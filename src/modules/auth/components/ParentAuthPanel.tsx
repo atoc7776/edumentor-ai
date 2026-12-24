@@ -1,7 +1,8 @@
 import { useState } from 'react';
-import { ArrowLeft, KeyRound, MailCheck } from 'lucide-react';
+import { KeyRound, MailCheck } from 'lucide-react';
 import { LanguageToggle } from '@/src/components/LanguageToggle';
 import { LogoLongPress } from '@/src/components/LogoLongPress';
+import { ModeToggle } from '@/src/components/ModeToggle';
 import type { UiLanguage } from '@/src/shared/types';
 import { isFirebaseConfigured, missingFirebaseEnvKeys } from '../firebase';
 import { mapFirebaseAuthError } from '../firebaseErrors';
@@ -145,18 +146,19 @@ export function ParentAuthPanel({
 
   return (
     <div className="min-h-screen bg-[#F6F7F9] flex flex-col" lang={uiLang}>
-      <header className="mx-auto flex w-full max-w-5xl items-center justify-between gap-4 px-5 py-4 sm:px-8">
-        <LogoLongPress onLongPress={onToggleTestMode} testMode={testMode} />
-        <div className="flex items-center gap-2.5 shrink-0">
-          <LanguageToggle lang={uiLang} onChange={onChangeUiLang} compact />
-          <button
-            type="button"
-            onClick={onBack}
-            className="inline-flex min-h-[44px] items-center gap-2 rounded-xl border border-[#E2E6EC] bg-white px-4 py-2 text-sm font-medium text-[#141923] transition-colors hover:bg-[#F0F2F5] whitespace-nowrap shrink-0"
-          >
-            <ArrowLeft className="h-4 w-4" aria-hidden="true" />
-            <span>{t.back}</span>
-          </button>
+      <header className="sticky top-0 z-30 border-b border-[#E2E6EC] bg-white/95 backdrop-blur-md">
+        <div className="mx-auto flex w-full max-w-5xl flex-wrap items-center justify-between gap-2 px-4 py-2.5 sm:px-8 sm:py-3">
+          <LogoLongPress onLongPress={onToggleTestMode} testMode={testMode} />
+          <div className="flex items-center gap-2 shrink-0">
+            <ModeToggle
+              mode="parent"
+              lang={uiLang}
+              compact
+              onSelectStudent={onBack}
+              onSelectParent={() => {}}
+            />
+            <LanguageToggle lang={uiLang} onChange={onChangeUiLang} compact />
+          </div>
         </div>
       </header>
 

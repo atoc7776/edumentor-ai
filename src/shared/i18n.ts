@@ -235,6 +235,9 @@ export const UI_TEXT = {
       testModeBannerParent: 'Тест / Проверка · активен в режиме ученика',
       testModeBannerEntry: 'Тест / Проверка · режим активен',
       langSwitchAria: 'Переключение языка интерфейса',
+      modeSwitchAria: 'Переключение режима: ученик или родитель',
+      studentMode: 'Ученик',
+      parentMode: 'Родитель',
       rename: 'Переименовать',
       add: 'Добавить',
     },
@@ -534,6 +537,30 @@ export const UI_TEXT = {
       errTitle: 'Укажите реальное название учебника.',
       errYear: 'Укажите год издания в диапазоне {min}–{max}.',
     },
+    bulkChunks: {
+      fixAll: 'Исправить все',
+      fixing: 'Исправление {current} из {total}...',
+      cancelFix: 'Отменить',
+      acceptAll: 'Принять все',
+      accepting: 'Сохранение...',
+      progressTitle: 'Очистка и восстановление диакритик: {current} / {total}',
+      doneAll: 'Исправлено фрагментов: {count}. Проверьте результат или нажмите «Принять все».',
+      doneWithFallback:
+        'Исправлено фрагментов: {count} (ИИ-восстановление диакритик: {ai}, базовая чистка: {local}). Проверьте текст перед сохранением.',
+      doneCancelled:
+        'Пакетная очистка отменена. Обработано фрагментов: {done} из {total}.',
+      acceptBlocked:
+        'Сохранено чистых фрагментов: {saved}. Оставлено на ручную проверку (есть битые символы): {remaining}.',
+      acceptAllDone: 'Принято и сохранено фрагментов: {count}.',
+      acceptNoneClean:
+        'Среди выбранных фрагментов ещё остались битые символы. Нажмите «Исправить все» или поправьте их вручную.',
+      fixHint: 'Пакетная очистка убирает квадратики, склейки и восстанавливает ă, â, î, ș, ț. Любой фрагмент можно затем доправить вручную.',
+      acceptFlagged: 'Принять все ({count})',
+      fixFlagged: 'Исправить все ({count})',
+      selectedScope: 'выбранные',
+      flaggedScope: 'требующие проверки',
+      updatedCount: 'Обновлено и принято фрагментов: {count}.',
+    },
   },
   ro: {
     common: {
@@ -561,6 +588,9 @@ export const UI_TEXT = {
       testModeBannerParent: 'Test / Verificare · activ în modul elev',
       testModeBannerEntry: 'Test / Verificare · mod activ',
       langSwitchAria: 'Schimbă limba interfeței',
+      modeSwitchAria: 'Comutare mod: elev sau părinte',
+      studentMode: 'Elev',
+      parentMode: 'Părinte',
       rename: 'Redenumește',
       add: 'Adaugă',
     },
@@ -859,6 +889,30 @@ export const UI_TEXT = {
       saving: 'Se salvează...',
       errTitle: 'Indică titlul real al manualului.',
       errYear: 'Indică anul apariției între {min} și {max}.',
+    },
+    bulkChunks: {
+      fixAll: 'Corectează tot',
+      fixing: 'Corectare {current} din {total}...',
+      cancelFix: 'Anulează',
+      acceptAll: 'Acceptă tot',
+      accepting: 'Se salvează...',
+      progressTitle: 'Curățare și restabilire diacritice: {current} / {total}',
+      doneAll: 'Fragmente corectate: {count}. Verifică rezultatul sau apasă „Acceptă tot”.',
+      doneWithFallback:
+        'Fragmente corectate: {count} (AI diacritice: {ai}, curățare locală: {local}). Verifică textul înainte de salvare.',
+      doneCancelled:
+        'Corectarea în lot a fost anulată. Fragmente procesate: {done} din {total}.',
+      acceptBlocked:
+        'Fragmente curate salvate: {saved}. Rămase pentru verificare manuală (caractere defecte): {remaining}.',
+      acceptAllDone: 'Fragmente acceptate și salvate: {count}.',
+      acceptNoneClean:
+        'Au mai rămas caractere defecte în fragmente. Apasă „Corectează tot” sau editează-le manual.',
+      fixHint: 'Curățarea elimină pătrățelele, cuvintele lipite și restabilește ă, â, î, ș, ț. Orice fragment poate fi editat ulterior manual.',
+      acceptFlagged: 'Acceptă tot ({count})',
+      fixFlagged: 'Corectează tot ({count})',
+      selectedScope: 'selectate',
+      flaggedScope: 'de verificat',
+      updatedCount: 'Fragmente actualizate și acceptate: {count}.',
     },
   },
 } as const;

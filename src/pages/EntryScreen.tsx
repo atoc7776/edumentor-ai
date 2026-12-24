@@ -3,6 +3,7 @@ import { ArrowRight, BookOpen } from 'lucide-react';
 import { InspectionNote } from '@/src/components/InspectionNote';
 import { LanguageToggle } from '@/src/components/LanguageToggle';
 import { LogoLongPress } from '@/src/components/LogoLongPress';
+import { ModeToggle } from '@/src/components/ModeToggle';
 import {
   MAX_STUDENT_PROFILES,
   ProfileSwitcher,
@@ -75,17 +76,19 @@ export function EntryScreen({
         </div>
       )}
 
-      <header className="mx-auto flex w-full max-w-6xl items-center justify-between gap-4 px-5 py-4 sm:px-8">
-        <LogoLongPress onLongPress={onToggleTestMode} testMode={testMode} />
-        <div className="flex items-center gap-2.5 shrink-0">
-          <LanguageToggle lang={uiLang} onChange={onChangeUiLang} compact />
-          <button
-            type="button"
-            onClick={onOpenParent}
-            className="min-h-[44px] rounded-xl border border-[#E2E6EC] bg-white px-4 py-2 text-sm font-medium text-[#141923] transition-colors hover:border-[#CBD2DC] hover:bg-[#F0F2F5] whitespace-nowrap shrink-0"
-          >
-            {c.parent}
-          </button>
+      <header className="sticky top-0 z-30 border-b border-[#E2E6EC] bg-white/95 backdrop-blur-md">
+        <div className="mx-auto flex w-full max-w-6xl flex-wrap items-center justify-between gap-2 px-4 py-2.5 sm:px-8 sm:py-3">
+          <LogoLongPress onLongPress={onToggleTestMode} testMode={testMode} />
+          <div className="flex items-center gap-2 shrink-0">
+            <ModeToggle
+              mode="student"
+              lang={uiLang}
+              compact
+              onSelectStudent={() => {}}
+              onSelectParent={onOpenParent}
+            />
+            <LanguageToggle lang={uiLang} onChange={onChangeUiLang} compact />
+          </div>
         </div>
       </header>
 

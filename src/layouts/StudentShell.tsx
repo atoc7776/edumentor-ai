@@ -6,11 +6,11 @@ import {
   ClipboardCheck,
   Home,
   RotateCcw,
-  Shield,
   Users,
 } from 'lucide-react';
 import { LanguageToggle } from '@/src/components/LanguageToggle';
 import { LogoLongPress } from '@/src/components/LogoLongPress';
+import { ModeToggle } from '@/src/components/ModeToggle';
 import type { StudentProfile } from '@/src/modules/profiles';
 import { UI_TEXT, formatGradeLabel, getStudentNavItems } from '@/src/shared/i18n';
 import type { StudentTabId, UiLanguage } from '@/src/shared/types';
@@ -90,13 +90,10 @@ export function StudentShell({
           })}
         </nav>
 
-        <div className="space-y-2.5 border-t border-[#E2E6EC] p-4">
-          <div className="flex items-center justify-between gap-2 px-2 pb-0.5">
-            <div className="min-w-0">
-              <p className="truncate text-sm font-semibold text-[#141923]">{profile.displayName}</p>
-              <p className="text-xs text-[#6E7C8E]">{formatGradeLabel(profile.grade, uiLang)}</p>
-            </div>
-            <LanguageToggle lang={uiLang} onChange={onChangeUiLang} compact />
+        <div className="space-y-2 border-t border-[#E2E6EC] p-4">
+          <div className="min-w-0 px-2 pb-0.5">
+            <p className="truncate text-sm font-semibold text-[#141923]">{profile.displayName}</p>
+            <p className="text-xs text-[#6E7C8E]">{formatGradeLabel(profile.grade, uiLang)}</p>
           </div>
           <button
             type="button"
@@ -105,14 +102,6 @@ export function StudentShell({
           >
             <Users className="h-4 w-4 shrink-0" aria-hidden="true" />
             <span>{c.switchProfile}</span>
-          </button>
-          <button
-            type="button"
-            onClick={onOpenParent}
-            className="flex min-h-[40px] w-full items-center gap-2.5 rounded-lg px-2.5 text-xs font-medium text-[#526071] transition-colors hover:bg-[#F6F7F9] hover:text-[#141923] whitespace-nowrap shrink-0"
-          >
-            <Shield className="h-4 w-4 shrink-0" aria-hidden="true" />
-            <span>{c.parent}</span>
           </button>
         </div>
       </aside>
@@ -132,21 +121,50 @@ export function StudentShell({
           </div>
         )}
 
+        {/* Desktop sticky top header */}
+        <header className="sticky top-0 z-30 hidden h-16 items-center justify-between gap-4 border-b border-[#E2E6EC] bg-white/95 px-6 backdrop-blur-md lg:flex lg:px-10">
+          <div className="flex min-w-0 items-center gap-2.5 text-sm">
+            <span className="truncate font-semibold text-[#141923]">{profile.displayName}</span>
+            <span className="text-[#CBD2DC]" aria-hidden="true">·</span>
+            <span className="truncate text-[#6E7C8E]">{formatGradeLabel(profile.grade, uiLang)}</span>
+            <span className="text-[#CBD2DC]" aria-hidden="true">·</span>
+            <span className="truncate text-[#526071]">{navLabels[activeTab].label}</span>
+          </div>
+          <div className="flex items-center gap-2.5 shrink-0">
+            <ModeToggle
+              mode="student"
+              lang={uiLang}
+              onSelectStudent={() => {}}
+              onSelectParent={onOpenParent}
+            />
+            <LanguageToggle lang={uiLang} onChange={onChangeUiLang} compact />
+          </div>
+        </header>
+
         {/* Mobile compact top bar */}
-        <header className="sticky top-0 z-30 flex h-[52px] items-center justify-between gap-2 border-b border-[#E2E6EC] bg-white/95 px-3 backdrop-blur-md lg:hidden">
-          <LogoLongPress
-            onLongPress={onToggleTestMode}
-            onClick={() => onSelectTab('home')}
-            testMode={testMode}
-            className="text-base"
-          />
-          <div className="flex items-center gap-1 shrink-0">
+        <header className="sticky top-0 z-30 flex flex-wrap items-center justify-between gap-2 border-b border-[#E2E6EC] bg-white/95 px-3 py-2 backdrop-blur-md lg:hidden">
+          <div className="flex min-w-0 items-center gap-2">
+            <LogoLongPress
+              onLongPress={onToggleTestMode}
+              onClick={() => onSelectTab('home')}
+              testMode={testMode}
+              className="text-base"
+            />
+          </div>
+          <div className="flex items-center gap-1.5 shrink-0">
+            <ModeToggle
+              mode="student"
+              lang={uiLang}
+              compact
+              onSelectStudent={() => {}}
+              onSelectParent={onOpenParent}
+            />
             <LanguageToggle lang={uiLang} onChange={onChangeUiLang} compact />
             <button
               type="button"
               onClick={() => onSelectTab('progress')}
               aria-label={navLabels.progress.label}
-              className={`flex h-9 w-9 items-center justify-center rounded-lg transition-colors ${
+              className={`hidden h-8 w-8 items-center justify-center rounded-lg transition-colors sm:flex ${
                 activeTab === 'progress'
                   ? 'bg-[#E9F0F4] text-[#1E4E68]'
                   : 'text-[#526071] hover:bg-[#F6F7F9]'
@@ -158,17 +176,9 @@ export function StudentShell({
               type="button"
               onClick={onSwitchProfile}
               aria-label={c.switchProfile}
-              className="flex h-9 w-9 items-center justify-center rounded-lg text-[#526071] transition-colors hover:bg-[#F6F7F9]"
+              className="flex h-8 w-8 items-center justify-center rounded-lg text-[#526071] transition-colors hover:bg-[#F6F7F9]"
             >
               <Users className="h-4 w-4" aria-hidden="true" />
-            </button>
-            <button
-              type="button"
-              onClick={onOpenParent}
-              aria-label={c.parent}
-              className="flex h-9 w-9 items-center justify-center rounded-lg text-[#526071] transition-colors hover:bg-[#F6F7F9]"
-            >
-              <Shield className="h-4 w-4" aria-hidden="true" />
             </button>
           </div>
         </header>

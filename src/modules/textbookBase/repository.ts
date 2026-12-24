@@ -375,6 +375,73 @@ export async function updateTextbookChunk(
   return { updated, synced: false };
 }
 
+export async function updateTextbookChunksBatch(
+  updates: Array<{
+    chunk: TextbookChunkRecord;
+    patch: { chapter?: string; topic?: string; page?: number; text: string; needsReview: boolean };
+  }>,
+  options: { parentUid: string | null; syncCloud: boolean },
+): Promise<{ updatedRecords: TextbookChunkRecord[]; synced: boolean }> {
+  if (updates.length === 0) return { updatedRecords: [], synced: false };
+
+  const nowIso = new Date().toISOString();
+  const updatedById = new Map<string, TextbookChunkRecord>();
+
+  for (const { chunk, patch } of updates) {
+    const safeText = patch.text.trim().slice(0, BLUEPRINT_LIMITS.chunkTextMax);
+    if (!safeText) continue;
+    const wordCount = Math.max(1, Math.min(countWords(safeText), 2500));
+    const record: TextbookChunkRecord = {
+      ...chunk,
+      chapter: (patch.chapter ?? chunk.chapter).trim().slice(0, BLUEPRINT_LIMITS.chunkChapterMax),
+      topic: (patch.topic ?? chunk.topic).trim().slice(0, BLUEPRINT_LIMITS.chunkTopicMax),
+      page: clampPage(patch.page ?? chunk.page),
+      text: safeText,
+      wordCount,
+      needsReview: Boolean(patch.needsReview),
+      updatedAt: nowIso,
+    };
+    updatedById.set(record.id, record);
+  }
+
+  const updatedRecords = Array.from(updatedById.values());
+  if (updatedRecords.length === 0) return { updatedRecords: [], synced: false };
+
+  const nextLocal = listLocalTextbookChunks().map((item) => updatedById.get(item.id) ?? item);
+  saveLocalTextbookChunks(nextLocal);
+
+  if (options.syncCloud && db && options.parentUid && isValidFirestoreId(options.parentUid)) {
+    const path = 'textbookChunks';
+    try {
+      const batchSize = 100;
+      for (let offset = 0; offset < updatedRecords.length; offset += batchSize) {
+        const batch = writeBatch(db);
+        const slice = updatedRecords.slice(offset, offset + batchSize);
+        for (const item of slice) {
+          if (item.parentUid !== options.parentUid || !isValidFirestoreId(item.id)) continue;
+          const ref = doc(db, 'textbookChunks', item.id);
+          batch.update(ref, {
+            chapter: item.chapter,
+            topic: item.topic,
+            page: item.page,
+            text: item.text,
+            wordCount: item.wordCount,
+            chunkIndex: item.chunkIndex,
+            needsReview: Boolean(item.needsReview),
+            updatedAt: serverTimestamp(),
+          });
+        }
+        await batch.commit();
+      }
+      return { updatedRecords, synced: true };
+    } catch (error) {
+      handleFirestoreError(error, OperationType.WRITE, path);
+    }
+  }
+
+  return { updatedRecords, synced: false };
+}
+
 export async function removeTextbookChunk(
   chunkId: string,
   options: { parentUid: string | null; syncCloud: boolean },

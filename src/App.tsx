@@ -243,6 +243,16 @@ export default function App() {
     enterParentCabinet();
   };
 
+  const handleSwitchToStudent = () => {
+    setPinPrompt(null);
+    setPinError(null);
+    if (activeProfile) {
+      setRole('student');
+    } else {
+      setRole('entry');
+    }
+  };
+
   const handleParentSignOut = async () => {
     await signOutParent();
     setParentUser(null);
@@ -326,7 +336,7 @@ export default function App() {
             setRole('parent');
           }}
           onContinueLocal={() => enterParentCabinet()}
-          onBack={() => setRole('entry')}
+          onBack={handleSwitchToStudent}
         />
       );
     }
@@ -340,7 +350,7 @@ export default function App() {
           testMode={testMode}
           onToggleTestMode={() => handleToggleTestMode()}
           onSelectSection={setParentSection}
-          onExitParent={() => setRole('entry')}
+          onExitParent={handleSwitchToStudent}
         >
           <ParentCabinet
             key={`parent-${parentSection}-${dataSyncVersion}`}

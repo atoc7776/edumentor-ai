@@ -6,6 +6,7 @@ export * from './chunker';
 export * from './search';
 export * from './rag';
 export * from './repository';
+export * from './cleanApi';
 export * from './components/SubjectList';
 export * from './components/TextbookMetadataForm';
 export * from './components/ChunkImportForm';

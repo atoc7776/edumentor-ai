@@ -26,6 +26,7 @@ import {
   saveLocalTextbooks,
   saveTextbookMetadata,
   updateTextbookChunk,
+  updateTextbookChunksBatch,
 } from '../repository';
 import { listSubjects } from '../service';
 import type {
@@ -289,6 +290,42 @@ export function TextbookBaseManager({
         uiLang === 'ru'
           ? 'Ошибка обновления фрагмента. Проверьте сеть и права доступа.'
           : 'Eroare la actualizarea fragmentului.',
+      );
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleUpdateChunksBatch = async (
+    updates: Array<{
+      chunk: TextbookChunkRecord;
+      patch: { text: string; needsReview: boolean };
+    }>,
+  ) => {
+    if (updates.length === 0) return;
+    setBusy(true);
+    setError(null);
+    setFeedback(null);
+    try {
+      const { updatedRecords, synced } = await updateTextbookChunksBatch(updates, {
+        parentUid: parentUser?.uid ?? null,
+        syncCloud: canSyncCloud,
+      });
+      reloadOwnerCache();
+      setFeedback(
+        synced
+          ? uiLang === 'ru'
+            ? `Обновлено фрагментов в Firestore: ${updatedRecords.length}.`
+            : `Fragmente actualizate în Firestore: ${updatedRecords.length}.`
+          : uiLang === 'ru'
+            ? `Обновлено фрагментов локально: ${updatedRecords.length}.`
+            : `Fragmente actualizate local: ${updatedRecords.length}.`,
+      );
+    } catch {
+      setError(
+        uiLang === 'ru'
+          ? 'Ошибка при пакетном обновлении фрагментов. Проверьте сеть и права доступа.'
+          : 'Eroare la actualizarea în lot a fragmentelor.',
       );
     } finally {
       setBusy(false);
@@ -561,6 +598,8 @@ export function TextbookBaseManager({
           <ChunkImportForm
             subjectTitleRo={selectedSubject.titleRo}
             textbook={selectedTextbook}
+            textbookLanguage={selectedTextbook?.language ?? 'ro'}
+            uiLang={uiLang}
             incomingPdfFile={
               incomingPdf?.subjectId === selectedSubjectId ? incomingPdf.file : null
             }
@@ -575,7 +614,10 @@ export function TextbookBaseManager({
           <TextbookChunksList
             chunks={selectedChunks}
             busy={busy}
+            uiLang={uiLang}
+            textbookLanguage={selectedTextbook?.language ?? 'ro'}
             onUpdateChunk={handleUpdateChunk}
+            onUpdateChunksBatch={handleUpdateChunksBatch}
             onDeleteChunk={handleDeleteChunk}
             onDeleteChunksBatch={handleDeleteChunksBatch}
           />

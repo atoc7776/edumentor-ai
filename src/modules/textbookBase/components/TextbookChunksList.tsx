@@ -1,7 +1,20 @@
-import { useMemo, useState } from 'react';
-import { AlertTriangle, Filter, Pencil, Search, Trash2, X } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  AlertTriangle,
+  CheckCheck,
+  Filter,
+  Loader2,
+  Pencil,
+  Search,
+  Trash2,
+  Wand2,
+  X,
+} from 'lucide-react';
 import { EmptyState } from '@/src/components/EmptyState';
+import { UI_TEXT, interpolate } from '@/src/shared/i18n';
+import type { StudentLanguage, UiLanguage } from '@/src/shared/types';
 import { BLUEPRINT_LIMITS } from '@/src/shared/validation';
+import { cleanChunkTextWithFallback } from '../cleanApi';
 import { countWords, isBrokenChunkRecord } from '../chunker';
 import { countBrokenGlyphs } from '../pdfExtractor';
 import { searchTextbookChunks } from '../search';
@@ -10,9 +23,17 @@ import type { TextbookChunkRecord } from '../types';
 interface TextbookChunksListProps {
   chunks: TextbookChunkRecord[];
   busy: boolean;
+  uiLang?: UiLanguage;
+  textbookLanguage?: StudentLanguage;
   onUpdateChunk: (
     chunk: TextbookChunkRecord,
     patch: { chapter: string; topic: string; page: number; text: string; needsReview?: boolean },
+  ) => Promise<void>;
+  onUpdateChunksBatch?: (
+    updates: Array<{
+      chunk: TextbookChunkRecord;
+      patch: { text: string; needsReview: boolean };
+    }>,
   ) => Promise<void>;
   onDeleteChunk: (chunkId: string) => Promise<void>;
   onDeleteChunksBatch: (chunkIds: string[]) => Promise<void>;
@@ -21,10 +42,15 @@ interface TextbookChunksListProps {
 export function TextbookChunksList({
   chunks,
   busy,
+  uiLang = 'ru',
+  textbookLanguage = 'ro',
   onUpdateChunk,
+  onUpdateChunksBatch,
   onDeleteChunk,
   onDeleteChunksBatch,
 }: TextbookChunksListProps) {
+  const bText = UI_TEXT[uiLang].bulkChunks;
+  const bulkAbortRef = useRef<AbortController | null>(null);
   const [query, setQuery] = useState('');
   const [onlyDefective, setOnlyDefective] = useState(false);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
@@ -37,6 +63,17 @@ export function TextbookChunksList({
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [confirmCleanBroken, setConfirmCleanBroken] = useState(false);
   const [confirmDeleteSelected, setConfirmDeleteSelected] = useState(false);
+  const [bulkFixProgress, setBulkFixProgress] = useState<{
+    current: number;
+    total: number;
+  } | null>(null);
+  const [bulkStatusMessage, setBulkStatusMessage] = useState<string | null>(null);
+
+  useEffect(() => {
+    return () => {
+      bulkAbortRef.current?.abort();
+    };
+  }, []);
 
   const defectiveChunkIds = useMemo(
     () => chunks.filter(isBrokenChunkRecord).map((chunk) => chunk.id),
@@ -114,6 +151,122 @@ export function TextbookChunksList({
     });
     if (editingId && defectiveIdSet.has(editingId)) setEditingId(null);
     if (confirmDeleteId && defectiveIdSet.has(confirmDeleteId)) setConfirmDeleteId(null);
+  };
+
+  const getBulkTargets = (): TextbookChunkRecord[] => {
+    if (activeSelectedIds.length > 0) {
+      const selSet = new Set(activeSelectedIds);
+      return chunks.filter((c) => selSet.has(c.id));
+    }
+    if (defectiveChunkIds.length > 0) {
+      return chunks.filter((c) => defectiveIdSet.has(c.id));
+    }
+    return [];
+  };
+
+  const handleBulkFixSaved = async () => {
+    if (bulkFixProgress || busy || !onUpdateChunksBatch) return;
+    const targets = getBulkTargets();
+    if (targets.length === 0) return;
+
+    setBulkStatusMessage(null);
+    const controller = new AbortController();
+    bulkAbortRef.current = controller;
+    const updates: Array<{
+      chunk: TextbookChunkRecord;
+      patch: { text: string; needsReview: boolean };
+    }> = [];
+    let aiCount = 0;
+    let localCount = 0;
+    let cancelled = false;
+
+    try {
+      for (let i = 0; i < targets.length; i += 1) {
+        if (controller.signal.aborted) {
+          cancelled = true;
+          break;
+        }
+        const chunk = targets[i];
+        setBulkFixProgress({ current: i + 1, total: targets.length });
+        try {
+          const result = await cleanChunkTextWithFallback(chunk.text, {
+            language: textbookLanguage,
+            uiLang,
+            signal: controller.signal,
+          });
+          if (controller.signal.aborted) {
+            cancelled = true;
+            break;
+          }
+          if (result.usedAi) aiCount += 1;
+          else localCount += 1;
+          const remainingBroken = countBrokenGlyphs(result.text);
+          updates.push({
+            chunk,
+            patch: {
+              text: result.text,
+              needsReview: remainingBroken > 0,
+            },
+          });
+        } catch {
+          cancelled = true;
+          break;
+        }
+      }
+    } finally {
+      bulkAbortRef.current = null;
+      setBulkFixProgress(null);
+    }
+
+    if (updates.length > 0) {
+      await onUpdateChunksBatch(updates);
+    }
+
+    if (cancelled) {
+      setBulkStatusMessage(
+        interpolate(bText.doneCancelled, { done: updates.length, total: targets.length }),
+      );
+    } else if (localCount > 0) {
+      setBulkStatusMessage(
+        interpolate(bText.doneWithFallback, {
+          count: updates.length,
+          ai: aiCount,
+          local: localCount,
+        }),
+      );
+    } else {
+      setBulkStatusMessage(interpolate(bText.updatedCount, { count: updates.length }));
+    }
+  };
+
+  const handleBulkAcceptSaved = async () => {
+    if (bulkFixProgress || busy || !onUpdateChunksBatch) return;
+    const targets = getBulkTargets();
+    if (targets.length === 0) return;
+
+    const updates = targets
+      .filter((chunk) => countBrokenGlyphs(chunk.text) === 0 && chunk.text.trim().length > 0)
+      .map((chunk) => ({
+        chunk,
+        patch: {
+          text: chunk.text.trim(),
+          needsReview: false,
+        },
+      }));
+
+    if (updates.length === 0) {
+      setBulkStatusMessage(bText.acceptNoneClean);
+      return;
+    }
+
+    await onUpdateChunksBatch(updates);
+    setSelectedIds(new Set());
+    const remaining = targets.length - updates.length;
+    setBulkStatusMessage(
+      remaining > 0
+        ? interpolate(bText.acceptBlocked, { saved: updates.length, remaining })
+        : interpolate(bText.updatedCount, { count: updates.length }),
+    );
   };
 
   const startEdit = (chunk: TextbookChunkRecord) => {
@@ -201,6 +354,55 @@ export function TextbookChunksList({
           </div>
 
           <div className="flex flex-wrap items-center gap-2 shrink-0">
+            {onUpdateChunksBatch && (activeSelectedIds.length > 0 || defectiveChunkIds.length > 0) && (
+              <>
+                {bulkFixProgress ? (
+                  <button
+                    type="button"
+                    onClick={() => bulkAbortRef.current?.abort()}
+                    className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border border-[#E8C6C6] bg-[#FDF2F2] px-3.5 text-xs font-semibold text-[#9F2B2B] hover:bg-[#F9E4E4] whitespace-nowrap shrink-0"
+                  >
+                    <X className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>{bText.cancelFix}</span>
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => void handleBulkFixSaved()}
+                    className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border border-[#1E4E68] bg-white px-3.5 text-xs font-semibold text-[#1E4E68] hover:bg-[#E9F0F4] disabled:opacity-50 whitespace-nowrap shrink-0 tabular-nums"
+                  >
+                    <Wand2 className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>
+                      {interpolate(bText.fixFlagged, {
+                        count:
+                          activeSelectedIds.length > 0
+                            ? activeSelectedIds.length
+                            : defectiveChunkIds.length,
+                      })}
+                    </span>
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  disabled={busy || bulkFixProgress !== null}
+                  onClick={() => void handleBulkAcceptSaved()}
+                  className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg bg-[#1E4E68] px-3.5 text-xs font-semibold text-white hover:bg-[#173E53] disabled:opacity-50 whitespace-nowrap shrink-0 tabular-nums"
+                >
+                  <CheckCheck className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>
+                    {interpolate(bText.acceptFlagged, {
+                      count:
+                        activeSelectedIds.length > 0
+                          ? activeSelectedIds.length
+                          : defectiveChunkIds.length,
+                    })}
+                  </span>
+                </button>
+              </>
+            )}
+
             {(defectiveChunkIds.length > 0 || onlyDefective) && (
               <button
                 type="button"
@@ -293,6 +495,39 @@ export function TextbookChunksList({
               ))}
           </div>
         </div>
+
+        {bulkFixProgress && (
+          <div className="space-y-1.5 rounded-xl bg-[#F6F7F9] p-3">
+            <div className="flex items-center justify-between gap-2 text-xs font-medium text-[#1E4E68] tabular-nums">
+              <span className="inline-flex items-center gap-2">
+                <Loader2 className="h-3.5 w-3.5 animate-spin shrink-0" aria-hidden="true" />
+                <span>
+                  {interpolate(bText.progressTitle, {
+                    current: bulkFixProgress.current,
+                    total: bulkFixProgress.total,
+                  })}
+                </span>
+              </span>
+              <span>
+                {Math.round((bulkFixProgress.current / bulkFixProgress.total) * 100)}%
+              </span>
+            </div>
+            <div className="h-1.5 w-full overflow-hidden rounded-full bg-[#DCE4EC]">
+              <div
+                className="h-full rounded-full bg-[#1E4E68] transition-all duration-300"
+                style={{
+                  width: `${Math.min(100, Math.round((bulkFixProgress.current / bulkFixProgress.total) * 100))}%`,
+                }}
+              />
+            </div>
+          </div>
+        )}
+
+        {bulkStatusMessage && (
+          <p className="rounded-xl bg-[#E9F0F4] px-3.5 py-2.5 text-xs text-[#1E4E68]">
+            {bulkStatusMessage}
+          </p>
+        )}
 
         {confirmCleanBroken && defectiveChunkIds.length > 0 && (
           <p className="text-xs leading-relaxed text-[#8F4F0E]">

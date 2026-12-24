@@ -1,7 +1,6 @@
 import type { ReactNode } from 'react';
 import {
   AlertCircle,
-  ArrowLeft,
   BookOpen,
   ClipboardList,
   Compass,
@@ -13,6 +12,7 @@ import {
 } from 'lucide-react';
 import { LanguageToggle } from '@/src/components/LanguageToggle';
 import { LogoLongPress } from '@/src/components/LogoLongPress';
+import { ModeToggle } from '@/src/components/ModeToggle';
 import { UI_TEXT, getParentNavItems } from '@/src/shared/i18n';
 import type { ParentSectionId, UiLanguage } from '@/src/shared/types';
 
@@ -56,9 +56,8 @@ export function ParentShell({
     <div className="min-h-screen bg-[#F6F7F9] lg:flex" lang={uiLang}>
       {/* Desktop sidebar */}
       <aside className="hidden lg:flex lg:w-72 lg:shrink-0 lg:flex-col lg:border-r lg:border-[#E2E6EC] lg:bg-white">
-        <div className="flex h-16 items-center justify-between gap-2 border-b border-[#E2E6EC] px-5">
+        <div className="flex h-16 items-center border-b border-[#E2E6EC] px-6">
           <LogoLongPress onLongPress={onToggleTestMode} testMode={testMode} />
-          <LanguageToggle lang={uiLang} onChange={onChangeUiLang} compact />
         </div>
 
         <nav
@@ -85,17 +84,6 @@ export function ParentShell({
             );
           })}
         </nav>
-
-        <div className="border-t border-[#E2E6EC] p-4">
-          <button
-            type="button"
-            onClick={onExitParent}
-            className="flex min-h-[44px] w-full items-center gap-2.5 rounded-xl px-3 text-sm font-medium text-[#526071] transition-colors hover:bg-[#F6F7F9] hover:text-[#141923] whitespace-nowrap shrink-0"
-          >
-            <ArrowLeft className="h-4 w-4 shrink-0" aria-hidden="true" />
-            <span>{c.toStudentProfiles}</span>
-          </button>
-        </div>
       </aside>
 
       <div className="flex min-w-0 flex-1 flex-col">
@@ -112,20 +100,37 @@ export function ParentShell({
           </div>
         )}
 
+        {/* Desktop sticky top header */}
+        <header className="sticky top-0 z-30 hidden h-16 items-center justify-between gap-4 border-b border-[#E2E6EC] bg-white/95 px-6 backdrop-blur-md lg:flex lg:px-10">
+          <div className="flex min-w-0 items-center gap-2.5 text-sm">
+            <span className="truncate font-semibold text-[#141923]">{c.parentCabinet}</span>
+            <span className="text-[#CBD2DC]" aria-hidden="true">·</span>
+            <span className="truncate text-[#526071]">{navLabels[activeSection].label}</span>
+          </div>
+          <div className="flex items-center gap-2.5 shrink-0">
+            <ModeToggle
+              mode="parent"
+              lang={uiLang}
+              onSelectStudent={onExitParent}
+              onSelectParent={() => {}}
+            />
+            <LanguageToggle lang={uiLang} onChange={onChangeUiLang} compact />
+          </div>
+        </header>
+
         {/* Mobile compact top bar */}
         <header className="sticky top-0 z-30 border-b border-[#E2E6EC] bg-white/95 backdrop-blur-md lg:hidden">
-          <div className="flex h-[52px] items-center justify-between gap-2 px-4">
+          <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2">
             <LogoLongPress onLongPress={onToggleTestMode} testMode={testMode} className="text-base" />
-            <div className="flex items-center gap-2 shrink-0">
+            <div className="flex items-center gap-1.5 shrink-0">
+              <ModeToggle
+                mode="parent"
+                lang={uiLang}
+                compact
+                onSelectStudent={onExitParent}
+                onSelectParent={() => {}}
+              />
               <LanguageToggle lang={uiLang} onChange={onChangeUiLang} compact />
-              <button
-                type="button"
-                onClick={onExitParent}
-                className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border border-[#E2E6EC] bg-[#F6F7F9] px-3 text-xs font-medium text-[#141923] whitespace-nowrap shrink-0"
-              >
-                <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>{c.toStudents}</span>
-              </button>
             </div>
           </div>
           <nav

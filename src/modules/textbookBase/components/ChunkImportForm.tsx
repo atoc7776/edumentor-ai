@@ -2,15 +2,21 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Check,
+  CheckCheck,
   FileText,
+  Loader2,
   Pencil,
   Scissors,
   Trash2,
   Type,
   Upload,
   Wand2,
+  X,
 } from 'lucide-react';
+import { UI_TEXT, interpolate } from '@/src/shared/i18n';
+import type { StudentLanguage, UiLanguage } from '@/src/shared/types';
 import { BLUEPRINT_LIMITS } from '@/src/shared/validation';
+import { cleanChunkTextWithFallback } from '../cleanApi';
 import {
   analyzeChunkQuality,
   buildTextbookChunksFromPages,
@@ -23,6 +29,8 @@ import type { ChunkDraft, TextbookRecord } from '../types';
 interface ChunkImportFormProps {
   subjectTitleRo: string;
   textbook: TextbookRecord | null;
+  textbookLanguage?: StudentLanguage;
+  uiLang?: UiLanguage;
   incomingPdfFile?: File | null;
   onIncomingPdfConsumed?: () => void;
   canSyncCloud: boolean;
@@ -56,13 +64,17 @@ function createPreviewItems(drafts: ChunkDraft[]): PreviewDraftItem[] {
 export function ChunkImportForm({
   subjectTitleRo,
   textbook,
+  textbookLanguage = 'ro',
+  uiLang = 'ru',
   incomingPdfFile,
   onIncomingPdfConsumed,
   canSyncCloud,
   busy,
   onCommitChunks,
 }: ChunkImportFormProps) {
+  const bText = UI_TEXT[uiLang].bulkChunks;
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const bulkAbortRef = useRef<AbortController | null>(null);
   const [mode, setMode] = useState<ImportMode>('pdf');
   const [chapter, setChapter] = useState('');
   const [topic, setTopic] = useState('');
@@ -84,6 +96,17 @@ export function ChunkImportForm({
   const [info, setInfo] = useState<string | null>(null);
   const [previewItems, setPreviewItems] = useState<PreviewDraftItem[]>([]);
   const [editingPreviewId, setEditingPreviewId] = useState<string | null>(null);
+  const [bulkFixProgress, setBulkFixProgress] = useState<{
+    current: number;
+    total: number;
+    activeId: string | null;
+  } | null>(null);
+
+  useEffect(() => {
+    return () => {
+      bulkAbortRef.current?.abort();
+    };
+  }, []);
 
   const selectedCount = useMemo(
     () => previewItems.filter((item) => item.selected).length,
@@ -429,6 +452,197 @@ export function ChunkImportForm({
     setEditingPreviewId(null);
   };
 
+  const handleCancelBulkFix = () => {
+    bulkAbortRef.current?.abort();
+  };
+
+  const handleBulkFixAll = async () => {
+    if (previewItems.length === 0 || bulkFixProgress) return;
+    setError(null);
+    setInfo(null);
+
+    const targets = previewItems.filter(
+      (item) => Boolean(item.draft.needsReview) && !item.reviewed,
+    );
+    const queue = targets.length > 0 ? targets : previewItems;
+    const total = queue.length;
+    const controller = new AbortController();
+    bulkAbortRef.current = controller;
+    setEditingPreviewId(null);
+
+    let processed = 0;
+    let aiCount = 0;
+    let localCount = 0;
+    let cancelled = false;
+
+    const effectiveLang: StudentLanguage = textbook?.language ?? textbookLanguage;
+
+    try {
+      for (let i = 0; i < queue.length; i += 1) {
+        const target = queue[i];
+        if (controller.signal.aborted) {
+          cancelled = true;
+          break;
+        }
+        setBulkFixProgress({ current: i + 1, total, activeId: target.id });
+
+        try {
+          const result = await cleanChunkTextWithFallback(target.draft.text, {
+            language: effectiveLang,
+            uiLang,
+            signal: controller.signal,
+          });
+          if (controller.signal.aborted) {
+            cancelled = true;
+            break;
+          }
+          if (result.usedAi) aiCount += 1;
+          else localCount += 1;
+
+          const cleanedText = result.text.slice(0, BLUEPRINT_LIMITS.chunkTextMax);
+          const remainingBroken = countBrokenGlyphs(cleanedText);
+          const report = analyzeChunkQuality(cleanedText, {
+            multiColumnDetected: target.draft.multiColumnDetected,
+          });
+          const resolvedOk = remainingBroken === 0 && !report.tooShort && !report.lowTextRatio;
+
+          setPreviewItems((prev) =>
+            prev.map((item) => {
+              if (item.id !== target.id) return item;
+              return {
+                ...item,
+                draft: {
+                  ...item.draft,
+                  text: cleanedText,
+                  wordCount: countWords(cleanedText),
+                  brokenGlyphCount: remainingBroken,
+                  needsReview: !resolvedOk,
+                  reviewReasons: resolvedOk ? [] : report.reasons,
+                },
+                reviewed: resolvedOk,
+                selected: resolvedOk ? true : item.selected,
+              };
+            }),
+          );
+          processed += 1;
+        } catch {
+          cancelled = true;
+          break;
+        }
+      }
+    } finally {
+      bulkAbortRef.current = null;
+      setBulkFixProgress(null);
+    }
+
+    if (cancelled) {
+      setInfo(interpolate(bText.doneCancelled, { done: processed, total }));
+    } else if (localCount > 0 && aiCount > 0) {
+      setInfo(
+        interpolate(bText.doneWithFallback, {
+          count: processed,
+          ai: aiCount,
+          local: localCount,
+        }),
+      );
+    } else if (localCount > 0 && aiCount === 0) {
+      setInfo(
+        interpolate(bText.doneWithFallback, {
+          count: processed,
+          ai: 0,
+          local: localCount,
+        }),
+      );
+    } else {
+      setInfo(interpolate(bText.doneAll, { count: processed }));
+    }
+  };
+
+  const handleAcceptAllAndSave = async () => {
+    if (previewItems.length === 0 || busy || bulkFixProgress) return;
+    setError(null);
+    setInfo(null);
+
+    if (!textbook) {
+      const trimmedTitle = quickTitle.trim();
+      const parsedYear = Number(quickYear);
+      if (!trimmedTitle) {
+        setError('Укажите название учебника перед сохранением фрагментов.');
+        return;
+      }
+      if (
+        !Number.isInteger(parsedYear) ||
+        parsedYear < BLUEPRINT_LIMITS.textbookYearMin ||
+        parsedYear > BLUEPRINT_LIMITS.textbookYearMax
+      ) {
+        setError(
+          `Укажите год издания (${BLUEPRINT_LIMITS.textbookYearMin}–${BLUEPRINT_LIMITS.textbookYearMax}).`,
+        );
+        return;
+      }
+    }
+
+    const acceptedItems: PreviewDraftItem[] = [];
+    const remainingItems: PreviewDraftItem[] = [];
+
+    for (const item of previewItems) {
+      const cleanText = item.draft.text.trim().slice(0, BLUEPRINT_LIMITS.chunkTextMax);
+      const remainingBroken = countBrokenGlyphs(cleanText);
+      if (cleanText.length > 0 && remainingBroken === 0) {
+        acceptedItems.push({
+          ...item,
+          draft: {
+            ...item.draft,
+            text: cleanText,
+            wordCount: Math.max(1, Math.min(countWords(cleanText), 2500)),
+            chapter: (item.draft.chapter || chapter).trim().slice(0, BLUEPRINT_LIMITS.chunkChapterMax),
+            topic: (item.draft.topic || topic).trim().slice(0, BLUEPRINT_LIMITS.chunkTopicMax),
+            brokenGlyphCount: 0,
+            needsReview: false,
+            reviewReasons: [],
+          },
+          reviewed: true,
+          selected: true,
+        });
+      } else {
+        remainingItems.push(item);
+      }
+    }
+
+    if (acceptedItems.length === 0) {
+      setError(bText.acceptNoneClean);
+      return;
+    }
+
+    const draftsToSave = acceptedItems.map((item) => item.draft);
+    if (!textbook) {
+      await onCommitChunks(draftsToSave, {
+        title: quickTitle.trim(),
+        year: Number(quickYear),
+      });
+    } else {
+      await onCommitChunks(draftsToSave);
+    }
+
+    setEditingPreviewId(null);
+    if (remainingItems.length > 0) {
+      setPreviewItems(remainingItems);
+      setInfo(
+        interpolate(bText.acceptBlocked, {
+          saved: draftsToSave.length,
+          remaining: remainingItems.length,
+        }),
+      );
+    } else {
+      setPreviewItems([]);
+      setRawText('');
+      setSelectedFile(null);
+      setQuickTitle('');
+      setQuickYear('');
+      setInfo(interpolate(bText.acceptAllDone, { count: draftsToSave.length }));
+    }
+  };
+
   return (
     <div className="space-y-6">
       <div className="rounded-2xl border border-[#E2E6EC] bg-white p-6 space-y-5">
@@ -737,45 +951,115 @@ export function ChunkImportForm({
       {/* Предпросмотр нарезанных фрагментов перед сохранением */}
       {previewItems.length > 0 && (
         <div className="rounded-2xl border border-[#E2E6EC] bg-white p-6 space-y-5">
-          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-            <div className="space-y-1">
-              <h4 className="font-editorial text-lg font-semibold text-[#141923] tabular-nums">
-                Предпросмотр фрагментов ({previewItems.length})
-              </h4>
-              <p className="text-xs text-[#6E7C8E] tabular-nums">
-                Выбрано к сохранению: {selectedCount} из {previewItems.length}
-                {flaggedCount > 0 && (
-                  <>
-                    <span aria-hidden="true"> · </span>
-                    <span className="font-medium text-[#8F4F0E]">
-                      требуют проверки: {flaggedCount}
+          {/* Панель массовых действий */}
+          <div className="rounded-xl border border-[#CBD2DC] bg-[#F6F7F9] p-4 space-y-3">
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+              <div className="space-y-0.5">
+                <h4 className="font-editorial text-lg font-semibold text-[#141923] tabular-nums">
+                  Предпросмотр фрагментов ({previewItems.length})
+                </h4>
+                <p className="text-xs text-[#6E7C8E] tabular-nums">
+                  Выбрано к сохранению: {selectedCount} из {previewItems.length}
+                  {flaggedCount > 0 && (
+                    <>
+                      <span aria-hidden="true"> · </span>
+                      <span className="font-medium text-[#8F4F0E]">
+                        требуют проверки: {flaggedCount}
+                      </span>
+                    </>
+                  )}
+                  <span aria-hidden="true"> · </span>
+                  {canSyncCloud ? 'запись в textbookChunks (Firestore)' : 'локально (localStorage)'}
+                </p>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                {bulkFixProgress ? (
+                  <button
+                    type="button"
+                    onClick={handleCancelBulkFix}
+                    className="inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-xl border border-[#E8C6C6] bg-[#FDF2F2] px-4 py-2 text-xs font-semibold text-[#9F2B2B] hover:bg-[#F9E4E4] whitespace-nowrap shrink-0"
+                  >
+                    <X className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>{bText.cancelFix}</span>
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={busy || previewItems.length === 0}
+                    onClick={() => void handleBulkFixAll()}
+                    className="inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-xl border border-[#1E4E68] bg-white px-4 py-2 text-xs font-semibold text-[#1E4E68] transition-colors hover:bg-[#E9F0F4] disabled:opacity-50 whitespace-nowrap shrink-0 tabular-nums"
+                  >
+                    <Wand2 className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>
+                      {flaggedCount > 0
+                        ? interpolate(bText.fixFlagged, { count: flaggedCount })
+                        : bText.fixAll}
                     </span>
-                  </>
+                  </button>
                 )}
-                <span aria-hidden="true"> · </span>
-                {canSyncCloud ? 'запись в textbookChunks (Firestore)' : 'локально (localStorage)'}
-              </p>
+
+                <button
+                  type="button"
+                  disabled={busy || bulkFixProgress !== null || previewItems.length === 0}
+                  onClick={() => void handleAcceptAllAndSave()}
+                  className="inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-xl bg-[#1E4E68] px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-[#173E53] disabled:opacity-50 whitespace-nowrap shrink-0 tabular-nums"
+                >
+                  <CheckCheck className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>{busy ? bText.accepting : bText.acceptAll}</span>
+                </button>
+
+                <button
+                  type="button"
+                  disabled={busy || bulkFixProgress !== null || selectedCount === 0}
+                  onClick={() => void handleSavePreview()}
+                  className="inline-flex min-h-[40px] items-center justify-center rounded-xl border border-[#CBD2DC] bg-white px-3.5 py-2 text-xs font-medium text-[#141923] hover:bg-[#F0F2F5] disabled:opacity-50 whitespace-nowrap shrink-0 tabular-nums"
+                >
+                  {busy ? 'Сохранение...' : `Сохранить выбранные (${selectedCount})`}
+                </button>
+
+                <button
+                  type="button"
+                  disabled={bulkFixProgress !== null}
+                  onClick={() => {
+                    setPreviewItems([]);
+                    setEditingPreviewId(null);
+                  }}
+                  className="inline-flex min-h-[40px] items-center justify-center rounded-xl border border-[#E2E6EC] bg-white px-3.5 py-2 text-xs font-medium text-[#526071] hover:bg-[#F0F2F5] disabled:opacity-50 whitespace-nowrap shrink-0"
+                >
+                  Очистить
+                </button>
+              </div>
             </div>
-            <div className="flex flex-wrap items-center gap-2">
-              <button
-                type="button"
-                disabled={busy || selectedCount === 0}
-                onClick={() => void handleSavePreview()}
-                className="inline-flex min-h-[44px] items-center justify-center rounded-xl bg-[#1E4E68] px-5 py-2 text-sm font-medium text-white hover:bg-[#173E53] disabled:opacity-50 whitespace-nowrap shrink-0 tabular-nums"
-              >
-                {busy ? 'Сохранение...' : `Сохранить выбранные (${selectedCount})`}
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setPreviewItems([]);
-                  setEditingPreviewId(null);
-                }}
-                className="inline-flex min-h-[44px] items-center justify-center rounded-xl border border-[#E2E6EC] bg-white px-4 py-2 text-sm font-medium text-[#526071] hover:bg-[#F6F7F9] whitespace-nowrap shrink-0"
-              >
-                Очистить
-              </button>
-            </div>
+
+            {bulkFixProgress ? (
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between gap-2 text-xs font-medium text-[#1E4E68] tabular-nums">
+                  <span className="inline-flex items-center gap-2">
+                    <Loader2 className="h-3.5 w-3.5 animate-spin shrink-0" aria-hidden="true" />
+                    <span>
+                      {interpolate(bText.progressTitle, {
+                        current: bulkFixProgress.current,
+                        total: bulkFixProgress.total,
+                      })}
+                    </span>
+                  </span>
+                  <span>
+                    {Math.round((bulkFixProgress.current / bulkFixProgress.total) * 100)}%
+                  </span>
+                </div>
+                <div className="h-1.5 w-full overflow-hidden rounded-full bg-[#DCE4EC]">
+                  <div
+                    className="h-full rounded-full bg-[#1E4E68] transition-all duration-300"
+                    style={{
+                      width: `${Math.min(100, Math.round((bulkFixProgress.current / bulkFixProgress.total) * 100))}%`,
+                    }}
+                  />
+                </div>
+              </div>
+            ) : (
+              <p className="text-[11px] leading-relaxed text-[#526071]">{bText.fixHint}</p>
+            )}
           </div>
 
           {blockedUnselectedCount > 0 && (
