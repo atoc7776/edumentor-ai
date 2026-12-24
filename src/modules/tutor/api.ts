@@ -30,11 +30,20 @@ function mapTutorHttpError(
   code?: string,
   serverMessage?: string,
 ): TutorApiError {
+  const statusTag = status > 0 ? ` (HTTP ${status})` : '';
+  if (status === 404) {
+    return new TutorApiError(
+      lang === 'ru'
+        ? `Маршрут AI-репетитора /api/tutor/ask не найден${statusTag}. Проверьте, что папка api/ задеплоена на сервере.`
+        : `Ruta /api/tutor/ask nu a fost găsită${statusTag}. Verifică dacă folderul api/ este publicat pe server.`,
+      'server',
+    );
+  }
   if (status === 429 || code === 'RATE_LIMITED') {
     return new TutorApiError(
       lang === 'ru'
-        ? 'Лимит запросов Gemini Flash временно исчерпан. Подождите несколько секунд и нажмите «Повторить».'
-        : 'Limita temporară Gemini Flash a fost atinsă. Așteaptă câteva secunde și apasă „Reîncearcă”.',
+        ? `Лимит запросов Gemini Flash временно исчерпан${statusTag}. Подождите несколько секунд и нажмите «Повторить».`
+        : `Limita temporară Gemini Flash a fost atinsă${statusTag}. Așteaptă câteva secunde și apasă „Reîncearcă”.`,
       'rate_limit',
     );
   }
@@ -44,37 +53,35 @@ function mapTutorHttpError(
     code === 'MISSING_API_KEY' ||
     code === 'AI_AUTH_ERROR'
   ) {
-    return new TutorApiError(
-      lang === 'ru'
+    const base =
+      serverMessage ||
+      (lang === 'ru'
         ? 'Ошибка ключа GEMINI_API_KEY на сервере. Проверьте настройки ключа окружения.'
-        : 'Eroare de cheie GEMINI_API_KEY pe server. Verifică configurarea cheii.',
-      'auth_key',
-    );
+        : 'Eroare de cheie GEMINI_API_KEY pe server. Verifică configurarea cheii.');
+    return new TutorApiError(`${base}${statusTag}`, 'auth_key');
   }
   if (status === 503) {
-    return new TutorApiError(
-      lang === 'ru'
+    const base =
+      serverMessage ||
+      (lang === 'ru'
         ? 'Сервис AI временно недоступен (сеть или ключ). Попробуйте повторить через пару секунд.'
-        : 'Serviciul AI nu este disponibil momentan (rețea sau cheie). Încearcă din nou.',
-      'auth_key',
-    );
+        : 'Serviciul AI nu este disponibil momentan (rețea sau cheie). Încearcă din nou.');
+    return new TutorApiError(`${base}${statusTag}`, 'auth_key');
   }
   if (status >= 500) {
-    return new TutorApiError(
+    const base =
       serverMessage ||
-        (lang === 'ru'
-          ? 'Сервер AI не смог сформировать ответ. Нажмите «Повторить» через мгновение.'
-          : 'Serverul AI nu a putut genera răspunsul. Apasă „Reîncearcă”.'),
-      'server',
-    );
-  }
-  return new TutorApiError(
-    serverMessage ||
       (lang === 'ru'
-        ? 'Не удалось получить ответ сейчас. Попробуйте снова.'
-        : 'Nu s-a putut obține răspunsul în acest moment. Încearcă din nou.'),
-    'server',
-  );
+        ? 'Сервер AI не смог сформировать ответ. Нажмите «Повторить» через мгновение.'
+        : 'Serverul AI nu a putut genera răspunsul. Apasă „Reîncearcă”.');
+    return new TutorApiError(`${base}${statusTag}`, 'server');
+  }
+  const base =
+    serverMessage ||
+    (lang === 'ru'
+      ? 'Не удалось получить ответ сейчас. Попробуйте снова.'
+      : 'Nu s-a putut obține răspunsul în acest moment. Încearcă din nou.');
+  return new TutorApiError(`${base}${statusTag}`, 'server');
 }
 
 export async function askTutorApi(params: {

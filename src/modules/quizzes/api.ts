@@ -13,27 +13,39 @@ export interface GenerateQuizResponse {
 const REQUEST_TIMEOUT_MS = 60000;
 
 function mapQuizHttpError(status: number, lang: UiLanguage, serverMessage?: string): string {
+  const statusTag = status > 0 ? ` (HTTP ${status})` : '';
+  if (status === 404) {
+    return lang === 'ru'
+      ? `Маршрут генерации теста /api/quiz/generate не найден${statusTag}. Проверьте, что папка api/ задеплоена на сервере.`
+      : `Ruta /api/quiz/generate nu a fost găsită${statusTag}. Verifică dacă folderul api/ este publicat pe server.`;
+  }
   if (status === 429) {
     return lang === 'ru'
-      ? 'Достигнут временный лимит генерации тестов. Подождите немного и попробуйте снова.'
-      : 'Limita temporară pentru generarea testelor a fost atinsă. Așteaptă puțin și încearcă din nou.';
+      ? `Достигнут временный лимит генерации тестов${statusTag}. Подождите немного и попробуйте снова.`
+      : `Limita temporară pentru generarea testelor a fost atinsă${statusTag}. Așteaptă puțin și încearcă din nou.`;
   }
   if (status === 503) {
-    return lang === 'ru'
-      ? 'Сервис AI временно недоступен. Проверьте настройку ключа на сервере или попробуйте позже.'
-      : 'Serviciul AI nu este disponibil momentan. Verifică configurarea cheii pe server sau încearcă mai târziu.';
+    const base =
+      serverMessage ||
+      (lang === 'ru'
+        ? 'Сервис AI временно недоступен. Проверьте настройку GEMINI_API_KEY на сервере.'
+        : 'Serviciul AI nu este disponibil momentan. Verifică configurarea GEMINI_API_KEY pe server.');
+    return `${base}${statusTag}`;
   }
   if (status >= 500) {
-    return lang === 'ru'
-      ? 'Тест не удалось сгенерировать из-за временной ошибки. Попробуйте снова.'
-      : 'Testul nu a putut fi generat acum din cauza unei erori temporare. Încearcă din nou.';
+    const base =
+      serverMessage ||
+      (lang === 'ru'
+        ? 'Тест не удалось сгенерировать из-за временной ошибки сервера. Попробуйте снова.'
+        : 'Testul nu a putut fi generat acum din cauza unei erori temporare a serverului. Încearcă din nou.');
+    return `${base}${statusTag}`;
   }
-  return (
+  const base =
     serverMessage ||
     (lang === 'ru'
       ? 'Не удалось сгенерировать тест сейчас. Попробуйте снова.'
-      : 'Nu s-a putut genera testul în acest moment. Încearcă din nou.')
-  );
+      : 'Nu s-a putut genera testul în acest moment. Încearcă din nou.');
+  return `${base}${statusTag}`;
 }
 
 export async function generateQuizApi(params: {
