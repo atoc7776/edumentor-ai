@@ -13,8 +13,8 @@ import {
   Wand2,
   X,
 } from 'lucide-react';
-import { UI_TEXT, interpolate } from '@/src/shared/i18n';
-import type { StudentLanguage, UiLanguage } from '@/src/shared/types';
+import { UI_TEXT, formatGradeLabel, interpolate } from '@/src/shared/i18n';
+import type { GradeLevel, StudentLanguage, UiLanguage } from '@/src/shared/types';
 import { BLUEPRINT_LIMITS } from '@/src/shared/validation';
 import { cleanChunkTextWithFallback } from '../cleanApi';
 import {
@@ -28,6 +28,7 @@ import type { ChunkDraft, TextbookRecord } from '../types';
 
 interface ChunkImportFormProps {
   subjectTitleRo: string;
+  grade?: GradeLevel;
   textbook: TextbookRecord | null;
   textbookLanguage?: StudentLanguage;
   uiLang?: UiLanguage;
@@ -61,8 +62,21 @@ function createPreviewItems(drafts: ChunkDraft[]): PreviewDraftItem[] {
   }));
 }
 
+function cleanFilenameToTitle(filename: string): string {
+  const withoutExt = filename.replace(/\.pdf$/i, '');
+  const normalized = withoutExt
+    .replace(/[_-]+/g, ' ')
+    .replace(/\.+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!normalized) return '';
+  const capitalized = normalized.charAt(0).toUpperCase() + normalized.slice(1);
+  return capitalized.slice(0, BLUEPRINT_LIMITS.textbookTitleMax);
+}
+
 export function ChunkImportForm({
   subjectTitleRo,
+  grade = 6,
   textbook,
   textbookLanguage = 'ro',
   uiLang = 'ru',
@@ -75,6 +89,8 @@ export function ChunkImportForm({
   const bText = UI_TEXT[uiLang].bulkChunks;
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const bulkAbortRef = useRef<AbortController | null>(null);
+  const autoFilledTitleRef = useRef<string | null>(null);
+  const lastIncomingPdfRef = useRef<File | null>(null);
   const [mode, setMode] = useState<ImportMode>('pdf');
   const [chapter, setChapter] = useState('');
   const [topic, setTopic] = useState('');
@@ -122,6 +138,127 @@ export function ChunkImportForm({
         (item) => Boolean(item.draft.needsReview) && !item.reviewed && !item.selected,
       ).length,
     [previewItems],
+  );
+
+  const runBulkFixQueue = useCallback(
+    async (queue: PreviewDraftItem[], options?: { auto?: boolean; baseInfo?: string }) => {
+      if (queue.length === 0) return;
+      if (bulkAbortRef.current) {
+        bulkAbortRef.current.abort();
+      }
+      const total = queue.length;
+      const controller = new AbortController();
+      bulkAbortRef.current = controller;
+      setEditingPreviewId(null);
+
+      let processed = 0;
+      let aiCount = 0;
+      let localCount = 0;
+      let cancelled = false;
+      const effectiveLang: StudentLanguage = textbook?.language ?? textbookLanguage;
+
+      try {
+        for (let i = 0; i < queue.length; i += 1) {
+          const target = queue[i];
+          if (controller.signal.aborted) {
+            cancelled = true;
+            break;
+          }
+          setBulkFixProgress({ current: i + 1, total, activeId: target.id });
+
+          try {
+            const result = await cleanChunkTextWithFallback(target.draft.text, {
+              language: effectiveLang,
+              uiLang,
+              signal: controller.signal,
+            });
+            if (controller.signal.aborted) {
+              cancelled = true;
+              break;
+            }
+            if (result.usedAi) aiCount += 1;
+            else localCount += 1;
+
+            const cleanedText = result.text.slice(0, BLUEPRINT_LIMITS.chunkTextMax);
+            const remainingBroken = countBrokenGlyphs(cleanedText);
+            const report = analyzeChunkQuality(cleanedText, {
+              multiColumnDetected: target.draft.multiColumnDetected,
+            });
+            const resolvedOk = remainingBroken === 0 && !report.tooShort && !report.lowTextRatio;
+
+            setPreviewItems((prev) =>
+              prev.map((item) => {
+                if (item.id !== target.id) return item;
+                return {
+                  ...item,
+                  draft: {
+                    ...item.draft,
+                    text: cleanedText,
+                    wordCount: countWords(cleanedText),
+                    brokenGlyphCount: remainingBroken,
+                    needsReview: !resolvedOk,
+                    reviewReasons: resolvedOk ? [] : report.reasons,
+                  },
+                  reviewed: resolvedOk,
+                  selected: resolvedOk ? true : item.selected,
+                };
+              }),
+            );
+            processed += 1;
+          } catch {
+            cancelled = true;
+            break;
+          }
+        }
+      } finally {
+        if (bulkAbortRef.current === controller) {
+          bulkAbortRef.current = null;
+          setBulkFixProgress(null);
+        }
+      }
+
+      if (controller.signal.aborted && !cancelled) return;
+
+      const prefix = options?.baseInfo ? `${options.baseInfo} ` : '';
+      if (cancelled) {
+        setInfo(`${prefix}${interpolate(bText.doneCancelled, { done: processed, total })}`);
+      } else if (localCount > 0 && aiCount > 0) {
+        setInfo(
+          `${prefix}${interpolate(bText.doneWithFallback, {
+            count: processed,
+            ai: aiCount,
+            local: localCount,
+          })}`,
+        );
+      } else if (localCount > 0 && aiCount === 0) {
+        setInfo(
+          `${prefix}${interpolate(bText.doneWithFallback, {
+            count: processed,
+            ai: 0,
+            local: localCount,
+          })}`,
+        );
+      } else {
+        setInfo(`${prefix}${interpolate(bText.doneAll, { count: processed })}`);
+      }
+    },
+    [bText.doneAll, bText.doneCancelled, bText.doneWithFallback, textbook?.language, textbookLanguage, uiLang],
+  );
+
+  const applyPdfMetadataDefaults = useCallback(
+    (file: File) => {
+      if (textbook) return;
+      const derivedTitle = cleanFilenameToTitle(file.name);
+      setQuickTitle((prev) => {
+        if (!prev.trim() || prev === autoFilledTitleRef.current) {
+          autoFilledTitleRef.current = derivedTitle;
+          return derivedTitle;
+        }
+        return prev;
+      });
+      setQuickYear((prev) => (prev.trim() ? prev : String(new Date().getFullYear())));
+    },
+    [textbook],
   );
 
   const runPdfExtraction = useCallback(
@@ -185,7 +322,6 @@ export function ChunkImportForm({
         }
 
         const items = createPreviewItems(drafts);
-        const flagged = items.filter((item) => item.draft.needsReview).length;
         const multiColPages = result.extractedPages.filter((p) => p.multiColumnDetected).length;
         setPreviewItems(items);
         setEditingPreviewId(null);
@@ -196,29 +332,28 @@ export function ChunkImportForm({
             : '';
         const multiColNote =
           multiColPages > 0 ? ` Обнаружена многоколоночная вёрстка: ${multiColPages} стр.` : '';
-        const flaggedNote =
-          flagged > 0
-            ? ` Подозрительных фрагментов (сняты с автосохранения): ${flagged}.`
-            : '';
+        const baseSummary = `Извлечено локально: ${result.extractedPages.length} из ${result.totalPages} стр., ~${result.totalWords} слов. Фрагментов: ${drafts.length}.${multiColNote}${skippedNote}`;
 
-        setInfo(
-          `Извлечено локально: ${result.extractedPages.length} из ${result.totalPages} стр., ~${result.totalWords} слов. Фрагментов: ${drafts.length}.${multiColNote}${skippedNote}${flaggedNote}`,
-        );
+        setInfo(`${baseSummary} ${uiLang === 'ru' ? 'Запущена автоочистка текста…' : 'Curățarea automată a textului a pornit…'}`);
+        setParsing(false);
+        void runBulkFixQueue(items, { auto: true, baseInfo: baseSummary });
       } finally {
         setParsing(false);
       }
     },
-    [chapter, fromPage, targetWords, toPage, topic],
+    [chapter, fromPage, runBulkFixQueue, targetWords, toPage, topic, uiLang],
   );
 
   // Обработка PDF, переданного напрямую с карточки учебника (клик или drag-and-drop на карточку)
   useEffect(() => {
-    if (!incomingPdfFile) return;
+    if (!incomingPdfFile || lastIncomingPdfRef.current === incomingPdfFile) return;
+    lastIncomingPdfRef.current = incomingPdfFile;
     setMode('pdf');
     setSelectedFile(incomingPdfFile);
+    applyPdfMetadataDefaults(incomingPdfFile);
     void runPdfExtraction(incomingPdfFile);
     onIncomingPdfConsumed?.();
-  }, [incomingPdfFile, onIncomingPdfConsumed, runPdfExtraction]);
+  }, [applyPdfMetadataDefaults, incomingPdfFile, onIncomingPdfConsumed, runPdfExtraction]);
 
   const handleFileChosen = (file: File | null) => {
     if (!file) return;
@@ -227,6 +362,7 @@ export function ChunkImportForm({
       return;
     }
     setSelectedFile(file);
+    applyPdfMetadataDefaults(file);
     void runPdfExtraction(file);
   };
 
@@ -349,6 +485,7 @@ export function ChunkImportForm({
       setSelectedFile(null);
       setQuickTitle('');
       setQuickYear('');
+      autoFilledTitleRef.current = null;
       setInfo(null);
     }
   };
@@ -465,97 +602,7 @@ export function ChunkImportForm({
       (item) => Boolean(item.draft.needsReview) && !item.reviewed,
     );
     const queue = targets.length > 0 ? targets : previewItems;
-    const total = queue.length;
-    const controller = new AbortController();
-    bulkAbortRef.current = controller;
-    setEditingPreviewId(null);
-
-    let processed = 0;
-    let aiCount = 0;
-    let localCount = 0;
-    let cancelled = false;
-
-    const effectiveLang: StudentLanguage = textbook?.language ?? textbookLanguage;
-
-    try {
-      for (let i = 0; i < queue.length; i += 1) {
-        const target = queue[i];
-        if (controller.signal.aborted) {
-          cancelled = true;
-          break;
-        }
-        setBulkFixProgress({ current: i + 1, total, activeId: target.id });
-
-        try {
-          const result = await cleanChunkTextWithFallback(target.draft.text, {
-            language: effectiveLang,
-            uiLang,
-            signal: controller.signal,
-          });
-          if (controller.signal.aborted) {
-            cancelled = true;
-            break;
-          }
-          if (result.usedAi) aiCount += 1;
-          else localCount += 1;
-
-          const cleanedText = result.text.slice(0, BLUEPRINT_LIMITS.chunkTextMax);
-          const remainingBroken = countBrokenGlyphs(cleanedText);
-          const report = analyzeChunkQuality(cleanedText, {
-            multiColumnDetected: target.draft.multiColumnDetected,
-          });
-          const resolvedOk = remainingBroken === 0 && !report.tooShort && !report.lowTextRatio;
-
-          setPreviewItems((prev) =>
-            prev.map((item) => {
-              if (item.id !== target.id) return item;
-              return {
-                ...item,
-                draft: {
-                  ...item.draft,
-                  text: cleanedText,
-                  wordCount: countWords(cleanedText),
-                  brokenGlyphCount: remainingBroken,
-                  needsReview: !resolvedOk,
-                  reviewReasons: resolvedOk ? [] : report.reasons,
-                },
-                reviewed: resolvedOk,
-                selected: resolvedOk ? true : item.selected,
-              };
-            }),
-          );
-          processed += 1;
-        } catch {
-          cancelled = true;
-          break;
-        }
-      }
-    } finally {
-      bulkAbortRef.current = null;
-      setBulkFixProgress(null);
-    }
-
-    if (cancelled) {
-      setInfo(interpolate(bText.doneCancelled, { done: processed, total }));
-    } else if (localCount > 0 && aiCount > 0) {
-      setInfo(
-        interpolate(bText.doneWithFallback, {
-          count: processed,
-          ai: aiCount,
-          local: localCount,
-        }),
-      );
-    } else if (localCount > 0 && aiCount === 0) {
-      setInfo(
-        interpolate(bText.doneWithFallback, {
-          count: processed,
-          ai: 0,
-          local: localCount,
-        }),
-      );
-    } else {
-      setInfo(interpolate(bText.doneAll, { count: processed }));
-    }
+    await runBulkFixQueue(queue);
   };
 
   const handleAcceptAllAndSave = async () => {
@@ -639,6 +686,7 @@ export function ChunkImportForm({
       setSelectedFile(null);
       setQuickTitle('');
       setQuickYear('');
+      autoFilledTitleRef.current = null;
       setInfo(interpolate(bText.acceptAllDone, { count: draftsToSave.length }));
     }
   };
@@ -648,7 +696,7 @@ export function ChunkImportForm({
       <div className="rounded-2xl border border-[#E2E6EC] bg-white p-6 space-y-5">
         <div className="space-y-1">
           <p className="text-xs font-medium text-[#6E7C8E]">
-            {textbook ? textbook.title : `${subjectTitleRo} (clasa a VI-a)`} · Обработка только в
+            {textbook ? textbook.title : `${subjectTitleRo} (${formatGradeLabel(grade, uiLang)})`} · Обработка только в
             браузере (без Firebase Storage и Blaze)
           </p>
           <h3 className="font-editorial text-xl font-semibold text-[#141923]">
@@ -1087,7 +1135,10 @@ export function ChunkImportForm({
                   type="text"
                   maxLength={BLUEPRINT_LIMITS.textbookTitleMax}
                   value={quickTitle}
-                  onChange={(event) => setQuickTitle(event.target.value)}
+                  onChange={(event) => {
+                    autoFilledTitleRef.current = null;
+                    setQuickTitle(event.target.value);
+                  }}
                   placeholder="Укажите название с обложки учебника"
                   className="min-h-[40px] w-full rounded-lg border border-[#CBD2DC] bg-white px-3 text-sm text-[#141923]"
                 />

@@ -1,14 +1,15 @@
-import type { ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
 import {
   AlertCircle,
-  BookOpen,
   ClipboardList,
   Compass,
   History,
   Library,
   Lightbulb,
-  Repeat2,
+  Menu,
   Settings,
+  X,
 } from 'lucide-react';
 import { LanguageToggle } from '@/src/components/LanguageToggle';
 import { LogoLongPress } from '@/src/components/LogoLongPress';
@@ -34,11 +35,9 @@ interface ParentShellProps {
 const PARENT_NAV_ICONS: Array<{ id: ParentSectionId; icon: typeof Compass }> = [
   { id: 'overview', icon: Compass },
   { id: 'textbook_base', icon: Library },
-  { id: 'subjects', icon: BookOpen },
   { id: 'quizzes', icon: ClipboardList },
   { id: 'history', icon: History },
   { id: 'problem_topics', icon: AlertCircle },
-  { id: 'recurring_errors', icon: Repeat2 },
   { id: 'recommendations', icon: Lightbulb },
   { id: 'settings', icon: Settings },
 ];
@@ -59,6 +58,21 @@ export function ParentShell({
   const navLabels = getParentNavItems(uiLang);
   const c = UI_TEXT[uiLang].common;
   const demoText = UI_TEXT[uiLang].demo;
+  const [menuOpen, setMenuOpen] = useState(false);
+
+  useEffect(() => {
+    if (!menuOpen) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setMenuOpen(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [menuOpen]);
+
+  const handleSelectSection = (section: ParentSectionId) => {
+    onSelectSection(section);
+    setMenuOpen(false);
+  };
 
   return (
     <div className="min-h-screen bg-[#F6F7F9] lg:flex" lang={uiLang}>
@@ -153,10 +167,22 @@ export function ParentShell({
           </div>
         </header>
 
-        {/* Mobile compact top bar */}
+        {/* Mobile compact top bar with burger menu */}
         <header className="sticky top-0 z-30 border-b border-[#E2E6EC] bg-white/95 backdrop-blur-md lg:hidden">
-          <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2">
-            <LogoLongPress onLongPress={onToggleTestMode} testMode={testMode} className="text-base" />
+          <div className="flex items-center justify-between gap-2 px-3 py-2">
+            <div className="flex min-w-0 items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setMenuOpen(true)}
+                aria-label={uiLang === 'ru' ? 'Открыть меню разделов' : 'Deschide meniul secțiunilor'}
+                aria-expanded={menuOpen}
+                aria-controls="parent-mobile-menu"
+                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-[#E2E6EC] bg-[#F6F7F9] text-[#141923] transition-colors hover:bg-[#E9F0F4] hover:text-[#1E4E68]"
+              >
+                <Menu className="h-4.5 w-4.5" aria-hidden="true" />
+              </button>
+              <LogoLongPress onLongPress={onToggleTestMode} testMode={testMode} className="text-base" />
+            </div>
             <div className="flex items-center gap-1.5 shrink-0">
               <PWAInstallButton lang={uiLang} compact />
               <ModeToggle
@@ -169,34 +195,68 @@ export function ParentShell({
               <LanguageToggle lang={uiLang} onChange={onChangeUiLang} compact />
             </div>
           </div>
-          <nav
-            aria-label={uiLang === 'ru' ? 'Разделы родителя' : 'Secțiunile părintelui'}
-            className="flex gap-1.5 overflow-x-auto px-4 pb-2.5 pt-0.5"
-          >
-            {PARENT_NAV_ICONS.map((item) => {
-              const active = item.id === activeSection;
-              return (
-                <button
-                  key={item.id}
-                  type="button"
-                  onClick={() => onSelectSection(item.id)}
-                  className={`min-h-[36px] rounded-lg px-3 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
-                    active
-                      ? 'bg-[#1E4E68] text-white'
-                      : 'bg-[#F0F2F5] text-[#526071] hover:text-[#141923]'
-                  }`}
-                >
-                  {navLabels[item.id].shortLabel}
-                </button>
-              );
-            })}
-          </nav>
         </header>
 
         <main className="mx-auto w-full max-w-5xl flex-1 px-4 py-6 sm:px-6 lg:px-10 lg:py-10">
           {children}
         </main>
       </div>
+
+      {menuOpen &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            className="fixed inset-0 z-50 flex lg:hidden"
+            role="dialog"
+            aria-modal="true"
+            id="parent-mobile-menu"
+            aria-label={uiLang === 'ru' ? 'Разделы родителя' : 'Secțiunile părintelui'}
+          >
+            <button
+              type="button"
+              aria-label={uiLang === 'ru' ? 'Закрыть меню' : 'Închide meniul'}
+              onClick={() => setMenuOpen(false)}
+              className="fixed inset-0 bg-[#141923]/35 backdrop-blur-[1px]"
+            />
+            <div className="relative z-10 flex h-full w-72 max-w-[85vw] flex-col bg-white shadow-xl [padding-top:env(safe-area-inset-top)] [padding-bottom:env(safe-area-inset-bottom)]">
+              <div className="flex h-14 items-center justify-between border-b border-[#E2E6EC] px-4">
+                <span className="truncate text-sm font-semibold text-[#141923]">
+                  {c.parentCabinet}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setMenuOpen(false)}
+                  aria-label={uiLang === 'ru' ? 'Закрыть меню' : 'Închide meniul'}
+                  className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-[#526071] transition-colors hover:bg-[#F6F7F9] hover:text-[#141923]"
+                >
+                  <X className="h-4.5 w-4.5" aria-hidden="true" />
+                </button>
+              </div>
+              <nav className="flex-1 space-y-1 overflow-y-auto p-3">
+                {PARENT_NAV_ICONS.map((item) => {
+                  const Icon = item.icon;
+                  const active = item.id === activeSection;
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => handleSelectSection(item.id)}
+                      className={`flex min-h-[46px] w-full items-center gap-3 rounded-xl px-3.5 py-2.5 text-left text-sm font-medium transition-colors ${
+                        active
+                          ? 'bg-[#E9F0F4] text-[#1E4E68]'
+                          : 'text-[#526071] hover:bg-[#F6F7F9] hover:text-[#141923]'
+                      }`}
+                    >
+                      <Icon className="h-4 w-4 shrink-0" aria-hidden="true" />
+                      <span className="truncate">{navLabels[item.id].label}</span>
+                    </button>
+                  );
+                })}
+              </nav>
+            </div>
+          </div>,
+          document.body,
+        )}
     </div>
   );
 }

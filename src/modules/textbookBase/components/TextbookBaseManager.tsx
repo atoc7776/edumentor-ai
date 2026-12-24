@@ -804,6 +804,7 @@ export function TextbookBaseManager({
           ) : (
             <ChunkImportForm
               subjectTitleRo={selectedSubject.titleRo}
+              grade={selectedGrade}
               textbook={selectedTextbook}
               textbookLanguage={selectedTextbook?.language ?? 'ro'}
               uiLang={uiLang}

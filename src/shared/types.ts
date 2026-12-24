@@ -20,7 +20,6 @@ export type AppRole = 'entry' | 'student' | 'parent';
 
 export type StudentTabId =
   | 'home'
-  | 'subjects'
   | 'tutor'
   | 'quizzes'
   | 'errors'
@@ -29,11 +28,9 @@ export type StudentTabId =
 export type ParentSectionId =
   | 'overview'
   | 'textbook_base'
-  | 'subjects'
   | 'quizzes'
   | 'history'
   | 'problem_topics'
-  | 'recurring_errors'
   | 'recommendations'
   | 'settings';
 

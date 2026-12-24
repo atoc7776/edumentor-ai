@@ -1,7 +1,6 @@
 import type { ReactNode } from 'react';
 import {
   BarChart3,
-  BookOpen,
   BookOpenCheck,
   ClipboardCheck,
   Home,
@@ -34,7 +33,6 @@ interface StudentShellProps {
 
 const NAV_ICONS: Array<{ id: StudentTabId; icon: typeof Home }> = [
   { id: 'home', icon: Home },
-  { id: 'subjects', icon: BookOpen },
   { id: 'tutor', icon: BookOpenCheck },
   { id: 'quizzes', icon: ClipboardCheck },
   { id: 'errors', icon: RotateCcw },
@@ -59,7 +57,7 @@ export function StudentShell({
   const navLabels = getStudentNavItems(uiLang);
   const c = UI_TEXT[uiLang].common;
   const demoText = UI_TEXT[uiLang].demo;
-  const mobileNav = NAV_ICONS.slice(0, 5);
+  const mobileNav = NAV_ICONS;
 
   return (
     <div className="min-h-screen bg-[#F6F7F9] lg:flex" lang={uiLang}>
@@ -196,18 +194,6 @@ export function StudentShell({
               onSelectParent={onOpenParent}
             />
             <LanguageToggle lang={uiLang} onChange={onChangeUiLang} compact />
-            <button
-              type="button"
-              onClick={() => onSelectTab('progress')}
-              aria-label={navLabels.progress.label}
-              className={`hidden h-8 w-8 items-center justify-center rounded-lg transition-colors sm:flex ${
-                activeTab === 'progress'
-                  ? 'bg-[#E9F0F4] text-[#1E4E68]'
-                  : 'text-[#526071] hover:bg-[#F6F7F9]'
-              }`}
-            >
-              <BarChart3 className="h-4 w-4" aria-hidden="true" />
-            </button>
             <button
               type="button"
               onClick={onSwitchProfile}

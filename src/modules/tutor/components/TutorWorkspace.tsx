@@ -52,7 +52,6 @@ interface TutorWorkspaceProps {
   testMode: boolean;
   isDemoMode?: boolean;
   onSelectSubject: (subjectId: SubjectId) => void;
-  onGoToSubjects: () => void;
   onStartQuizFromChunks: (subjectId: SubjectId, chunks: TextbookChunkRecord[], topicTitle: string) => void;
 }
 
@@ -102,7 +101,6 @@ export function TutorWorkspace({
   testMode,
   isDemoMode = false,
   onSelectSubject,
-  onGoToSubjects,
   onStartQuizFromChunks,
 }: TutorWorkspaceProps) {
   const t = UI_TEXT[uiLang].tutor;
@@ -444,27 +442,32 @@ export function TutorWorkspace({
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-1 rounded-xl border border-[#E2E6EC] bg-[#F0F2F5] p-1">
-          {subjectAvailability.map(({ definition, enabled }) => {
-            const active = definition.id === subjectId;
-            return (
-              <button
-                key={definition.id}
-                type="button"
-                disabled={!enabled && !active}
-                onClick={() => onSelectSubject(definition.id)}
-                className={`min-h-[36px] rounded-lg px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
-                  active
-                    ? 'bg-white text-[#141923] shadow-sm'
-                    : enabled
-                      ? 'text-[#526071] hover:text-[#141923]'
-                      : 'cursor-not-allowed text-[#9AA4B2]'
-                }`}
-              >
-                {resolveSubjectShortTitle(definition.id, uiLang, effectiveParentUid)}
-              </button>
-            );
-          })}
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="inline-flex min-h-[36px] items-center rounded-xl border border-[#E2E6EC] bg-white px-3 text-xs font-semibold text-[#1E4E68] whitespace-nowrap shrink-0">
+            {gradeLabel}
+          </span>
+          <div className="flex flex-wrap items-center gap-1 rounded-xl border border-[#E2E6EC] bg-[#F0F2F5] p-1">
+            {subjectAvailability.map(({ definition, enabled }) => {
+              const active = definition.id === subjectId;
+              return (
+                <button
+                  key={definition.id}
+                  type="button"
+                  disabled={!enabled && !active}
+                  onClick={() => onSelectSubject(definition.id)}
+                  className={`min-h-[36px] rounded-lg px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+                    active
+                      ? 'bg-white text-[#141923] shadow-sm'
+                      : enabled
+                        ? 'text-[#526071] hover:text-[#141923]'
+                        : 'cursor-not-allowed text-[#9AA4B2]'
+                  }`}
+                >
+                  {resolveSubjectShortTitle(definition.id, uiLang, effectiveParentUid)}
+                </button>
+              );
+            })}
+          </div>
         </div>
       </div>
 
@@ -483,15 +486,6 @@ export function TutorWorkspace({
                 meta={interpolate(t.emptyMeta, { grade: gradeLabel })}
                 title={t.emptyTitle}
                 description={interpolate(t.emptyDesc, { subject: subjectTitle, grade: gradeLabel })}
-                action={
-                  <button
-                    type="button"
-                    onClick={onGoToSubjects}
-                    className="inline-flex min-h-[44px] items-center justify-center rounded-xl border border-[#E2E6EC] bg-[#F6F7F9] px-4 py-2 text-sm font-medium text-[#141923] transition-colors hover:bg-[#E9F0F4] whitespace-nowrap shrink-0"
-                  >
-                    {t.seeSubjects}
-                  </button>
-                }
               />
               {loadedForGrade.length > 0 && (
                 <div className="rounded-2xl border border-[#E2E6EC] bg-white p-5 space-y-3">

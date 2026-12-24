@@ -40,7 +40,6 @@ import {
 } from '@/src/modules/progress';
 import { QuizzesView } from '@/src/modules/quizzes';
 import {
-  SubjectList,
   fetchCloudTextbookChunks,
   fetchCloudTextbooks,
   hasCleanChunksForSubject,
@@ -574,19 +573,6 @@ export default function App() {
               onOpenSubject={handleOpenSubject}
             />
           )}
-          {studentTab === 'subjects' && (
-            <SubjectList
-              key={`subjects-${isDemoMode ? 'demo' : dataSyncVersion}-${subjectsVersion}-${activeProfile.grade}`}
-              parentUid={effectiveParentUid}
-              grade={activeProfile.grade}
-              uiLang={uiLang}
-              selectedSubjectId={selectedSubjectId}
-              activeSubjectIds={activeProfileSubjectIds}
-              onOpenSubject={handleOpenSubject}
-              testMode={testMode}
-              isDemoMode={isDemoMode}
-            />
-          )}
           {studentTab === 'tutor' && (
             <TutorWorkspace
               key={`tutor-${isDemoMode ? 'demo' : dataSyncVersion}-${subjectsVersion}-${activeProfile.id}`}
@@ -600,7 +586,6 @@ export default function App() {
               testMode={testMode}
               isDemoMode={isDemoMode}
               onSelectSubject={setSelectedSubjectId}
-              onGoToSubjects={() => setStudentTab('subjects')}
               onStartQuizFromChunks={handleStartQuizFromChunks}
             />
           )}

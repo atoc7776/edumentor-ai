@@ -180,7 +180,6 @@ export function getStudentNavItems(
   if (lang === 'ru') {
     return {
       home: { label: 'Главная', shortLabel: 'Главная' },
-      subjects: { label: 'Предметы', shortLabel: 'Предметы' },
       tutor: { label: 'Уроки и вопросы', shortLabel: 'Уроки' },
       quizzes: { label: 'Тесты', shortLabel: 'Тесты' },
       errors: { label: 'Повторение ошибок', shortLabel: 'Ошибки' },
@@ -189,7 +188,6 @@ export function getStudentNavItems(
   }
   return {
     home: { label: 'Acasă', shortLabel: 'Acasă' },
-    subjects: { label: 'Materii', shortLabel: 'Materii' },
     tutor: { label: 'Lecții și întrebări', shortLabel: 'Lecții' },
     quizzes: { label: 'Teste', shortLabel: 'Teste' },
     errors: { label: 'Repetarea greșelilor', shortLabel: 'Greșeli' },
@@ -203,99 +201,79 @@ export function getParentNavItems(
   if (lang === 'ro') {
     return {
       overview: {
-        label: 'Imagine de ansamblu',
-        shortLabel: 'Rezumat',
+        label: 'Acasă',
+        shortLabel: 'Acasă',
         subtitle: 'Rezumat bazat pe activitatea reală a elevului selectat, fără note fictive.',
       },
       textbook_base: {
-        label: 'Baza de manuale',
+        label: 'Manuale',
         shortLabel: 'Manuale',
         subtitle:
           'Metadatele manualelor (clasele V–XII), extragere locală din PDF și împărțire în fragmente fără Firebase Storage.',
       },
-      subjects: {
-        label: 'Progres pe materii',
-        shortLabel: 'Materii',
-        subtitle: 'Starea conectării manualelor și rezultatele acumulate pentru fiecare materie.',
-      },
       quizzes: {
-        label: 'Rezultatele testelor',
+        label: 'Teste',
         shortLabel: 'Teste',
         subtitle: 'Încercările reale de parcurgere a testelor (cu eticheta clasei).',
       },
       history: {
-        label: 'Istoricul sesiunilor',
+        label: 'Istoric',
         shortLabel: 'Istoric',
         subtitle: 'Jurnal cronologic al lecțiilor, testelor și repetărilor.',
       },
       problem_topics: {
-        label: 'Teme dificile',
-        shortLabel: 'Teme',
-        subtitle: 'Temele în care au rămas greșeli neînțelese sau nerezolvate.',
-      },
-      recurring_errors: {
-        label: 'Greșeli frecvente',
-        shortLabel: 'Greșeli',
-        subtitle: 'Gruparea greșelilor repetate după temă și categorie.',
+        label: 'Erori și teme',
+        shortLabel: 'Erori',
+        subtitle: 'Răspunsurile greșite concrete și statisticile agregate pe teme și categorii.',
       },
       recommendations: {
-        label: 'Recomandări',
+        label: 'Sfaturi',
         shortLabel: 'Sfaturi',
         subtitle: 'Se formează doar după acumularea lecțiilor și testelor reale.',
       },
       settings: {
         label: 'Setări',
         shortLabel: 'Setări',
-        subtitle: 'Profilurile elevilor (clasele V–XII), limba, codurile PIN și modul de verificare.',
+        subtitle: 'Profilurile elevilor (clasele V–XII), materiile, codurile PIN și modul de verificare.',
       },
     };
   }
   return {
     overview: {
-      label: 'Общая картина',
-      shortLabel: 'Обзор',
+      label: 'Главная',
+      shortLabel: 'Главная',
       subtitle: 'Сводка по реальным занятиям выбранного ученика без вымышленных оценок.',
     },
     textbook_base: {
-      label: 'Учебная база',
+      label: 'Учебники',
       shortLabel: 'Учебники',
       subtitle:
         'Метаданные учебников (5–12 классы), локальное извлечение текста из PDF и нарезка на фрагменты без Firebase Storage.',
     },
-    subjects: {
-      label: 'Прогресс по предметам',
-      shortLabel: 'Предметы',
-      subtitle: 'Состояние подключения учебников и накопленные результаты по каждому предмету.',
-    },
     quizzes: {
-      label: 'Результаты тестов',
+      label: 'Тесты',
       shortLabel: 'Тесты',
       subtitle: 'Реальные попытки прохождения тестов (с сохранением метки класса).',
     },
     history: {
-      label: 'История занятий',
+      label: 'История',
       shortLabel: 'История',
       subtitle: 'Хронологический журнал уроков, заданий, тестов и повторений.',
     },
     problem_topics: {
-      label: 'Проблемные темы',
-      shortLabel: 'Темы',
-      subtitle: 'Темы, в которых остались неразобранные ошибки.',
-    },
-    recurring_errors: {
-      label: 'Повторяющиеся ошибки',
+      label: 'Ошибки и темы',
       shortLabel: 'Ошибки',
-      subtitle: 'Группировка повторяющихся ошибок по темам и категориям.',
+      subtitle: 'Конкретные неверные ответы и агрегированная статистика по темам и категориям.',
     },
     recommendations: {
-      label: 'Рекомендации',
+      label: 'Советы',
       shortLabel: 'Советы',
       subtitle: 'Формируются только после накопления реальных занятий и тестов.',
     },
     settings: {
       label: 'Настройки',
       shortLabel: 'Настройки',
-      subtitle: 'Управление профилями учеников (5–12 классы), языком, PIN-кодами и режимом проверки.',
+      subtitle: 'Управление профилями учеников (5–12 классы), предметами, PIN-кодами и режимом проверки.',
     },
   };
 }
@@ -624,6 +602,7 @@ export const UI_TEXT = {
         'Не удалось удалить профиль из Firestore. Проверьте интернет, подтверждение email и правила безопасности.',
       uiLangTitle: 'Язык интерфейса',
       uiLangDesc: 'Переключает все меню, кнопки, подсказки и ответы AI-репетитора между русским и румынским.',
+      uiLangManagedInHeader: 'Язык интерфейса управляется переключателем RU / RO в шапке.',
       activeSubjectsLabel: 'Активные предметы ученика:',
       activeSubjectsMinHint: 'Должен оставаться хотя бы 1 активный предмет.',
       customSubjectsTitle: 'Свои предметы',
@@ -1059,6 +1038,7 @@ export const UI_TEXT = {
         'Nu s-a putut șterge profilul din Firestore. Verifică internetul, confirmarea emailului și regulile de securitate.',
       uiLangTitle: 'Limba interfeței',
       uiLangDesc: 'Comută toate meniurile, butoanele, indiciile și răspunsurile AI între română și rusă.',
+      uiLangManagedInHeader: 'Limba interfeței se schimbă din antet (RU / RO).',
       activeSubjectsLabel: 'Materiile active ale elevului:',
       activeSubjectsMinHint: 'Trebuie să rămână cel puțin 1 materie activă.',
       customSubjectsTitle: 'Materii personalizate',

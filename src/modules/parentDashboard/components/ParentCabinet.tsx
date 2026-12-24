@@ -1,12 +1,10 @@
 import { useEffect, useState } from 'react';
 import {
   AlertCircle,
-  BookOpen,
   ClipboardList,
   Compass,
   History,
   Lightbulb,
-  Repeat2,
   Upload,
 } from 'lucide-react';
 import { EmptyState } from '@/src/components/EmptyState';
@@ -14,7 +12,6 @@ import { isFirebaseConfigured, type ParentAuthUser } from '@/src/modules/auth';
 import {
   detectLegacyLocalDrafts,
   discardLegacyLocalDrafts,
-  getProfileActiveSubjectIds,
   importLegacyDraftsToParent,
   listProfilesForOwner,
   type LegacyLocalDraftSummary,
@@ -22,9 +19,7 @@ import {
 } from '@/src/modules/profiles';
 import {
   TextbookBaseManager,
-  getChunksForOwnerAndSubject,
   listSubjects,
-  resolveSubjectDescription,
   resolveSubjectShortTitle,
   resolveSubjectTitle,
 } from '@/src/modules/textbookBase';
@@ -33,7 +28,6 @@ import {
   DEMO_PROFILE_ID,
   DEMO_QUIZ_ATTEMPTS,
   DEMO_STUDY_SESSIONS,
-  getDemoChunksForSubject,
 } from '@/src/shared/demoData';
 import {
   UI_TEXT,
@@ -160,7 +154,6 @@ export function ParentCabinet({
 }: ParentCabinetProps) {
   const navMeta = getParentNavItems(uiLang)[section];
   const t = UI_TEXT[uiLang].parent;
-  const c = UI_TEXT[uiLang].common;
   const draftText = UI_TEXT[uiLang].draftImport;
 
   const [draftSummary, setDraftSummary] = useState<LegacyLocalDraftSummary | null>(() =>
@@ -170,6 +163,7 @@ export function ParentCabinet({
   const [draftBusy, setDraftBusy] = useState(false);
   const [draftNotice, setDraftNotice] = useState<string | null>(null);
   const [draftError, setDraftError] = useState<string | null>(null);
+  const [errorsSubTab, setErrorsSubTab] = useState<'errors' | 'topics'>('errors');
 
   useEffect(() => {
     if (isDemoMode || !parentUser) {
@@ -230,7 +224,6 @@ export function ParentCabinet({
     null;
   const effectiveProfileId = effectiveProfile?.id ?? null;
   const effectiveGrade = effectiveProfile?.grade ?? 6;
-  const effectiveActiveIds = getProfileActiveSubjectIds(effectiveProfile);
   const ownerUid = isDemoMode ? null : parentUser?.uid ?? null;
   const snapshot = isDemoMode
     ? buildDemoParentSnapshot()
@@ -455,91 +448,6 @@ export function ParentCabinet({
         </div>
       )}
 
-      {section === 'subjects' && (
-        <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
-          {snapshot.subjects
-            .filter((item) => {
-              if (isDemoMode) return true;
-              const cleanCount = getChunksForOwnerAndSubject(
-                ownerUid,
-                item.definition.id,
-                effectiveGrade,
-              ).cleanChunks.length;
-              return (
-                effectiveActiveIds.includes(item.definition.id) ||
-                cleanCount > 0 ||
-                item.progress.sessionsCount > 0 ||
-                item.progress.quizAttemptsCount > 0
-              );
-            })
-            .map(({ definition, progress, unitsCount, lessonsCount }) => {
-              const cleanCount = isDemoMode
-                ? getDemoChunksForSubject(definition.id).length
-                : getChunksForOwnerAndSubject(
-                    ownerUid,
-                    definition.id,
-                    effectiveGrade,
-                  ).cleanChunks.length;
-              const isSelectedForChild = isDemoMode || effectiveActiveIds.includes(definition.id);
-              const isActive = isSelectedForChild || cleanCount > 0;
-              return (
-                <div
-                  key={definition.id}
-                  className="rounded-2xl border border-[#E2E6EC] bg-white p-6 space-y-4"
-                >
-                  <div className="flex items-start justify-between gap-3">
-                    <div className="flex items-center gap-3">
-                      <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#F0F2F5] text-[#1E4E68]">
-                        <BookOpen className="h-5 w-5" aria-hidden="true" />
-                      </span>
-                      <div>
-                        <h2 className="font-editorial text-lg font-semibold text-[#141923]">
-                          {resolveSubjectTitle(definition.id, uiLang, ownerUid)}
-                        </h2>
-                        <p className="text-xs text-[#6E7C8E]">
-                          {formatGradeShort(effectiveGrade, uiLang)}
-                        </p>
-                      </div>
-                    </div>
-                    <span className="text-xs font-medium text-[#526071] whitespace-nowrap shrink-0">
-                      {isActive ? c.active : c.comingSoon}
-                    </span>
-                  </div>
-
-                  <p className="text-sm leading-relaxed text-[#526071]">
-                    {resolveSubjectDescription(definition.id, effectiveGrade, uiLang, ownerUid)}
-                  </p>
-
-                  <div className="grid grid-cols-2 gap-3 border-t border-[#E2E6EC] pt-4 text-xs text-[#526071] tabular-nums">
-                    <div>
-                      <span className="text-[#6E7C8E]">{t.cleanChunks}</span>{' '}
-                      <span className="font-medium text-[#141923]">{cleanCount}</span>
-                    </div>
-                    <div>
-                      <span className="text-[#6E7C8E]">{t.unitsLessons}</span>{' '}
-                      <span className="font-medium text-[#141923]">
-                        {unitsCount} / {lessonsCount}
-                      </span>
-                    </div>
-                    <div>
-                      <span className="text-[#6E7C8E]">{t.quizzesLabel}</span>{' '}
-                      <span className="font-medium text-[#141923]">{progress.quizAttemptsCount}</span>
-                    </div>
-                    <div>
-                      <span className="text-[#6E7C8E]">{t.accuracyLabel}</span>{' '}
-                      <span className="font-medium text-[#141923]">
-                        {progress.averageAccuracyPercent === null
-                          ? '—'
-                          : `${progress.averageAccuracyPercent}%`}
-                      </span>
-                    </div>
-                  </div>
-                </div>
-              );
-            })}
-        </div>
-      )}
-
       {section === 'quizzes' &&
         (snapshot.quizAttempts.length === 0 ? (
           <EmptyState
@@ -602,45 +510,69 @@ export function ParentCabinet({
           </div>
         ))}
 
-      {section === 'problem_topics' &&
-        (snapshot.problemTopics.length === 0 ? (
-          <EmptyState
-            icon={AlertCircle}
-            meta={t.emptyTopicsMeta}
-            title={t.emptyTopicsTitle}
-            description={t.emptyTopicsDesc}
-          />
-        ) : (
-          <div className="space-y-4">
-            <div className="divide-y divide-[#E2E6EC] rounded-2xl border border-[#E2E6EC] bg-white">
-              {snapshot.problemTopics.map((topic) => (
-                <div
-                  key={`${topic.subjectId}-${topic.topicTitle}`}
-                  className="flex items-center justify-between gap-4 px-6 py-4"
-                >
-                  <p className="text-sm font-semibold text-[#141923]">{topic.topicTitle}</p>
-                  <p className="text-xs text-[#526071] tabular-nums">
-                    {interpolate(t.unresolvedCount, { count: topic.unresolvedErrorsCount })}
-                  </p>
-                </div>
-              ))}
+      {section === 'problem_topics' && (() => {
+        const unresolvedErrors = snapshot.recentErrors.filter((e) => !e.resolved);
+        const concreteErrors = unresolvedErrors.length > 0 ? unresolvedErrors : snapshot.recentErrors;
+        const topicStatsCount = snapshot.problemTopics.length + snapshot.recurringErrors.length;
+
+        return (
+          <div className="space-y-5">
+            <div className="flex flex-wrap items-center gap-1 rounded-xl border border-[#E2E6EC] bg-[#F0F2F5] p-1 w-full sm:w-fit">
+              <button
+                type="button"
+                onClick={() => setErrorsSubTab('errors')}
+                className={`min-h-[38px] flex-1 rounded-lg px-4 text-xs font-medium transition-colors whitespace-nowrap shrink-0 tabular-nums sm:flex-none ${
+                  errorsSubTab === 'errors' ? 'bg-white text-[#141923] shadow-sm' : 'text-[#526071] hover:text-[#141923]'
+                }`}
+              >
+                {uiLang === 'ru'
+                  ? `Ошибки (${concreteErrors.length})`
+                  : `Erori (${concreteErrors.length})`}
+              </button>
+              <button
+                type="button"
+                onClick={() => setErrorsSubTab('topics')}
+                className={`min-h-[38px] flex-1 rounded-lg px-4 text-xs font-medium transition-colors whitespace-nowrap shrink-0 tabular-nums sm:flex-none ${
+                  errorsSubTab === 'topics' ? 'bg-white text-[#141923] shadow-sm' : 'text-[#526071] hover:text-[#141923]'
+                }`}
+              >
+                {uiLang === 'ru'
+                  ? `Темы (${snapshot.problemTopics.length})`
+                  : `Teme (${snapshot.problemTopics.length})`}
+              </button>
             </div>
 
-            {snapshot.recentErrors.filter((e) => !e.resolved).length > 0 && (
-              <div className="divide-y divide-[#E2E6EC] rounded-2xl border border-[#E2E6EC] bg-white">
-                <div className="px-6 py-3.5 text-xs font-medium text-[#6E7C8E]">
-                  {t.recentErrorsHeading}
-                </div>
-                {snapshot.recentErrors
-                  .filter((e) => !e.resolved)
-                  .slice(0, 8)
-                  .map((err) => (
+            {errorsSubTab === 'errors' ? (
+              concreteErrors.length === 0 ? (
+                <EmptyState
+                  icon={AlertCircle}
+                  meta={t.emptyTopicsMeta}
+                  title={uiLang === 'ru' ? 'Конкретных ошибок пока нет' : 'Nu există încă greșeli concrete'}
+                  description={t.emptyTopicsDesc}
+                />
+              ) : (
+                <div className="divide-y divide-[#E2E6EC] rounded-2xl border border-[#E2E6EC] bg-white">
+                  <div className="px-6 py-3.5 text-xs font-medium text-[#6E7C8E]">
+                    {t.recentErrorsHeading}
+                  </div>
+                  {concreteErrors.map((err) => (
                     <div key={err.id} className="space-y-1.5 px-6 py-4">
-                      <p className="text-xs text-[#6E7C8E]">
-                        {resolveSubjectShortTitle(err.subjectId, uiLang, ownerUid)} ·{' '}
-                        {formatGradeShort(err.grade ?? effectiveGrade, uiLang)} · {err.topicTitle} ·{' '}
-                        {getErrorCategoryLabel(err.category, uiLang)}
-                      </p>
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[#6E7C8E]">
+                        <span>
+                          {resolveSubjectTitle(err.subjectId, uiLang, ownerUid)} ·{' '}
+                          {formatGradeShort(err.grade ?? effectiveGrade, uiLang)} · {err.topicTitle} ·{' '}
+                          {getErrorCategoryLabel(err.category, uiLang)}
+                        </span>
+                        <span
+                          className={`font-medium ${
+                            err.resolved ? 'text-[#1E6B52]' : 'text-[#8C4A1C]'
+                          }`}
+                        >
+                          {err.resolved
+                            ? uiLang === 'ru' ? 'Разобрано' : 'Rezolvat'
+                            : uiLang === 'ru' ? 'Не разобрано' : 'Nerezolvat'}
+                        </span>
+                      </div>
                       <p className="text-sm font-medium text-[#141923]">{err.questionSummary}</p>
                       {(uiLang === 'ru' ? err.noteRu || err.noteRo : err.noteRo || err.noteRu) && (
                         <p className="text-xs leading-relaxed text-[#526071]">
@@ -649,49 +581,82 @@ export function ParentCabinet({
                       )}
                     </div>
                   ))}
+                </div>
+              )
+            ) : topicStatsCount === 0 ? (
+              <EmptyState
+                icon={AlertCircle}
+                meta={t.emptyRecurringMeta}
+                title={t.emptyRecurringTitle}
+                description={t.emptyRecurringDesc}
+              />
+            ) : (
+              <div className="space-y-4">
+                {snapshot.problemTopics.length > 0 && (
+                  <div className="overflow-hidden rounded-2xl border border-[#E2E6EC] bg-white">
+                    <div className="border-b border-[#E2E6EC] px-6 py-3.5 text-xs font-medium text-[#6E7C8E]">
+                      {uiLang === 'ru' ? 'Сводка по темам' : 'Statistici pe teme'}
+                    </div>
+                    <div className="divide-y divide-[#E2E6EC]">
+                      {snapshot.problemTopics.map((topic) => (
+                        <div
+                          key={`${topic.subjectId}-${topic.topicTitle}`}
+                          className="flex flex-wrap items-center justify-between gap-3 px-6 py-4"
+                        >
+                          <div className="min-w-0">
+                            <p className="text-sm font-semibold text-[#141923]">{topic.topicTitle}</p>
+                            <p className="text-xs text-[#6E7C8E]">
+                              {resolveSubjectTitle(topic.subjectId, uiLang, ownerUid)}
+                            </p>
+                          </div>
+                          <p className="text-xs font-medium text-[#8C4A1C] tabular-nums whitespace-nowrap shrink-0">
+                            {interpolate(t.unresolvedCount, { count: topic.unresolvedErrorsCount })}
+                          </p>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {snapshot.recurringErrors.length > 0 && (
+                  <div className="overflow-hidden rounded-2xl border border-[#E2E6EC] bg-white">
+                    <div className="border-b border-[#E2E6EC] px-6 py-3.5 text-xs font-medium text-[#6E7C8E]">
+                      {uiLang === 'ru' ? 'Группировка по категориям' : 'Grupare pe categorii'}
+                    </div>
+                    <div className="divide-y divide-[#E2E6EC]">
+                      {snapshot.recurringErrors.map((group) => (
+                        <div
+                          key={`${group.subjectId}-${group.topicTitle}-${group.category}`}
+                          className="flex flex-wrap items-center justify-between gap-2 px-6 py-4"
+                        >
+                          <div className="min-w-0">
+                            <p className="text-sm font-semibold text-[#141923]">{group.topicTitle}</p>
+                            <p className="text-xs text-[#6E7C8E]">
+                              {resolveSubjectShortTitle(group.subjectId, uiLang, ownerUid)} ·{' '}
+                              {t.categoryLabel} {getErrorCategoryLabel(group.category, uiLang)}
+                            </p>
+                          </div>
+                          <p className="text-xs font-medium text-[#526071] tabular-nums whitespace-nowrap shrink-0">
+                            {t.totalLabel} {group.count} · {t.openLabel} {group.unresolvedCount}
+                          </p>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
               </div>
             )}
-          </div>
-        ))}
 
-      {section === 'problem_topics' && (
-        <ParentReviewNotes
-          parentUid={parentUser?.uid ?? null}
-          studentName={effectiveProfile?.displayName ?? '—'}
-          snapshot={snapshot}
-          uiLang={uiLang}
-          isDemoMode={isDemoMode}
-        />
-      )}
-
-      {section === 'recurring_errors' &&
-        (snapshot.recurringErrors.length === 0 ? (
-          <EmptyState
-            icon={Repeat2}
-            meta={t.emptyRecurringMeta}
-            title={t.emptyRecurringTitle}
-            description={t.emptyRecurringDesc}
-          />
-        ) : (
-          <div className="divide-y divide-[#E2E6EC] rounded-2xl border border-[#E2E6EC] bg-white">
-            {snapshot.recurringErrors.map((group) => (
-              <div
-                key={`${group.subjectId}-${group.topicTitle}-${group.category}`}
-                className="flex flex-wrap items-center justify-between gap-2 px-6 py-4"
-              >
-                <div>
-                  <p className="text-sm font-semibold text-[#141923]">{group.topicTitle}</p>
-                  <p className="text-xs text-[#6E7C8E]">
-                    {t.categoryLabel} {getErrorCategoryLabel(group.category, uiLang)}
-                  </p>
-                </div>
-                <p className="text-xs font-medium text-[#526071] tabular-nums">
-                  {t.totalLabel} {group.count} · {t.openLabel} {group.unresolvedCount}
-                </p>
-              </div>
-            ))}
+            <ParentReviewNotes
+              parentUid={parentUser?.uid ?? null}
+              studentName={effectiveProfile?.displayName ?? '—'}
+              snapshot={snapshot}
+              uiLang={uiLang}
+              isDemoMode={isDemoMode}
+            />
           </div>
-        ))}
+        );
+      })()}
 
       {section === 'recommendations' && (
         <EmptyState

@@ -142,10 +142,10 @@ export function StudentHomeView({
           <h2 className="font-editorial text-xl font-semibold text-[#141923]">{t.subjectsTitle}</h2>
           <button
             type="button"
-            onClick={() => onNavigate('subjects')}
+            onClick={() => onNavigate('tutor')}
             className="text-sm font-medium text-[#1E4E68] hover:underline whitespace-nowrap shrink-0"
           >
-            {t.allSubjects}
+            {t.openLessonsBtn}
           </button>
         </div>
 

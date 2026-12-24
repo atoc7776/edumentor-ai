@@ -13,7 +13,6 @@ import {
   Trash2,
   UserRound,
 } from 'lucide-react';
-import { LanguageToggle } from '@/src/components/LanguageToggle';
 import { PinModal } from '@/src/components/PinModal';
 import {
   clearParentPin,
@@ -83,7 +82,7 @@ export function ParentSettings({
   profiles,
   parentUser,
   uiLang,
-  onChangeUiLang,
+  onChangeUiLang: _onChangeUiLang,
   testMode,
   onToggleTestMode,
   onProfilesChanged,
@@ -506,20 +505,10 @@ export function ParentSettings({
         </p>
       )}
 
-      {/* Язык интерфейса */}
-      <div className="rounded-2xl border border-[#E2E6EC] bg-white p-6">
-        <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-          <div className="space-y-1">
-            <div className="flex items-center gap-2">
-              <Globe className="h-4 w-4 text-[#1E4E68]" aria-hidden="true" />
-              <h2 className="font-editorial text-lg font-semibold text-[#141923]">
-                {t.uiLangTitle}
-              </h2>
-            </div>
-            <p className="max-w-xl text-sm leading-relaxed text-[#526071]">{t.uiLangDesc}</p>
-          </div>
-          <LanguageToggle lang={uiLang} onChange={onChangeUiLang} />
-        </div>
+      {/* Язык интерфейса — управляется из шапки */}
+      <div className="flex items-center gap-2.5 rounded-xl border border-[#E2E6EC] bg-white px-4 py-3 text-xs text-[#526071]">
+        <Globe className="h-4 w-4 shrink-0 text-[#1E4E68]" aria-hidden="true" />
+        <span>{t.uiLangManagedInHeader}</span>
       </div>
 
       {/* Firebase Auth & Cloud Sync status */}
