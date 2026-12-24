@@ -4,6 +4,7 @@ import {
   Eye,
   Globe,
   KeyRound,
+  Lock,
   LogOut,
   MailCheck,
   Plus,
@@ -31,17 +32,26 @@ import {
   createStudentProfile,
   deleteCloudStudentProfile,
   deleteStudentProfile,
+  getProfileActiveSubjectIds,
   renameCloudStudentProfile,
   setStudentProfilePin,
   setStudentProfilePinRecord,
   updateCloudStudentGrade,
   updateCloudStudentPinHash,
+  updateCloudStudentSubjects,
   updateStudentProfileGrade,
   updateStudentProfileName,
+  updateStudentProfileSubjects,
   type StudentProfile,
 } from '@/src/modules/profiles';
+import {
+  addCustomSubject,
+  listCustomSubjects,
+  listSubjects,
+  removeCustomSubject,
+} from '@/src/modules/textbookBase';
 import { UI_TEXT, formatGradeLabel, interpolate } from '@/src/shared/i18n';
-import { GRADE_LEVELS, type GradeLevel, type UiLanguage } from '@/src/shared/types';
+import { GRADE_LEVELS, type GradeLevel, type SubjectId, type UiLanguage } from '@/src/shared/types';
 
 interface ParentSettingsProps {
   profiles: StudentProfile[];
@@ -51,12 +61,14 @@ interface ParentSettingsProps {
   testMode: boolean;
   onToggleTestMode: (enabled: boolean) => void;
   onProfilesChanged: (profiles: StudentProfile[]) => void;
+  onSubjectsChanged?: () => void;
   onParentPinChanged: () => void;
   onParentUserChanged: (user: ParentAuthUser | null) => void;
   onSyncFromCloud: () => Promise<void>;
   onSignOutParent: () => Promise<void>;
   onOpenParentAuth: () => void;
   onResetAllData: () => void;
+  isDemoMode?: boolean;
 }
 
 type PinDialogState =
@@ -72,16 +84,19 @@ export function ParentSettings({
   testMode,
   onToggleTestMode,
   onProfilesChanged,
+  onSubjectsChanged,
   onParentPinChanged,
   onParentUserChanged,
   onSyncFromCloud,
   onSignOutParent,
   onOpenParentAuth,
   onResetAllData,
+  isDemoMode = false,
 }: ParentSettingsProps) {
   const t = UI_TEXT[uiLang].settings;
   const c = UI_TEXT[uiLang].common;
   const pText = UI_TEXT[uiLang].pin;
+  const demoText = UI_TEXT[uiLang].demo;
 
   const [newProfileName, setNewProfileName] = useState('');
   const [newProfileGrade, setNewProfileGrade] = useState<GradeLevel>(6);
@@ -92,19 +107,30 @@ export function ParentSettings({
   const [confirmReset, setConfirmReset] = useState(false);
   const [feedback, setFeedback] = useState<string | null>(null);
   const [cloudBusy, setCloudBusy] = useState(false);
+  const [customTitleRu, setCustomTitleRu] = useState('');
+  const [customTitleRo, setCustomTitleRo] = useState('');
+  const [localSubjectsTick, setLocalSubjectsTick] = useState(0);
 
-  const parentHasPin = hasParentPin();
-  const canWriteCloud = Boolean(isFirebaseConfigured && parentUser?.emailVerified);
+  const parentHasPin = !isDemoMode && hasParentPin();
+  const mutationsLocked = isDemoMode || !parentUser;
+  const canWriteCloud = Boolean(!isDemoMode && isFirebaseConfigured && parentUser?.emailVerified);
+  void localSubjectsTick;
+  const allSubjects = listSubjects(isDemoMode ? null : parentUser?.uid ?? null);
+  const customSubjects = listCustomSubjects(isDemoMode ? null : parentUser?.uid ?? null);
 
   const handleAddProfile = async (event: React.FormEvent) => {
     event.preventDefault();
+    if (mutationsLocked || !parentUser) return;
     const trimmed = newProfileName.trim();
     if (!trimmed) return;
-    const created = createStudentProfile({
-      displayName: trimmed,
-      grade: newProfileGrade,
-      language: uiLang,
-    });
+    const created = createStudentProfile(
+      {
+        displayName: trimmed,
+        grade: newProfileGrade,
+        language: uiLang,
+      },
+      parentUser.uid,
+    );
     if (!created) return;
     setNewProfileName('');
     setNewProfileGrade(6);
@@ -135,6 +161,7 @@ export function ParentSettings({
   };
 
   const handleSaveRename = async (profileId: string) => {
+    if (mutationsLocked) return;
     const trimmed = editingName.trim();
     if (!trimmed) return;
     const updated = updateStudentProfileName(profileId, trimmed);
@@ -165,6 +192,7 @@ export function ParentSettings({
   };
 
   const handleChangeGrade = async (profile: StudentProfile, nextGrade: GradeLevel) => {
+    if (mutationsLocked) return;
     const updated = updateStudentProfileGrade(profile.id, nextGrade);
     onProfilesChanged(updated);
 
@@ -192,7 +220,64 @@ export function ParentSettings({
     }
   };
 
+  const handleToggleStudentSubject = async (profile: StudentProfile, subjectId: SubjectId) => {
+    if (mutationsLocked) return;
+    const currentIds = getProfileActiveSubjectIds(profile);
+    const hasSubject = currentIds.includes(subjectId);
+    if (hasSubject && currentIds.length <= 1) {
+      setFeedback(t.activeSubjectsMinHint);
+      return;
+    }
+    const nextIds = hasSubject
+      ? currentIds.filter((id) => id !== subjectId)
+      : [...currentIds, subjectId];
+    const updated = updateStudentProfileSubjects(profile.id, nextIds);
+    onProfilesChanged(updated);
+    onSubjectsChanged?.();
+
+    if (canWriteCloud && parentUser) {
+      try {
+        await updateCloudStudentSubjects(parentUser.uid, profile.id, nextIds);
+      } catch {
+        setFeedback(
+          uiLang === 'ru'
+            ? 'Список предметов обновлён локально (ошибка синхронизации Firestore).'
+            : 'Lista materiilor a fost actualizată local (eroare Firestore).',
+        );
+      }
+    }
+  };
+
+  const handleAddCustomSubject = (event: React.FormEvent) => {
+    event.preventDefault();
+    if (mutationsLocked || !parentUser) return;
+    const ru = customTitleRu.trim();
+    const ro = customTitleRo.trim();
+    if (!ru && !ro) return;
+    const created = addCustomSubject(parentUser.uid, { titleRu: ru, titleRo: ro });
+    if (!created) return;
+    setCustomTitleRu('');
+    setCustomTitleRo('');
+    setLocalSubjectsTick((v) => v + 1);
+    onSubjectsChanged?.();
+    setFeedback(
+      interpolate(t.customSubjectAdded, {
+        name: uiLang === 'ro' ? created.titleRo : created.titleRu,
+      }),
+    );
+  };
+
+  const handleRemoveCustomSubject = (subjectId: SubjectId) => {
+    if (mutationsLocked || !parentUser) return;
+    const removed = removeCustomSubject(parentUser.uid, subjectId);
+    if (!removed) return;
+    setLocalSubjectsTick((v) => v + 1);
+    onSubjectsChanged?.();
+    setFeedback(t.customSubjectRemoved);
+  };
+
   const handleDeleteProfile = async (profileId: string) => {
+    if (mutationsLocked) return;
     const updated = deleteStudentProfile(profileId);
     onProfilesChanged(updated);
 
@@ -217,6 +302,7 @@ export function ParentSettings({
   };
 
   const handleClearStudentPin = async (profile: StudentProfile) => {
+    if (mutationsLocked) return;
     const updated = setStudentProfilePinRecord(profile.id, null);
     onProfilesChanged(updated);
 
@@ -243,7 +329,7 @@ export function ParentSettings({
   };
 
   const handlePinSubmit = async (pin: string) => {
-    if (!pinDialog) return;
+    if (mutationsLocked || !pinDialog) return;
     setPinError(null);
     try {
       if (pinDialog.kind === 'parent_setup') {
@@ -349,6 +435,25 @@ export function ParentSettings({
 
   return (
     <div className="space-y-6">
+      {isDemoMode && (
+        <div className="flex flex-col gap-3 rounded-2xl border border-[#BFD3DF] bg-[#E9F0F4] px-5 py-4 sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex items-start gap-2.5 text-sm text-[#173E53]">
+            <Lock className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+            <div className="space-y-0.5">
+              <p className="font-semibold">{demoText.settingsBannerTitle}</p>
+              <p className="text-xs leading-relaxed opacity-90">{demoText.settingsBannerDesc}</p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={onOpenParentAuth}
+            className="inline-flex min-h-[40px] items-center justify-center rounded-xl bg-[#1E4E68] px-4 text-xs font-medium text-white hover:bg-[#173E53] whitespace-nowrap shrink-0"
+          >
+            {demoText.signInBtn}
+          </button>
+        </div>
+      )}
+
       {feedback && (
         <p className="rounded-xl border border-[#CBD2DC] bg-white px-4 py-3 text-sm text-[#141923]">
           {feedback}
@@ -485,8 +590,9 @@ export function ParentSettings({
             type="button"
             role="switch"
             aria-checked={testMode}
+            disabled={isDemoMode}
             onClick={() => onToggleTestMode(!testMode)}
-            className={`inline-flex min-h-[44px] items-center justify-center rounded-xl px-4 py-2 text-sm font-medium transition-colors whitespace-nowrap shrink-0 ${
+            className={`inline-flex min-h-[44px] items-center justify-center rounded-xl px-4 py-2 text-sm font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-50 whitespace-nowrap shrink-0 ${
               testMode
                 ? 'bg-[#8F4F0E] text-white hover:bg-[#75400B]'
                 : 'border border-[#CBD2DC] bg-[#F6F7F9] text-[#141923] hover:bg-[#E9F0F4]'
@@ -512,114 +618,154 @@ export function ParentSettings({
           {profiles.length === 0 ? (
             <p className="py-3 text-sm text-[#526071]">{t.noProfiles}</p>
           ) : (
-            profiles.map((profile) => (
-              <div
-                key={profile.id}
-                className="flex flex-col gap-3 py-4 sm:flex-row sm:items-center sm:justify-between"
-              >
-                <div className="flex items-center gap-3 min-w-0">
-                  <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-[#F0F2F5] text-[#526071]">
-                    <UserRound className="h-4 w-4" aria-hidden="true" />
-                  </span>
-                  {editingId === profile.id ? (
-                    <div className="flex flex-wrap items-center gap-2">
-                      <input
-                        type="text"
-                        value={editingName}
-                        maxLength={60}
-                        onChange={(event) => setEditingName(event.target.value)}
-                        className="min-h-[40px] rounded-lg border border-[#CBD2DC] px-3 text-sm text-[#141923]"
-                        placeholder={t.studentNamePlaceholder}
-                      />
-                      <button
-                        type="button"
-                        onClick={() => void handleSaveRename(profile.id)}
-                        className="min-h-[40px] rounded-lg bg-[#1E4E68] px-3 text-xs font-medium text-white whitespace-nowrap shrink-0"
-                      >
-                        {c.save}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setEditingId(null)}
-                        className="min-h-[40px] rounded-lg border border-[#E2E6EC] px-3 text-xs font-medium text-[#526071] whitespace-nowrap shrink-0"
-                      >
-                        {c.cancel}
-                      </button>
+            profiles.map((profile) => {
+              const activeIds = getProfileActiveSubjectIds(profile);
+              return (
+                <div key={profile.id} className="space-y-3 py-4">
+                  <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                    <div className="flex items-center gap-3 min-w-0">
+                      <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-[#F0F2F5] text-[#526071]">
+                        <UserRound className="h-4 w-4" aria-hidden="true" />
+                      </span>
+                      {editingId === profile.id ? (
+                        <div className="flex flex-wrap items-center gap-2">
+                          <input
+                            type="text"
+                            value={editingName}
+                            maxLength={60}
+                            onChange={(event) => setEditingName(event.target.value)}
+                            className="min-h-[40px] rounded-lg border border-[#CBD2DC] px-3 text-sm text-[#141923]"
+                            placeholder={t.studentNamePlaceholder}
+                          />
+                          <button
+                            type="button"
+                            onClick={() => void handleSaveRename(profile.id)}
+                            className="min-h-[40px] rounded-lg bg-[#1E4E68] px-3 text-xs font-medium text-white whitespace-nowrap shrink-0"
+                          >
+                            {c.save}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setEditingId(null)}
+                            className="min-h-[40px] rounded-lg border border-[#E2E6EC] px-3 text-xs font-medium text-[#526071] whitespace-nowrap shrink-0"
+                          >
+                            {c.cancel}
+                          </button>
+                        </div>
+                      ) : (
+                        <div className="min-w-0">
+                          <p className="truncate text-sm font-semibold text-[#141923]">
+                            {profile.displayName}
+                          </p>
+                          <p className="text-xs text-[#6E7C8E]">
+                            {formatGradeLabel(profile.grade, uiLang)} ·{' '}
+                            {profile.pinHash ? t.pinSet : c.noPin}
+                          </p>
+                        </div>
+                      )}
                     </div>
-                  ) : (
-                    <div className="min-w-0">
-                      <p className="truncate text-sm font-semibold text-[#141923]">
-                        {profile.displayName}
-                      </p>
-                      <p className="text-xs text-[#6E7C8E]">
-                        {formatGradeLabel(profile.grade, uiLang)} ·{' '}
-                        {profile.pinHash ? t.pinSet : c.noPin}
-                      </p>
-                    </div>
-                  )}
-                </div>
 
-                {editingId !== profile.id && (
-                  <div className="flex flex-wrap items-center gap-2">
-                    <select
-                      aria-label={`${c.grade} · ${profile.displayName}`}
-                      value={profile.grade}
-                      onChange={(event) =>
-                        void handleChangeGrade(profile, Number(event.target.value) as GradeLevel)
-                      }
-                      className="min-h-[40px] rounded-lg border border-[#CBD2DC] bg-[#F6F7F9] px-2.5 text-xs font-medium text-[#141923] focus:bg-white"
-                    >
-                      {GRADE_LEVELS.map((g) => (
-                        <option key={g} value={g}>
-                          {formatGradeLabel(g, uiLang)}
-                        </option>
-                      ))}
-                    </select>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setEditingId(profile.id);
-                        setEditingName(profile.displayName);
-                      }}
-                      className="min-h-[40px] rounded-lg border border-[#E2E6EC] bg-white px-3 text-xs font-medium text-[#141923] hover:bg-[#F6F7F9] whitespace-nowrap shrink-0"
-                    >
-                      {c.rename}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setPinError(null);
-                        setPinDialog({
-                          kind: 'student_setup',
-                          profileId: profile.id,
-                          profileName: profile.displayName,
-                        });
-                      }}
-                      className="min-h-[40px] rounded-lg border border-[#E2E6EC] bg-white px-3 text-xs font-medium text-[#141923] hover:bg-[#F6F7F9] whitespace-nowrap shrink-0"
-                    >
-                      {profile.pinHash ? t.changePin : t.setPin}
-                    </button>
-                    {profile.pinHash && (
-                      <button
-                        type="button"
-                        onClick={() => void handleClearStudentPin(profile)}
-                        className="min-h-[40px] rounded-lg border border-[#E2E6EC] bg-white px-3 text-xs font-medium text-[#526071] hover:bg-[#F6F7F9] whitespace-nowrap shrink-0"
-                      >
-                        {t.removePin}
-                      </button>
+                    {editingId !== profile.id && (
+                      <div className="flex flex-wrap items-center gap-2">
+                        <select
+                          aria-label={`${c.grade} · ${profile.displayName}`}
+                          value={profile.grade}
+                          disabled={mutationsLocked}
+                          onChange={(event) =>
+                            void handleChangeGrade(profile, Number(event.target.value) as GradeLevel)
+                          }
+                          className="min-h-[40px] rounded-lg border border-[#CBD2DC] bg-[#F6F7F9] px-2.5 text-xs font-medium text-[#141923] focus:bg-white disabled:cursor-not-allowed disabled:opacity-50"
+                        >
+                          {GRADE_LEVELS.map((g) => (
+                            <option key={g} value={g}>
+                              {formatGradeLabel(g, uiLang)}
+                            </option>
+                          ))}
+                        </select>
+                        <button
+                          type="button"
+                          disabled={mutationsLocked}
+                          onClick={() => {
+                            setEditingId(profile.id);
+                            setEditingName(profile.displayName);
+                          }}
+                          className="min-h-[40px] rounded-lg border border-[#E2E6EC] bg-white px-3 text-xs font-medium text-[#141923] hover:bg-[#F6F7F9] disabled:cursor-not-allowed disabled:opacity-50 whitespace-nowrap shrink-0"
+                        >
+                          {c.rename}
+                        </button>
+                        <button
+                          type="button"
+                          disabled={mutationsLocked}
+                          onClick={() => {
+                            setPinError(null);
+                            setPinDialog({
+                              kind: 'student_setup',
+                              profileId: profile.id,
+                              profileName: profile.displayName,
+                            });
+                          }}
+                          className="min-h-[40px] rounded-lg border border-[#E2E6EC] bg-white px-3 text-xs font-medium text-[#141923] hover:bg-[#F6F7F9] disabled:cursor-not-allowed disabled:opacity-50 whitespace-nowrap shrink-0"
+                        >
+                          {profile.pinHash ? t.changePin : t.setPin}
+                        </button>
+                        {profile.pinHash && (
+                          <button
+                            type="button"
+                            disabled={mutationsLocked}
+                            onClick={() => void handleClearStudentPin(profile)}
+                            className="min-h-[40px] rounded-lg border border-[#E2E6EC] bg-white px-3 text-xs font-medium text-[#526071] hover:bg-[#F6F7F9] disabled:cursor-not-allowed disabled:opacity-50 whitespace-nowrap shrink-0"
+                          >
+                            {t.removePin}
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          disabled={mutationsLocked}
+                          onClick={() => void handleDeleteProfile(profile.id)}
+                          aria-label={`${c.delete} ${profile.displayName}`}
+                          className="flex min-h-[40px] min-w-[40px] items-center justify-center rounded-lg border border-[#E2E6EC] bg-white text-[#9F2B2B] hover:bg-[#FDF2F2] disabled:cursor-not-allowed disabled:opacity-50"
+                        >
+                          <Trash2 className="h-4 w-4" aria-hidden="true" />
+                        </button>
+                      </div>
                     )}
-                    <button
-                      type="button"
-                      onClick={() => void handleDeleteProfile(profile.id)}
-                      aria-label={`${c.delete} ${profile.displayName}`}
-                      className="flex min-h-[40px] min-w-[40px] items-center justify-center rounded-lg border border-[#E2E6EC] bg-white text-[#9F2B2B] hover:bg-[#FDF2F2]"
-                    >
-                      <Trash2 className="h-4 w-4" aria-hidden="true" />
-                    </button>
                   </div>
-                )}
-              </div>
-            ))
+
+                  {/* Выбор активных предметов отдельно для каждого ребёнка */}
+                  <div className="space-y-2 rounded-xl border border-[#E2E6EC] bg-[#FAFBFC] p-3.5">
+                    <p className="text-xs font-medium text-[#526071]">{t.activeSubjectsLabel}</p>
+                    <div className="flex flex-wrap gap-2">
+                      {allSubjects.map((subject) => {
+                        const checked = activeIds.includes(subject.id);
+                        return (
+                          <label
+                            key={subject.id}
+                            className={`inline-flex cursor-pointer items-center gap-2 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition-colors ${
+                              checked
+                                ? 'border-[#1E4E68] bg-[#E9F0F4] text-[#173E53]'
+                                : 'border-[#E2E6EC] bg-white text-[#526071] hover:border-[#CBD2DC]'
+                            } ${mutationsLocked ? 'cursor-not-allowed opacity-60' : ''}`}
+                          >
+                            <input
+                              type="checkbox"
+                              disabled={mutationsLocked}
+                              checked={checked}
+                              onChange={() => void handleToggleStudentSubject(profile, subject.id)}
+                              className="h-3.5 w-3.5 accent-[#1E4E68]"
+                            />
+                            <span>
+                              {uiLang === 'ro'
+                                ? subject.shortTitleRo
+                                : subject.shortTitleRu ?? subject.titleRu}
+                            </span>
+                          </label>
+                        );
+                      })}
+                    </div>
+                  </div>
+                </div>
+              );
+            })
           )}
         </div>
 
@@ -630,17 +776,19 @@ export function ParentSettings({
           >
             <input
               type="text"
+              disabled={mutationsLocked}
               value={newProfileName}
               maxLength={60}
               onChange={(event) => setNewProfileName(event.target.value)}
-              placeholder={t.newStudentPlaceholder}
-              className="min-h-[44px] flex-1 rounded-xl border border-[#CBD2DC] bg-[#F6F7F9] px-4 text-sm text-[#141923] placeholder:text-[#6E7C8E] focus:bg-white"
+              placeholder={mutationsLocked ? demoText.readOnlyNotice : t.newStudentPlaceholder}
+              className="min-h-[44px] flex-1 rounded-xl border border-[#CBD2DC] bg-[#F6F7F9] px-4 text-sm text-[#141923] placeholder:text-[#6E7C8E] focus:bg-white disabled:cursor-not-allowed disabled:opacity-50"
             />
             <select
               aria-label={c.grade}
+              disabled={mutationsLocked}
               value={newProfileGrade}
               onChange={(event) => setNewProfileGrade(Number(event.target.value) as GradeLevel)}
-              className="min-h-[44px] rounded-xl border border-[#CBD2DC] bg-[#F6F7F9] px-3 text-sm text-[#141923] focus:bg-white"
+              className="min-h-[44px] rounded-xl border border-[#CBD2DC] bg-[#F6F7F9] px-3 text-sm text-[#141923] focus:bg-white disabled:cursor-not-allowed disabled:opacity-50"
             >
               {GRADE_LEVELS.map((g) => (
                 <option key={g} value={g}>
@@ -650,13 +798,78 @@ export function ParentSettings({
             </select>
             <button
               type="submit"
-              disabled={!newProfileName.trim()}
-              className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl bg-[#1E4E68] px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-[#173E53] disabled:opacity-45 whitespace-nowrap shrink-0"
+              disabled={mutationsLocked || !newProfileName.trim()}
+              className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl bg-[#1E4E68] px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-[#173E53] disabled:cursor-not-allowed disabled:opacity-45 whitespace-nowrap shrink-0"
             >
               <Plus className="h-4 w-4" aria-hidden="true" />
               <span>{t.addStudentBtn}</span>
             </button>
           </form>
+        )}
+      </div>
+
+      {/* Свои предметы родителя (RU / RO) */}
+      <div className="rounded-2xl border border-[#E2E6EC] bg-white p-6 space-y-4">
+        <div className="space-y-1">
+          <h2 className="font-editorial text-lg font-semibold text-[#141923]">
+            {t.customSubjectsTitle}
+          </h2>
+          <p className="text-sm text-[#526071]">{t.customSubjectsDesc}</p>
+        </div>
+
+        <form onSubmit={handleAddCustomSubject} className="grid grid-cols-1 gap-2.5 sm:grid-cols-[1fr_1fr_auto]">
+          <input
+            type="text"
+            disabled={mutationsLocked}
+            value={customTitleRu}
+            maxLength={100}
+            onChange={(event) => setCustomTitleRu(event.target.value)}
+            placeholder={mutationsLocked ? demoText.readOnlyNotice : t.customSubjectRuPlaceholder}
+            className="min-h-[44px] rounded-xl border border-[#CBD2DC] bg-[#F6F7F9] px-4 text-sm text-[#141923] placeholder:text-[#6E7C8E] focus:bg-white disabled:cursor-not-allowed disabled:opacity-50"
+          />
+          <input
+            type="text"
+            disabled={mutationsLocked}
+            value={customTitleRo}
+            maxLength={100}
+            onChange={(event) => setCustomTitleRo(event.target.value)}
+            placeholder={mutationsLocked ? demoText.readOnlyNotice : t.customSubjectRoPlaceholder}
+            className="min-h-[44px] rounded-xl border border-[#CBD2DC] bg-[#F6F7F9] px-4 text-sm text-[#141923] placeholder:text-[#6E7C8E] focus:bg-white disabled:cursor-not-allowed disabled:opacity-50"
+          />
+          <button
+            type="submit"
+            disabled={mutationsLocked || (!customTitleRu.trim() && !customTitleRo.trim())}
+            className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl bg-[#1E4E68] px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-[#173E53] disabled:cursor-not-allowed disabled:opacity-45 whitespace-nowrap shrink-0"
+          >
+            <Plus className="h-4 w-4" aria-hidden="true" />
+            <span>{t.customSubjectAddBtn}</span>
+          </button>
+        </form>
+
+        {customSubjects.length === 0 ? (
+          <p className="text-xs text-[#6E7C8E]">{t.customSubjectEmpty}</p>
+        ) : (
+          <ul className="divide-y divide-[#E2E6EC] border-t border-[#E2E6EC]">
+            {customSubjects.map((item) => (
+              <li key={item.id} className="flex items-center justify-between gap-3 py-3">
+                <div className="min-w-0">
+                  <p className="truncate text-sm font-medium text-[#141923]">
+                    {item.titleRu} / {item.titleRo}
+                  </p>
+                  <p className="font-mono text-[11px] text-[#6E7C8E]">{item.id}</p>
+                </div>
+                <button
+                  type="button"
+                  disabled={mutationsLocked}
+                  aria-label={`${c.delete} ${item.titleRu}`}
+                  onClick={() => handleRemoveCustomSubject(item.id)}
+                  className="flex min-h-[36px] min-w-[36px] items-center justify-center rounded-lg border border-[#E2E6EC] bg-white text-[#9F2B2B] hover:bg-[#FDF2F2] disabled:cursor-not-allowed disabled:opacity-45"
+                >
+                  <Trash2 className="h-4 w-4" aria-hidden="true" />
+                </button>
+              </li>
+            ))}
+          </ul>
         )}
       </div>
 
@@ -677,17 +890,19 @@ export function ParentSettings({
           <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
+              disabled={mutationsLocked}
               onClick={() => {
                 setPinError(null);
                 setPinDialog({ kind: 'parent_setup' });
               }}
-              className="inline-flex min-h-[44px] items-center justify-center rounded-xl bg-[#1E4E68] px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-[#173E53] whitespace-nowrap shrink-0"
+              className="inline-flex min-h-[44px] items-center justify-center rounded-xl bg-[#1E4E68] px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-[#173E53] disabled:cursor-not-allowed disabled:opacity-45 whitespace-nowrap shrink-0"
             >
               {parentHasPin ? t.parentPinChange : t.parentPinSet}
             </button>
             {parentHasPin && (
               <button
                 type="button"
+                disabled={mutationsLocked}
                 onClick={() => {
                   clearParentPin();
                   onParentPinChanged();
@@ -697,7 +912,7 @@ export function ParentSettings({
                       : 'Codul PIN local al părintelui a fost șters.',
                   );
                 }}
-                className="inline-flex min-h-[44px] items-center justify-center rounded-xl border border-[#E2E6EC] bg-white px-4 py-2 text-sm font-medium text-[#526071] hover:bg-[#F6F7F9] whitespace-nowrap shrink-0"
+                className="inline-flex min-h-[44px] items-center justify-center rounded-xl border border-[#E2E6EC] bg-white px-4 py-2 text-sm font-medium text-[#526071] hover:bg-[#F6F7F9] disabled:cursor-not-allowed disabled:opacity-45 whitespace-nowrap shrink-0"
               >
                 {t.parentPinDisable}
               </button>
@@ -741,8 +956,9 @@ export function ParentSettings({
           ) : (
             <button
               type="button"
+              disabled={mutationsLocked}
               onClick={() => setConfirmReset(true)}
-              className="inline-flex min-h-[44px] items-center justify-center rounded-xl border border-[#E2E6EC] bg-white px-4 py-2 text-sm font-medium text-[#9F2B2B] hover:bg-[#FDF2F2] whitespace-nowrap shrink-0"
+              className="inline-flex min-h-[44px] items-center justify-center rounded-xl border border-[#E2E6EC] bg-white px-4 py-2 text-sm font-medium text-[#9F2B2B] hover:bg-[#FDF2F2] disabled:cursor-not-allowed disabled:opacity-45 whitespace-nowrap shrink-0"
             >
               {t.resetBtn}
             </button>

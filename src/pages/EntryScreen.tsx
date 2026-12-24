@@ -1,5 +1,4 @@
-import { useState } from 'react';
-import { ArrowRight, BookOpen } from 'lucide-react';
+import { BookOpen, Eye, LogIn } from 'lucide-react';
 import { InspectionNote } from '@/src/components/InspectionNote';
 import { LanguageToggle } from '@/src/components/LanguageToggle';
 import { LogoLongPress } from '@/src/components/LogoLongPress';
@@ -7,56 +6,38 @@ import { ModeToggle } from '@/src/components/ModeToggle';
 import {
   MAX_STUDENT_PROFILES,
   ProfileSwitcher,
-  createStudentProfile,
   type StudentProfile,
 } from '@/src/modules/profiles';
-import { UI_TEXT, formatGradeLabel, interpolate } from '@/src/shared/i18n';
-import { GRADE_LEVELS, type GradeLevel, type UiLanguage } from '@/src/shared/types';
+import { UI_TEXT, interpolate } from '@/src/shared/i18n';
+import type { UiLanguage } from '@/src/shared/types';
 
 interface EntryScreenProps {
   profiles: StudentProfile[];
   activeProfileId: string | null;
+  isAuthenticated: boolean;
   uiLang: UiLanguage;
   onChangeUiLang: (lang: UiLanguage) => void;
   testMode: boolean;
   onToggleTestMode: () => void;
   onSelectProfile: (profile: StudentProfile) => void;
-  onProfileCreated: (profile: StudentProfile) => void;
   onOpenParent: () => void;
+  onEnterDemo: () => void;
 }
 
 export function EntryScreen({
   profiles,
   activeProfileId,
+  isAuthenticated,
   uiLang,
   onChangeUiLang,
   testMode,
   onToggleTestMode,
   onSelectProfile,
-  onProfileCreated,
   onOpenParent,
+  onEnterDemo,
 }: EntryScreenProps) {
-  const [adding, setAdding] = useState(false);
-  const [name, setName] = useState('');
-  const [grade, setGrade] = useState<GradeLevel>(6);
   const t = UI_TEXT[uiLang].entry;
   const c = UI_TEXT[uiLang].common;
-
-  const handleCreate = (event: React.FormEvent) => {
-    event.preventDefault();
-    const trimmed = name.trim();
-    if (!trimmed) return;
-    const created = createStudentProfile({
-      displayName: trimmed,
-      grade,
-      language: uiLang,
-    });
-    if (!created) return;
-    setName('');
-    setGrade(6);
-    setAdding(false);
-    onProfileCreated(created);
-  };
 
   return (
     <div className="min-h-screen bg-[#F6F7F9] flex flex-col" lang={uiLang}>
@@ -110,98 +91,70 @@ export function EntryScreen({
 
           <div className="lg:col-span-7">
             <div className="rounded-2xl border border-[#E2E6EC] bg-white p-6 sm:p-8 space-y-6">
-              <div className="space-y-1">
-                <h2 className="font-editorial text-xl font-semibold text-[#141923]">
-                  {t.cardTitle}
-                </h2>
-                <p className="text-sm text-[#526071]">
-                  {interpolate(t.cardDesc, { max: MAX_STUDENT_PROFILES })}
-                </p>
-              </div>
-
-              <InspectionNote enabled={testMode} title={uiLang === 'ru' ? 'Вход и профили' : 'Acces și profiluri'}>
-                {uiLang === 'ru'
-                  ? 'Открытый PIN нигде не хранится. Сохраняется только соль и хеш SHA-256. Долгое нажатие на логотип «EduMentor AI» переключает этот режим.'
-                  : 'Codul PIN nu este salvat în clar. Se păstrează doar sarea și hash-ul SHA-256. Apăsarea lungă pe sigla „EduMentor AI” comută acest mod.'}
-              </InspectionNote>
-
-              <ProfileSwitcher
-                profiles={profiles}
-                activeProfileId={activeProfileId}
-                onSelectProfile={onSelectProfile}
-                onRequestAddProfile={
-                  profiles.length < MAX_STUDENT_PROFILES ? () => setAdding(true) : undefined
-                }
-                onOpenParent={onOpenParent}
-                locale={uiLang}
-              />
-
-              {adding && profiles.length < MAX_STUDENT_PROFILES && (
-                <form
-                  onSubmit={handleCreate}
-                  className="space-y-3 border-t border-[#E2E6EC] pt-5"
-                >
-                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-                    <div className="space-y-1 sm:col-span-2">
-                      <label
-                        htmlFor="new-student-name"
-                        className="block text-sm font-medium text-[#141923]"
-                      >
-                        {t.newStudentName}
-                      </label>
-                      <input
-                        id="new-student-name"
-                        type="text"
-                        value={name}
-                        onChange={(event) => setName(event.target.value)}
-                        placeholder={t.newStudentPlaceholder}
-                        autoFocus
-                        className="min-h-[44px] w-full rounded-xl border border-[#CBD2DC] bg-[#F6F7F9] px-4 text-sm text-[#141923] placeholder:text-[#6E7C8E] focus:bg-white"
-                      />
-                    </div>
-                    <div className="space-y-1">
-                      <label
-                        htmlFor="new-student-grade"
-                        className="block text-sm font-medium text-[#141923]"
-                      >
-                        {t.newStudentGrade}
-                      </label>
-                      <select
-                        id="new-student-grade"
-                        value={grade}
-                        onChange={(event) => setGrade(Number(event.target.value) as GradeLevel)}
-                        className="min-h-[44px] w-full rounded-xl border border-[#CBD2DC] bg-[#F6F7F9] px-3 text-sm text-[#141923] focus:bg-white"
-                      >
-                        {GRADE_LEVELS.map((g) => (
-                          <option key={g} value={g}>
-                            {formatGradeLabel(g, uiLang)}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
+              {isAuthenticated ? (
+                <>
+                  <div className="space-y-1">
+                    <h2 className="font-editorial text-xl font-semibold text-[#141923]">
+                      {t.cardTitle}
+                    </h2>
+                    <p className="text-sm text-[#526071]">
+                      {interpolate(t.cardDesc, { max: MAX_STUDENT_PROFILES })}
+                    </p>
                   </div>
-                  <div className="flex flex-wrap items-center gap-2">
-                    <button
-                      type="submit"
-                      disabled={!name.trim()}
-                      className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl bg-[#1E4E68] px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-[#173E53] disabled:opacity-45 whitespace-nowrap shrink-0"
-                    >
-                      <span>{c.continue}</span>
-                      <ArrowRight className="h-4 w-4" aria-hidden="true" />
-                    </button>
+
+                  <InspectionNote enabled={testMode} title={uiLang === 'ru' ? 'Вход и профили' : 'Acces și profiluri'}>
+                    {uiLang === 'ru'
+                      ? 'Открытый PIN нигде не хранится. Сохраняется только соль и хеш SHA-256. Новых учеников можно создавать только в кабинете родителя.'
+                      : 'Codul PIN nu este salvat în clar. Se păstrează doar sarea și hash-ul SHA-256. Elevii noi se creează doar în cabinetul părintelui.'}
+                  </InspectionNote>
+
+                  <ProfileSwitcher
+                    profiles={profiles}
+                    activeProfileId={activeProfileId}
+                    onSelectProfile={onSelectProfile}
+                    onOpenParent={onOpenParent}
+                    locale={uiLang}
+                  />
+                </>
+              ) : (
+                <div className="space-y-5">
+                  <div className="space-y-1.5">
+                    <h2 className="font-editorial text-xl font-semibold text-[#141923]">
+                      {t.signInRequiredTitle}
+                    </h2>
+                    <p className="text-sm leading-relaxed text-[#526071]">
+                      {t.signInRequiredDesc}
+                    </p>
+                  </div>
+
+                  <InspectionNote enabled={testMode} title={uiLang === 'ru' ? 'Защита профилей' : 'Protecția profilurilor'}>
+                    {uiLang === 'ru'
+                      ? 'Без входа родителя создание учеников, смена класса, загрузка PDF и запись прогресса отключены. Доступен только безопасный демо-режим.'
+                      : 'Fără autentificarea părintelui, crearea elevilor, schimbarea clasei, încărcarea PDF și salvarea progresului sunt dezactivate. Doar modul demo este activ.'}
+                  </InspectionNote>
+
+                  <div className="flex flex-col gap-3">
                     <button
                       type="button"
-                      onClick={() => {
-                        setAdding(false);
-                        setName('');
-                        setGrade(6);
-                      }}
-                      className="min-h-[44px] rounded-xl border border-[#E2E6EC] bg-white px-4 py-2 text-sm font-medium text-[#526071] hover:bg-[#F6F7F9] whitespace-nowrap shrink-0"
+                      onClick={onOpenParent}
+                      className="inline-flex min-h-[48px] w-full items-center justify-center gap-2 rounded-xl bg-[#1E4E68] px-5 py-3 text-sm font-medium text-white transition-colors hover:bg-[#173E53]"
                     >
-                      {c.cancel}
+                      <LogIn className="h-4 w-4 shrink-0" aria-hidden="true" />
+                      <span>{t.signInParentBtn}</span>
                     </button>
+
+                    <button
+                      type="button"
+                      onClick={onEnterDemo}
+                      className="inline-flex min-h-[46px] w-full items-center justify-center gap-2 rounded-xl border border-[#CBD2DC] bg-[#F6F7F9] px-5 py-2.5 text-sm font-medium text-[#141923] transition-colors hover:bg-[#E9F0F4]"
+                    >
+                      <Eye className="h-4 w-4 shrink-0 text-[#1E4E68]" aria-hidden="true" />
+                      <span>{t.demoViewBtn}</span>
+                    </button>
+
+                    <p className="text-center text-xs text-[#6E7C8E]">{t.demoHint}</p>
                   </div>
-                </form>
+                </div>
               )}
             </div>
           </div>

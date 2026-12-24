@@ -40,7 +40,10 @@ service cloud.firestore {
     }
 
     function isValidSubjectId(subjectId) {
-      return subjectId is string && subjectId in ['istorie', 'limba_romana'];
+      return subjectId is string
+        && subjectId.size() >= 2
+        && subjectId.size() <= 64
+        && subjectId.matches('^[a-zA-Z0-9_\\-]+$');
     }
 
     function isValidHex(val, minLen, maxLen) {
@@ -92,6 +95,15 @@ service cloud.firestore {
       );
     }
 
+    function hasValidOptionalActiveSubjects(data) {
+      return !('activeSubjectIds' in data) || (
+        data.activeSubjectIds is list
+        && data.activeSubjectIds.size() >= 1
+        && data.activeSubjectIds.size() <= 30
+        && isValidSubjectId(data.activeSubjectIds[0])
+      );
+    }
+
     function isValidStudentProfile(data, parentUid) {
       return data.keys().hasAll(['ownerUid', 'displayName', 'grade', 'language', 'createdAt', 'updatedAt'])
         && data.keys().hasOnly([
@@ -99,6 +111,7 @@ service cloud.firestore {
           'displayName',
           'grade',
           'language',
+          'activeSubjectIds',
           'pinAlgorithm',
           'pinSaltHex',
           'pinHashHex',
@@ -113,6 +126,7 @@ service cloud.firestore {
         && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 60
         && data.grade is int && data.grade >= 5 && data.grade <= 12
         && data.language is string && data.language in ['ru', 'ro']
+        && hasValidOptionalActiveSubjects(data)
         && hasValidOptionalPinFields(data)
         && data.createdAt is timestamp
         && data.updatedAt is timestamp
@@ -418,6 +432,8 @@ service cloud.firestore {
             || incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'language', 'updatedAt'])
             || incoming().diff(existing()).affectedKeys().hasOnly(['grade', 'language', 'updatedAt'])
             || incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'grade', 'language', 'updatedAt'])
+            // Action: Update per-student active subjects
+            || incoming().diff(existing()).affectedKeys().hasOnly(['activeSubjectIds', 'updatedAt'])
             // Action: Set, rotate, or clear hashed PIN
             || incoming().diff(existing()).affectedKeys().hasOnly([
               'pinAlgorithm',

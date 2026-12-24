@@ -38,6 +38,8 @@ function mapQuizHttpError(status: number, lang: UiLanguage, serverMessage?: stri
 
 export async function generateQuizApi(params: {
   subjectId: SubjectId;
+  subjectNameRu?: string;
+  subjectNameRo?: string;
   grade: GradeLevel;
   uiLang: UiLanguage;
   chunks: TextbookChunkRecord[];
@@ -64,6 +66,9 @@ export async function generateQuizApi(params: {
       signal: controller.signal,
       body: JSON.stringify({
         subjectId: params.subjectId,
+        subjectName: params.uiLang === 'ru' ? params.subjectNameRu : params.subjectNameRo,
+        subjectNameRu: params.subjectNameRu,
+        subjectNameRo: params.subjectNameRo,
         grade: params.grade,
         uiLang: params.uiLang,
         questionCount: params.questionCount,

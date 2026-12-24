@@ -19,7 +19,7 @@ interface ParentAuthPanelProps {
   testMode: boolean;
   onToggleTestMode: () => void;
   onAuthenticated: (user: ParentAuthUser) => void;
-  onContinueLocal: () => void;
+  onEnterDemo: () => void;
   onBack: () => void;
 }
 
@@ -34,13 +34,13 @@ const COPY = {
     titleSignup: 'Регистрация родителя',
     titleReset: 'Восстановление пароля',
     descMissing:
-      'Переменные окружения VITE_FIREBASE_* ещё не заданы. Пока вы можете открыть кабинет локально или добавить ключи Firebase.',
+      'Переменные окружения VITE_FIREBASE_* ещё не заданы. Создание профилей и сохранение данных доступны только после подключения Firebase Auth. Пока вы можете открыть безопасный демо-просмотр (только чтение).',
     descAuth:
       'Учётная запись родителя управляет профилями учеников (до 2, классы 5–12), хешированными PIN-кодами и синхронизацией Firestore.',
     missingTitle: 'Не заданы переменные окружения:',
     missingHint:
       'Добавьте параметры вашего проекта Firebase в .env.local или в панель переменных окружения, включите вход Email/Password в Firebase Console и примените firestore.rules.',
-    openLocalBtn: 'Открыть кабинет локально (без облака)',
+    demoViewBtn: 'Демо-просмотр (только чтение)',
     tabSignin: 'Вход',
     tabSignup: 'Создать аккаунт',
     tabReset: 'Сброс',
@@ -56,7 +56,7 @@ const COPY = {
     submitSignin: 'Войти в кабинет',
     submitSignup: 'Зарегистрироваться',
     submitReset: 'Отправить ссылку для сброса',
-    continueLocal: 'Продолжить локально без входа',
+    demoHint: 'Примеры 6 класса: Istorie и Limba și literatura română, без сохранения данных.',
   },
   ro: {
     back: 'Înapoi',
@@ -66,13 +66,13 @@ const COPY = {
     titleSignup: 'Înregistrare părinte',
     titleReset: 'Resetare parolă',
     descMissing:
-      'Variabilele de mediu VITE_FIREBASE_* nu sunt configurate încă. Poți deschide cabinetul local sau adăuga cheile Firebase.',
+      'Variabilele de mediu VITE_FIREBASE_* nu sunt configurate încă. Crearea profilurilor și salvarea datelor necesită conectarea Firebase Auth. Poți explora aplicația în modul demo (doar citire).',
     descAuth:
       'Contul părintelui administrează profilurile elevilor (până la 2, clasele V–XII), codurile PIN hash-uite și sincronizarea Firestore.',
     missingTitle: 'Lipsesc variabilele de mediu:',
     missingHint:
       'Adaugă parametrii proiectului Firebase în .env.local, activează autentificarea Email/Password în Firebase Console și aplică firestore.rules.',
-    openLocalBtn: 'Deschide cabinetul local (fără cloud)',
+    demoViewBtn: 'Vizualizare demo (doar citire)',
     tabSignin: 'Autentificare',
     tabSignup: 'Cont nou',
     tabReset: 'Resetare',
@@ -88,7 +88,7 @@ const COPY = {
     submitSignin: 'Intră în cabinet',
     submitSignup: 'Înregistrează-te',
     submitReset: 'Trimite linkul de resetare',
-    continueLocal: 'Continuă local fără autentificare',
+    demoHint: 'Exemple clasa a VI-a: Istorie și Limba și literatura română, fără salvare.',
   },
 };
 
@@ -98,7 +98,7 @@ export function ParentAuthPanel({
   testMode,
   onToggleTestMode,
   onAuthenticated,
-  onContinueLocal,
+  onEnterDemo,
   onBack,
 }: ParentAuthPanelProps) {
   const t = COPY[uiLang];
@@ -195,13 +195,16 @@ export function ParentAuthPanel({
                 <p className="text-xs leading-relaxed pt-1">{t.missingHint}</p>
               </div>
 
-              <button
-                type="button"
-                onClick={onContinueLocal}
-                className="inline-flex min-h-[44px] w-full items-center justify-center rounded-xl bg-[#1E4E68] px-4 py-2.5 text-sm font-medium text-white transition-colors hover:bg-[#173E53]"
-              >
-                {t.openLocalBtn}
-              </button>
+              <div className="space-y-2">
+                <button
+                  type="button"
+                  onClick={onEnterDemo}
+                  className="inline-flex min-h-[44px] w-full items-center justify-center rounded-xl bg-[#1E4E68] px-4 py-2.5 text-sm font-medium text-white transition-colors hover:bg-[#173E53]"
+                >
+                  {t.demoViewBtn}
+                </button>
+                <p className="text-center text-xs text-[#6E7C8E]">{t.demoHint}</p>
+              </div>
             </div>
           ) : (
             <div className="space-y-5">
@@ -311,13 +314,16 @@ export function ParentAuthPanel({
                 </button>
               </form>
 
-              <button
-                type="button"
-                onClick={onContinueLocal}
-                className="w-full min-h-[40px] rounded-xl text-xs font-medium text-[#526071] transition-colors hover:bg-[#F6F7F9] hover:text-[#141923]"
-              >
-                {t.continueLocal}
-              </button>
+              <div className="space-y-1.5 border-t border-[#E2E6EC] pt-4">
+                <button
+                  type="button"
+                  onClick={onEnterDemo}
+                  className="w-full min-h-[42px] rounded-xl border border-[#E2E6EC] bg-[#F6F7F9] px-4 text-xs font-medium text-[#1E4E68] transition-colors hover:bg-[#E9F0F4]"
+                >
+                  {t.demoViewBtn}
+                </button>
+                <p className="text-center text-[11px] text-[#6E7C8E]">{t.demoHint}</p>
+              </div>
             </div>
           )}
         </div>

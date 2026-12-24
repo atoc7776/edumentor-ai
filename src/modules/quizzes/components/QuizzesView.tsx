@@ -12,19 +12,30 @@ import { InspectionNote } from '@/src/components/InspectionNote';
 import { recordQuizCompletion } from '@/src/modules/progress';
 import {
   getChunksForOwnerAndSubject,
+  getSubjectApiLabels,
   listSubjects,
+  resolveSubjectShortTitle,
+  resolveSubjectTitle,
   type TextbookChunkRecord,
 } from '@/src/modules/textbookBase';
+import {
+  DEMO_QUIZ_ATTEMPTS,
+  getDemoChunksForSubject,
+  getDemoQuizzes,
+} from '@/src/shared/demoData';
 import {
   UI_TEXT,
   formatGradeLabel,
   formatGradeShort,
   getQuestionTypeLabel,
-  getSubjectShortTitle,
-  getSubjectTitle,
   interpolate,
 } from '@/src/shared/i18n';
-import type { GradeLevel, SubjectId, UiLanguage } from '@/src/shared/types';
+import {
+  BASE_SUBJECT_IDS,
+  type GradeLevel,
+  type SubjectId,
+  type UiLanguage,
+} from '@/src/shared/types';
 import { generateQuizApi } from '../api';
 import { gradeQuiz, type QuizGradingSummary } from '../grader';
 import {
@@ -41,7 +52,9 @@ interface QuizzesViewProps {
   parentUid: string | null;
   syncCloud: boolean;
   subjectId: SubjectId;
+  activeSubjectIds?: SubjectId[];
   testMode: boolean;
+  isDemoMode?: boolean;
   initialChunks?: TextbookChunkRecord[] | null;
   initialTopicTitle?: string;
   onClearInitialChunks?: () => void;
@@ -63,7 +76,9 @@ export function QuizzesView({
   parentUid,
   syncCloud,
   subjectId,
+  activeSubjectIds,
   testMode,
+  isDemoMode = false,
   initialChunks,
   initialTopicTitle,
   onClearInitialChunks,
@@ -71,14 +86,19 @@ export function QuizzesView({
   onGoToLessons,
 }: QuizzesViewProps) {
   const t = UI_TEXT[uiLang].quizzes;
+  const demoText = UI_TEXT[uiLang].demo;
   const gradeLabel = formatGradeLabel(grade, uiLang);
-  const subjectTitle = getSubjectTitle(subjectId, uiLang);
-  const subjectShort = getSubjectShortTitle(subjectId, uiLang);
-  const allSubjects = listSubjects();
+  const effectiveParentUid = isDemoMode ? null : parentUid;
+  const subjectTitle = resolveSubjectTitle(subjectId, uiLang, effectiveParentUid);
+  const subjectShort = resolveSubjectShortTitle(subjectId, uiLang, effectiveParentUid);
+  const allSubjects = useMemo(() => listSubjects(effectiveParentUid), [effectiveParentUid]);
 
   const baseInfo = useMemo(
-    () => getChunksForOwnerAndSubject(parentUid, subjectId, grade),
-    [parentUid, subjectId, grade],
+    () =>
+      isDemoMode
+        ? { cleanChunks: getDemoChunksForSubject(subjectId), excludedCount: 0, textbookTitle: null }
+        : getChunksForOwnerAndSubject(parentUid, subjectId, grade),
+    [isDemoMode, parentUid, subjectId, grade],
   );
 
   const [selectedChunkIds, setSelectedChunkIds] = useState<string[]>([]);
@@ -92,25 +112,34 @@ export function QuizzesView({
   const [quizStartMs, setQuizStartMs] = useState<number>(() => Date.now());
 
   const [savedQuizzes, setSavedQuizzes] = useState<QuizDefinition[]>(() =>
-    listQuizDefinitions(subjectId),
+    isDemoMode
+      ? getDemoQuizzes(uiLang).filter((q) => q.subjectId === subjectId)
+      : listQuizDefinitions(subjectId),
   );
   const [attempts, setAttempts] = useState<QuizAttempt[]>(() =>
-    listQuizAttempts(profileId).filter((a) => a.subjectId === subjectId),
+    isDemoMode
+      ? DEMO_QUIZ_ATTEMPTS.filter((a) => a.subjectId === subjectId)
+      : listQuizAttempts(profileId).filter((a) => a.subjectId === subjectId),
   );
 
   useEffect(() => {
-    setSavedQuizzes(listQuizDefinitions(subjectId));
+    const nextSaved = isDemoMode
+      ? getDemoQuizzes(uiLang).filter((q) => q.subjectId === subjectId)
+      : listQuizDefinitions(subjectId);
+    setSavedQuizzes(nextSaved);
     setAttempts(
-      listQuizAttempts(profileId)
-        .filter((a) => a.subjectId === subjectId)
-        .sort((a, b) => new Date(b.completedAt).getTime() - new Date(a.completedAt).getTime()),
+      isDemoMode
+        ? DEMO_QUIZ_ATTEMPTS.filter((a) => a.subjectId === subjectId)
+        : listQuizAttempts(profileId)
+            .filter((a) => a.subjectId === subjectId)
+            .sort((a, b) => new Date(b.completedAt).getTime() - new Date(a.completedAt).getTime()),
     );
-    setActiveQuiz(null);
+    setActiveQuiz(isDemoMode ? nextSaved[0] ?? null : null);
     setAnswers({});
     setGradingSummary(null);
     setGenError(null);
     setSaveNotice(null);
-  }, [profileId, subjectId]);
+  }, [isDemoMode, profileId, subjectId, uiLang]);
 
   useEffect(() => {
     if (initialChunks && initialChunks.length > 0) {
@@ -125,13 +154,39 @@ export function QuizzesView({
     }
   }, [initialChunks, baseInfo.cleanChunks]);
 
+  const allowedSubjectSet = useMemo(
+    () =>
+      new Set<SubjectId>(
+        isDemoMode
+          ? BASE_SUBJECT_IDS
+          : activeSubjectIds && activeSubjectIds.length > 0
+            ? activeSubjectIds
+            : BASE_SUBJECT_IDS,
+      ),
+    [isDemoMode, activeSubjectIds],
+  );
+
   const subjectAvailability = useMemo(
     () =>
-      allSubjects.map((item) => ({
-        definition: item,
-        cleanCount: getChunksForOwnerAndSubject(parentUid, item.id, grade).cleanChunks.length,
-      })),
-    [allSubjects, parentUid, grade],
+      allSubjects
+        .map((item) => {
+          const cleanCount = isDemoMode
+            ? getDemoChunksForSubject(item.id).length
+            : getChunksForOwnerAndSubject(parentUid, item.id, grade).cleanChunks.length;
+          return {
+            definition: item,
+            cleanCount,
+            enabled: isDemoMode
+              ? (BASE_SUBJECT_IDS as readonly SubjectId[]).includes(item.id)
+              : allowedSubjectSet.has(item.id) || cleanCount > 0,
+          };
+        })
+        .filter((entry) =>
+          isDemoMode
+            ? (BASE_SUBJECT_IDS as readonly SubjectId[]).includes(entry.definition.id)
+            : entry.enabled || entry.definition.id === subjectId,
+        ),
+    [allSubjects, allowedSubjectSet, isDemoMode, parentUid, grade, subjectId],
   );
 
   const toggleChunkSelection = (chunkId: string) => {
@@ -147,6 +202,7 @@ export function QuizzesView({
   };
 
   const handleGenerateQuiz = async () => {
+    if (isDemoMode) return;
     const chosenChunks = baseInfo.cleanChunks.filter((chunk) =>
       selectedChunkIds.includes(chunk.id),
     );
@@ -165,8 +221,11 @@ export function QuizzesView({
         chosenChunks[0].chapter ||
         subjectTitle;
 
+      const subjectLabels = getSubjectApiLabels(subjectId, effectiveParentUid);
       const generated = await generateQuizApi({
         subjectId,
+        subjectNameRu: subjectLabels.subjectNameRu,
+        subjectNameRo: subjectLabels.subjectNameRo,
         grade,
         uiLang,
         chunks: chosenChunks,
@@ -232,6 +291,11 @@ export function QuizzesView({
     const summary = gradeQuiz(activeQuiz, answers, profileId, uiLang);
     setGradingSummary(summary);
 
+    if (isDemoMode) {
+      setSaveNotice(demoText.quizNotSaved);
+      return;
+    }
+
     const elapsedMinutes = Math.max(1, Math.min(60, Math.round((Date.now() - quizStartMs) / 60000)));
     const now = new Date().toISOString();
     const attemptGrade = activeQuiz.grade ?? grade;
@@ -292,14 +356,13 @@ export function QuizzesView({
         </div>
 
         <div className="flex flex-wrap items-center gap-1 rounded-xl border border-[#E2E6EC] bg-[#F0F2F5] p-1">
-          {subjectAvailability.map(({ definition, cleanCount }) => {
+          {subjectAvailability.map(({ definition, enabled }) => {
             const active = definition.id === subjectId;
-            const enabled = definition.id === 'istorie' || cleanCount > 0;
             return (
               <button
                 key={definition.id}
                 type="button"
-                disabled={!enabled}
+                disabled={!enabled && !active}
                 onClick={() => onSelectSubject(definition.id)}
                 className={`min-h-[36px] rounded-lg px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
                   active
@@ -309,7 +372,7 @@ export function QuizzesView({
                       : 'cursor-not-allowed text-[#9AA4B2]'
                 }`}
               >
-                {getSubjectShortTitle(definition.id, uiLang)}
+                {resolveSubjectShortTitle(definition.id, uiLang, effectiveParentUid)}
               </button>
             );
           })}
@@ -409,7 +472,7 @@ export function QuizzesView({
                   <span>{t.retryBtn}</span>
                 </button>
               </div>
-              {gradingSummary.errorRecords.length > 0 && (
+              {gradingSummary.errorRecords.length > 0 && !isDemoMode && (
                 <p className="mt-3 border-t border-[#E2E6EC] pt-3 text-xs text-[#526071]">
                   {interpolate(t.addedToReview, { count: gradingSummary.errorRecords.length })}
                 </p>
@@ -646,6 +709,12 @@ export function QuizzesView({
               </div>
             )}
 
+            {isDemoMode && (
+              <div className="rounded-xl border border-[#BFD3DF] bg-[#E9F0F4]/60 px-4 py-3 text-xs text-[#173E53]">
+                {demoText.quizGenerateDisabled}
+              </div>
+            )}
+
             <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
               <div className="flex items-center gap-2">
                 <span className="text-xs text-[#6E7C8E]">{t.questionsLabel}</span>
@@ -653,8 +722,9 @@ export function QuizzesView({
                   <button
                     key={count}
                     type="button"
+                    disabled={isDemoMode}
                     onClick={() => setQuestionCount(count)}
-                    className={`min-h-[40px] min-w-[44px] rounded-lg border px-3 text-xs font-semibold tabular-nums transition-colors ${
+                    className={`min-h-[40px] min-w-[44px] rounded-lg border px-3 text-xs font-semibold tabular-nums transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${
                       questionCount === count
                         ? 'border-[#1E4E68] bg-[#E9F0F4] text-[#1E4E68]'
                         : 'border-[#E2E6EC] bg-white text-[#526071] hover:border-[#CBD2DC]'
@@ -667,7 +737,7 @@ export function QuizzesView({
 
               <button
                 type="button"
-                disabled={selectedChunkIds.length === 0 || isGenerating}
+                disabled={isDemoMode || selectedChunkIds.length === 0 || isGenerating}
                 onClick={handleGenerateQuiz}
                 className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl bg-[#1E4E68] px-5 py-2.5 text-sm font-medium text-white transition-colors hover:bg-[#173E53] disabled:cursor-not-allowed disabled:opacity-50 whitespace-nowrap shrink-0"
               >

@@ -24,6 +24,9 @@ interface ParentShellProps {
   onToggleTestMode: () => void;
   onSelectSection: (section: ParentSectionId) => void;
   onExitParent: () => void;
+  isDemoMode?: boolean;
+  onSignInFromDemo?: () => void;
+  onExitDemo?: () => void;
   children: ReactNode;
 }
 
@@ -47,10 +50,14 @@ export function ParentShell({
   onToggleTestMode,
   onSelectSection,
   onExitParent,
+  isDemoMode = false,
+  onSignInFromDemo,
+  onExitDemo,
   children,
 }: ParentShellProps) {
   const navLabels = getParentNavItems(uiLang);
   const c = UI_TEXT[uiLang].common;
+  const demoText = UI_TEXT[uiLang].demo;
 
   return (
     <div className="min-h-screen bg-[#F6F7F9] lg:flex" lang={uiLang}>
@@ -87,6 +94,32 @@ export function ParentShell({
       </aside>
 
       <div className="flex min-w-0 flex-1 flex-col">
+        {isDemoMode && (
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#BFD3DF] bg-[#E9F0F4] px-4 py-2 text-xs text-[#173E53] sm:px-6">
+            <span className="font-medium leading-snug">{demoText.bannerParent}</span>
+            <div className="flex items-center gap-2 shrink-0">
+              {onSignInFromDemo && (
+                <button
+                  type="button"
+                  onClick={onSignInFromDemo}
+                  className="rounded-lg bg-[#1E4E68] px-2.5 py-1 text-xs font-medium text-white hover:bg-[#173E53] whitespace-nowrap"
+                >
+                  {demoText.signInBtn}
+                </button>
+              )}
+              {onExitDemo && (
+                <button
+                  type="button"
+                  onClick={onExitDemo}
+                  className="font-semibold text-[#173E53] hover:underline whitespace-nowrap"
+                >
+                  {demoText.exitDemo}
+                </button>
+              )}
+            </div>
+          </div>
+        )}
+
         {testMode && (
           <div className="flex items-center justify-between gap-4 border-b border-[#E5C9A8] bg-[#FAF3EA] px-4 py-1.5 text-xs text-[#5C3409] sm:px-6">
             <span className="truncate font-medium">{c.testModeBannerParent}</span>

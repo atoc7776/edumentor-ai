@@ -11,19 +11,30 @@ import { InspectionNote } from '@/src/components/InspectionNote';
 import { recordStudySession } from '@/src/modules/progress';
 import {
   getChunksForOwnerAndSubject,
+  getSubjectApiLabels,
   listSubjects,
   listUniqueTopicsFromChunks,
+  resolveSubjectShortTitle,
+  resolveSubjectTitle,
   retrieveCleanChunksForStudent,
   type TextbookChunkRecord,
 } from '@/src/modules/textbookBase';
 import {
+  DEMO_TEXTBOOKS,
+  getDemoChunksForSubject,
+  getDemoTutorSessions,
+} from '@/src/shared/demoData';
+import {
   UI_TEXT,
   formatGradeLabel,
-  getSubjectShortTitle,
-  getSubjectTitle,
   interpolate,
 } from '@/src/shared/i18n';
-import type { GradeLevel, SubjectId, UiLanguage } from '@/src/shared/types';
+import {
+  BASE_SUBJECT_IDS,
+  type GradeLevel,
+  type SubjectId,
+  type UiLanguage,
+} from '@/src/shared/types';
 import { askTutorApi } from '../api';
 import { listTutorSessions, saveTutorSessions } from '../service';
 import type { TutorMessage, TutorSession } from '../types';
@@ -35,7 +46,9 @@ interface TutorWorkspaceProps {
   parentUid: string | null;
   syncCloud: boolean;
   subjectId: SubjectId;
+  activeSubjectIds?: SubjectId[];
   testMode: boolean;
+  isDemoMode?: boolean;
   onSelectSubject: (subjectId: SubjectId) => void;
   onGoToSubjects: () => void;
   onStartQuizFromChunks: (subjectId: SubjectId, chunks: TextbookChunkRecord[], topicTitle: string) => void;
@@ -55,21 +68,32 @@ export function TutorWorkspace({
   parentUid,
   syncCloud,
   subjectId,
+  activeSubjectIds,
   testMode,
+  isDemoMode = false,
   onSelectSubject,
   onGoToSubjects,
   onStartQuizFromChunks,
 }: TutorWorkspaceProps) {
   const t = UI_TEXT[uiLang].tutor;
+  const demoText = UI_TEXT[uiLang].demo;
   const gradeLabel = formatGradeLabel(grade, uiLang);
-  const subjectTitle = getSubjectTitle(subjectId, uiLang);
-  const subjectShort = getSubjectShortTitle(subjectId, uiLang);
-  const allSubjects = listSubjects();
+  const effectiveParentUid = isDemoMode ? null : parentUid;
+  const subjectTitle = resolveSubjectTitle(subjectId, uiLang, effectiveParentUid);
+  const subjectShort = resolveSubjectShortTitle(subjectId, uiLang, effectiveParentUid);
+  const allSubjects = useMemo(() => listSubjects(effectiveParentUid), [effectiveParentUid]);
 
-  const baseInfo = useMemo(
-    () => getChunksForOwnerAndSubject(parentUid, subjectId, grade),
-    [parentUid, subjectId, grade],
-  );
+  const baseInfo = useMemo(() => {
+    if (isDemoMode) {
+      const book = DEMO_TEXTBOOKS.find((b) => b.subjectId === subjectId) ?? null;
+      return {
+        cleanChunks: getDemoChunksForSubject(subjectId),
+        excludedCount: 0,
+        textbookTitle: book?.title ?? null,
+      };
+    }
+    return getChunksForOwnerAndSubject(parentUid, subjectId, grade);
+  }, [isDemoMode, parentUid, subjectId, grade]);
   const topics = useMemo(
     () => listUniqueTopicsFromChunks(baseInfo.cleanChunks),
     [baseInfo.cleanChunks],
@@ -80,32 +104,62 @@ export function TutorWorkspace({
   const [isAsking, setIsAsking] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [sessions, setSessions] = useState<TutorSession[]>(() =>
-    listTutorSessions(profileId).filter((item) => item.subjectId === subjectId),
+    isDemoMode
+      ? getDemoTutorSessions(subjectId, uiLang)
+      : listTutorSessions(profileId).filter((item) => item.subjectId === subjectId),
   );
   const [activeSessionId, setActiveSessionId] = useState<string | null>(null);
   const [lastMatchedChunks, setLastMatchedChunks] = useState<TextbookChunkRecord[]>([]);
   const [lastTopicTitle, setLastTopicTitle] = useState('');
 
   useEffect(() => {
-    const scoped = listTutorSessions(profileId)
-      .filter((item) => item.subjectId === subjectId)
-      .sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime());
+    const scoped = isDemoMode
+      ? getDemoTutorSessions(subjectId, uiLang)
+      : listTutorSessions(profileId)
+          .filter((item) => item.subjectId === subjectId)
+          .sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime());
     setSessions(scoped);
     setActiveSessionId(scoped[0]?.id ?? null);
     setSelectedTopic('');
     setErrorMessage(null);
     setLastMatchedChunks([]);
-  }, [profileId, subjectId]);
+  }, [isDemoMode, profileId, subjectId, uiLang]);
 
   const activeSession = sessions.find((s) => s.id === activeSessionId) ?? null;
 
+  const allowedSubjectSet = useMemo(
+    () =>
+      new Set<SubjectId>(
+        isDemoMode
+          ? BASE_SUBJECT_IDS
+          : activeSubjectIds && activeSubjectIds.length > 0
+            ? activeSubjectIds
+            : BASE_SUBJECT_IDS,
+      ),
+    [isDemoMode, activeSubjectIds],
+  );
+
   const subjectAvailability = useMemo(
     () =>
-      allSubjects.map((item) => ({
-        definition: item,
-        cleanCount: getChunksForOwnerAndSubject(parentUid, item.id, grade).cleanChunks.length,
-      })),
-    [allSubjects, parentUid, grade],
+      allSubjects
+        .map((item) => {
+          const cleanCount = isDemoMode
+            ? getDemoChunksForSubject(item.id).length
+            : getChunksForOwnerAndSubject(parentUid, item.id, grade).cleanChunks.length;
+          return {
+            definition: item,
+            cleanCount,
+            enabled: isDemoMode
+              ? (BASE_SUBJECT_IDS as readonly SubjectId[]).includes(item.id)
+              : allowedSubjectSet.has(item.id) || cleanCount > 0,
+          };
+        })
+        .filter((entry) =>
+          isDemoMode
+            ? (BASE_SUBJECT_IDS as readonly SubjectId[]).includes(entry.definition.id)
+            : entry.enabled || entry.definition.id === subjectId,
+        ),
+    [allSubjects, allowedSubjectSet, isDemoMode, parentUid, grade, subjectId],
   );
 
   const persistSessionUpdate = (nextSession: TutorSession) => {
@@ -130,6 +184,7 @@ export function TutorWorkspace({
 
   const handleAsk = async (event: FormEvent) => {
     event.preventDefault();
+    if (isDemoMode) return;
     const trimmed = question.trim();
     if (trimmed.length < 2 || isAsking) return;
 
@@ -174,8 +229,11 @@ export function TutorWorkspace({
         };
       } else {
         const matchedChunks = retrieval.matchedHits.map((hit) => hit.chunk);
+        const subjectLabels = getSubjectApiLabels(subjectId, effectiveParentUid);
         const apiReply = await askTutorApi({
           subjectId,
+          subjectNameRu: subjectLabels.subjectNameRu,
+          subjectNameRo: subjectLabels.subjectNameRo,
           grade,
           uiLang,
           question: trimmed,
@@ -286,14 +344,13 @@ export function TutorWorkspace({
         </div>
 
         <div className="flex flex-wrap items-center gap-1 rounded-xl border border-[#E2E6EC] bg-[#F0F2F5] p-1">
-          {subjectAvailability.map(({ definition, cleanCount }) => {
+          {subjectAvailability.map(({ definition, enabled }) => {
             const active = definition.id === subjectId;
-            const enabled = definition.id === 'istorie' || cleanCount > 0;
             return (
               <button
                 key={definition.id}
                 type="button"
-                disabled={!enabled}
+                disabled={!enabled && !active}
                 onClick={() => onSelectSubject(definition.id)}
                 className={`min-h-[36px] rounded-lg px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
                   active
@@ -303,7 +360,7 @@ export function TutorWorkspace({
                       : 'cursor-not-allowed text-[#9AA4B2]'
                 }`}
               >
-                {getSubjectShortTitle(definition.id, uiLang)}
+                {resolveSubjectShortTitle(definition.id, uiLang, effectiveParentUid)}
               </button>
             );
           })}
@@ -360,7 +417,7 @@ export function TutorWorkspace({
                   )}
                 </div>
 
-                {activeSession && (
+                {activeSession && !isDemoMode && (
                   <button
                     type="button"
                     onClick={handleNewConversation}
@@ -472,6 +529,12 @@ export function TutorWorkspace({
                 </div>
               )}
 
+              {isDemoMode && (
+                <div className="border-t border-[#BFD3DF] bg-[#E9F0F4]/60 px-5 py-2.5 text-xs text-[#173E53]">
+                  {demoText.tutorDisabledHint}
+                </div>
+              )}
+
               <form
                 onSubmit={handleAsk}
                 className="flex flex-col gap-2.5 border-t border-[#E2E6EC] p-4 sm:flex-row"
@@ -485,15 +548,23 @@ export function TutorWorkspace({
                   value={question}
                   onChange={(e) => setQuestion(e.target.value)}
                   maxLength={600}
-                  disabled={isAsking}
+                  disabled={isAsking || isDemoMode}
                   placeholder={
-                    subjectId === 'limba_romana' ? t.placeholderRomana : t.placeholderIstorie
+                    isDemoMode
+                      ? demoText.readOnlyNotice
+                      : subjectId === 'limba_romana'
+                        ? t.placeholderRomana
+                        : subjectId === 'istorie'
+                          ? t.placeholderIstorie
+                          : uiLang === 'ru'
+                            ? `Задайте вопрос по предмету «${subjectShort}»...`
+                            : `Pune o întrebare la materia „${subjectShort}”...`
                   }
-                  className="min-h-[44px] flex-1 rounded-xl border border-[#E2E6EC] bg-[#FAFBFC] px-4 py-2.5 text-sm text-[#141923] placeholder:text-[#8A94A3] outline-none focus:border-[#1E4E68]"
+                  className="min-h-[44px] flex-1 rounded-xl border border-[#E2E6EC] bg-[#FAFBFC] px-4 py-2.5 text-sm text-[#141923] placeholder:text-[#8A94A3] outline-none focus:border-[#1E4E68] disabled:cursor-not-allowed disabled:opacity-60"
                 />
                 <button
                   type="submit"
-                  disabled={isAsking || question.trim().length < 2}
+                  disabled={isAsking || isDemoMode || question.trim().length < 2}
                   className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl bg-[#1E4E68] px-5 py-2.5 text-sm font-medium text-white transition-colors hover:bg-[#173E53] disabled:cursor-not-allowed disabled:opacity-50 whitespace-nowrap shrink-0"
                 >
                   <Send className="h-4 w-4" aria-hidden="true" />

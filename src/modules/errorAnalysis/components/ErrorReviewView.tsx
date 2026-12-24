@@ -3,6 +3,7 @@ import { Check, RotateCcw } from 'lucide-react';
 import { EmptyState } from '@/src/components/EmptyState';
 import { InspectionNote } from '@/src/components/InspectionNote';
 import { markErrorResolved } from '@/src/modules/progress';
+import { DEMO_ERROR_RECORDS } from '@/src/shared/demoData';
 import {
   UI_TEXT,
   formatGradeLabel,
@@ -21,6 +22,7 @@ interface ErrorReviewViewProps {
   parentUid: string | null;
   syncCloud: boolean;
   testMode: boolean;
+  isDemoMode?: boolean;
 }
 
 export function ErrorReviewView({
@@ -30,18 +32,23 @@ export function ErrorReviewView({
   parentUid,
   syncCloud,
   testMode,
+  isDemoMode = false,
 }: ErrorReviewViewProps) {
   const t = UI_TEXT[uiLang].errors;
+  const demoText = UI_TEXT[uiLang].demo;
   const gradeLabel = formatGradeLabel(grade, uiLang);
-  const [errors, setErrors] = useState<ErrorRecord[]>(() => listErrorRecords(profileId));
+  const [errors, setErrors] = useState<ErrorRecord[]>(() =>
+    isDemoMode ? DEMO_ERROR_RECORDS : listErrorRecords(profileId),
+  );
 
   useEffect(() => {
-    setErrors(listErrorRecords(profileId));
-  }, [profileId]);
+    setErrors(isDemoMode ? DEMO_ERROR_RECORDS : listErrorRecords(profileId));
+  }, [isDemoMode, profileId]);
 
   const unresolved = errors.filter((item) => !item.resolved);
 
   const handleResolve = async (record: ErrorRecord) => {
+    if (isDemoMode) return;
     await markErrorResolved(record, true, { parentUid, syncCloud }).catch(() => {});
     setErrors(listErrorRecords(profileId));
   };
@@ -91,8 +98,10 @@ export function ErrorReviewView({
                   </div>
                   <button
                     type="button"
+                    disabled={isDemoMode}
+                    title={isDemoMode ? demoText.errorResolveDisabled : undefined}
                     onClick={() => handleResolve(record)}
-                    className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-[#E2E6EC] bg-[#F6F7F9] px-3 py-1.5 text-xs font-medium text-[#141923] transition-colors hover:bg-[#E9F0F4] whitespace-nowrap shrink-0"
+                    className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-[#E2E6EC] bg-[#F6F7F9] px-3 py-1.5 text-xs font-medium text-[#141923] transition-colors hover:bg-[#E9F0F4] disabled:cursor-not-allowed disabled:opacity-50 whitespace-nowrap shrink-0"
                   >
                     <Check className="h-3.5 w-3.5 text-[#1E6B4F]" aria-hidden="true" />
                     <span>{t.markReviewed}</span>

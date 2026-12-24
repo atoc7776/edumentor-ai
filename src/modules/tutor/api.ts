@@ -38,6 +38,8 @@ function mapTutorHttpError(status: number, lang: UiLanguage, serverMessage?: str
 
 export async function askTutorApi(params: {
   subjectId: SubjectId;
+  subjectNameRu?: string;
+  subjectNameRo?: string;
   grade: GradeLevel;
   uiLang: UiLanguage;
   question: string;
@@ -64,6 +66,9 @@ export async function askTutorApi(params: {
       signal: controller.signal,
       body: JSON.stringify({
         subjectId: params.subjectId,
+        subjectName: params.uiLang === 'ru' ? params.subjectNameRu : params.subjectNameRo,
+        subjectNameRu: params.subjectNameRu,
+        subjectNameRo: params.subjectNameRo,
         grade: params.grade,
         uiLang: params.uiLang,
         question: params.question,

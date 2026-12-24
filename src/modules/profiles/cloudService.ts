@@ -14,18 +14,33 @@ import {
 } from 'firebase/firestore';
 import { OperationType, db, handleFirestoreError } from '@/src/modules/auth';
 import {
+  DEFAULT_ACTIVE_SUBJECT_IDS,
   clampGradeLevel,
   type GradeLevel,
   type PinHashRecord,
+  type SubjectId,
   type UiLanguage,
 } from '@/src/shared/types';
 import {
   BLUEPRINT_LIMITS,
   isValidFirestoreId,
   isValidHexString,
+  isValidSubjectId,
   sanitizeDisplayName,
 } from '@/src/shared/validation';
 import { MAX_STUDENT_PROFILES, type StudentProfile } from './types';
+
+function normalizeCloudSubjectIds(raw: unknown): SubjectId[] {
+  if (!Array.isArray(raw)) return [...DEFAULT_ACTIVE_SUBJECT_IDS];
+  const unique: SubjectId[] = [];
+  for (const item of raw) {
+    if (isValidSubjectId(item) && !unique.includes(item)) {
+      unique.push(item);
+      if (unique.length >= BLUEPRINT_LIMITS.activeSubjectsMax) break;
+    }
+  }
+  return unique.length > 0 ? unique : [...DEFAULT_ACTIVE_SUBJECT_IDS];
+}
 
 function timestampToIso(value: unknown): string | null {
   if (typeof value === 'string') return value;
@@ -70,9 +85,11 @@ export async function fetchCloudStudentProfiles(parentUid: string): Promise<Stud
         typeof data.pinHashHex === 'string';
       return {
         id: docSnap.id,
+        ownerUid: parentUid,
         displayName: String(data.displayName ?? ''),
         grade: clampGradeLevel(data.grade, 6),
         language: data.language === 'ru' ? 'ru' : 'ro',
+        activeSubjectIds: normalizeCloudSubjectIds(data.activeSubjectIds),
         pinHash: hasPin
           ? {
               algorithm: 'SHA-256',
@@ -108,6 +125,7 @@ export async function createCloudStudentProfile(
       displayName: safeName,
       grade: clampGradeLevel(profile.grade, 6),
       language: profile.language === 'ru' ? 'ru' : 'ro',
+      activeSubjectIds: normalizeCloudSubjectIds(profile.activeSubjectIds),
       ...(validPin
         ? {
             pinAlgorithm: 'SHA-256',
@@ -177,6 +195,25 @@ export async function updateCloudStudentLanguage(
   try {
     await updateDoc(ref, {
       language: language === 'ru' ? 'ru' : 'ro',
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function updateCloudStudentSubjects(
+  parentUid: string,
+  studentId: string,
+  subjectIds: SubjectId[],
+): Promise<void> {
+  if (!db || !isValidFirestoreId(parentUid) || !isValidFirestoreId(studentId)) return;
+  const path = `parents/${parentUid}/students/${studentId}`;
+  const ref = doc(db, 'parents', parentUid, 'students', studentId);
+
+  try {
+    await updateDoc(ref, {
+      activeSubjectIds: normalizeCloudSubjectIds(subjectIds),
       updatedAt: serverTimestamp(),
     });
   } catch (error) {

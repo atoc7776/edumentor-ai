@@ -15,7 +15,7 @@ import {
 import { OperationType, db, handleFirestoreError } from '@/src/modules/auth';
 import { STORAGE_KEYS, readStorage, writeStorage } from '@/src/shared/storage';
 import { clampGradeLevel, type GradeLevel, type SubjectId } from '@/src/shared/types';
-import { BLUEPRINT_LIMITS, isValidFirestoreId } from '@/src/shared/validation';
+import { BLUEPRINT_LIMITS, isValidFirestoreId, isValidSubjectId } from '@/src/shared/validation';
 import { countWords } from './chunker';
 import type {
   ChunkDraft,
@@ -102,7 +102,7 @@ export async function fetchCloudTextbooks(parentUid: string): Promise<TextbookRe
       return {
         id: docSnap.id,
         parentUid: String(data.parentUid ?? parentUid),
-        subjectId: data.subjectId === 'limba_romana' ? 'limba_romana' : 'istorie',
+        subjectId: isValidSubjectId(data.subjectId) ? data.subjectId : 'istorie',
         title: String(data.title ?? ''),
         authors: String(data.authors ?? ''),
         publisher: String(data.publisher ?? ''),

@@ -1,23 +1,34 @@
 import { ArrowRight, BookOpen, Clock3 } from 'lucide-react';
 import { InspectionNote } from '@/src/components/InspectionNote';
+import { getDemoChunksForSubject } from '@/src/shared/demoData';
 import {
   UI_TEXT,
   formatGradeLabel,
-  getSubjectDescription,
-  getSubjectTitle,
   interpolate,
 } from '@/src/shared/i18n';
-import type { GradeLevel, SubjectId, UiLanguage } from '@/src/shared/types';
+import {
+  BASE_SUBJECT_IDS,
+  type GradeLevel,
+  type SubjectId,
+  type UiLanguage,
+} from '@/src/shared/types';
 import { getChunksForOwnerAndSubject } from '../rag';
-import { getTextbookCounts, listSubjects } from '../service';
+import {
+  getTextbookCounts,
+  listSubjects,
+  resolveSubjectDescription,
+  resolveSubjectTitle,
+} from '../service';
 
 interface SubjectListProps {
   parentUid: string | null;
   grade: GradeLevel;
   uiLang: UiLanguage;
   selectedSubjectId: SubjectId;
+  activeSubjectIds?: SubjectId[];
   onOpenSubject: (subjectId: SubjectId) => void;
   testMode: boolean;
+  isDemoMode?: boolean;
 }
 
 export function SubjectList({
@@ -25,13 +36,38 @@ export function SubjectList({
   grade,
   uiLang,
   selectedSubjectId,
+  activeSubjectIds,
   onOpenSubject,
   testMode,
+  isDemoMode = false,
 }: SubjectListProps) {
-  const subjects = listSubjects();
+  const allSubjects = listSubjects(isDemoMode ? null : parentUid);
   const t = UI_TEXT[uiLang].subjects;
   const c = UI_TEXT[uiLang].common;
   const gradeLabel = formatGradeLabel(grade, uiLang);
+  const allowedSet = new Set<SubjectId>(
+    isDemoMode
+      ? BASE_SUBJECT_IDS
+      : activeSubjectIds && activeSubjectIds.length > 0
+        ? activeSubjectIds
+        : BASE_SUBJECT_IDS,
+  );
+
+  const visibleSubjects = allSubjects
+    .map((subject) => {
+      const demoChunks = isDemoMode ? getDemoChunksForSubject(subject.id) : null;
+      const chunkInfo = demoChunks
+        ? { cleanChunks: demoChunks, excludedCount: 0, textbookTitle: null }
+        : getChunksForOwnerAndSubject(parentUid, subject.id, grade);
+      const isAllowed = allowedSet.has(subject.id);
+      const hasChunks = chunkInfo.cleanChunks.length > 0;
+      return { subject, chunkInfo, isAllowed, hasChunks };
+    })
+    .filter((entry) =>
+      isDemoMode
+        ? (BASE_SUBJECT_IDS as readonly SubjectId[]).includes(entry.subject.id)
+        : entry.isAllowed || entry.hasChunks,
+    );
 
   return (
     <section className="space-y-6">
@@ -49,16 +85,21 @@ export function SubjectList({
 
       <InspectionNote enabled={testMode} title={uiLang === 'ru' ? 'Модуль textbookBase' : 'Modulul textbookBase'}>
         {uiLang === 'ru'
-          ? `Карточки показывают число чистых фрагментов для класса «${gradeLabel}» (needsReview != true и без битых символов). Предмет «Limba și literatura română» автоматически открывается, как только загружен хотя бы один чистый фрагмент.`
-          : `Cardurile arată numărul real de fragmente curate pentru ${gradeLabel} (needsReview != true și fără simboluri defecte). Materia „Limba și literatura română” se deschide automat când există cel puțin un fragment curat.`}
+          ? `Карточки показывают активные предметы ученика и число чистых фрагментов для класса «${gradeLabel}» (needsReview != true и без битых символов). Показано предметов: ${visibleSubjects.length}.`
+          : `Cardurile arată materiile active ale elevului și numărul real de fragmente curate pentru ${gradeLabel} (needsReview != true și fără simboluri defecte). Materii afișate: ${visibleSubjects.length}.`}
       </InspectionNote>
 
-      <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-        {subjects.map((subject) => {
-          const chunkInfo = getChunksForOwnerAndSubject(parentUid, subject.id, grade);
-          const isActive = subject.status === 'active' || chunkInfo.cleanChunks.length > 0;
+      <div
+        className={`grid grid-cols-1 gap-4 md:grid-cols-2 ${
+          visibleSubjects.length > 2 ? 'lg:grid-cols-3' : ''
+        }`}
+      >
+        {visibleSubjects.map(({ subject, chunkInfo, isAllowed, hasChunks }) => {
+          const isActive = isAllowed || hasChunks;
           const isSelected = subject.id === selectedSubjectId && isActive;
-          const counts = getTextbookCounts(subject.id);
+          const counts = isDemoMode
+            ? { unitsCount: 0, lessonsCount: 0 }
+            : getTextbookCounts(subject.id);
 
           return (
             <div
@@ -95,10 +136,10 @@ export function SubjectList({
 
                 <div className="space-y-1.5">
                   <h2 className="font-editorial text-xl font-semibold text-[#141923]">
-                    {getSubjectTitle(subject.id, uiLang)}
+                    {resolveSubjectTitle(subject.id, uiLang, isDemoMode ? null : parentUid)}
                   </h2>
                   <p className="text-sm leading-relaxed text-[#526071]">
-                    {getSubjectDescription(subject.id, grade, uiLang)}
+                    {resolveSubjectDescription(subject.id, grade, uiLang, isDemoMode ? null : parentUid)}
                   </p>
                 </div>
 

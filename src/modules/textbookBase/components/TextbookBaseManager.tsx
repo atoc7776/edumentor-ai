@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { BookOpen, Clock3, FileUp, RefreshCw } from 'lucide-react';
+import { BookOpen, Clock3, FileUp, Lock, Plus, RefreshCw } from 'lucide-react';
 import { isFirebaseConfigured, type ParentAuthUser } from '@/src/modules/auth';
+import { DEMO_CHUNKS, DEMO_TEXTBOOKS } from '@/src/shared/demoData';
 import {
   UI_TEXT,
   formatGradeLabel,
-  getSubjectTitle,
   interpolate,
 } from '@/src/shared/i18n';
 import {
@@ -28,7 +28,11 @@ import {
   updateTextbookChunk,
   updateTextbookChunksBatch,
 } from '../repository';
-import { listSubjects } from '../service';
+import {
+  addCustomSubject,
+  listSubjects,
+  resolveSubjectTitle,
+} from '../service';
 import type {
   ChunkDraft,
   TextbookChunkRecord,
@@ -43,6 +47,9 @@ interface TextbookBaseManagerProps {
   parentUser: ParentAuthUser | null;
   defaultGrade?: GradeLevel;
   uiLang: UiLanguage;
+  isDemoMode?: boolean;
+  onOpenParentAuth?: () => void;
+  onSubjectsChanged?: () => void;
 }
 
 type ManagerTab = 'import' | 'chunks' | 'metadata';
@@ -51,23 +58,44 @@ export function TextbookBaseManager({
   parentUser,
   defaultGrade = 6,
   uiLang,
+  isDemoMode = false,
+  onOpenParentAuth,
+  onSubjectsChanged,
 }: TextbookBaseManagerProps) {
   const t = UI_TEXT[uiLang].textbookManager;
-  const subjects = listSubjects();
+  const sText = UI_TEXT[uiLang].settings;
+  const demoText = UI_TEXT[uiLang].demo;
+  const ownerUid = parentUser?.uid ?? null;
+  const [localSubjectsTick, setLocalSubjectsTick] = useState(0);
+  const [showAddSubject, setShowAddSubject] = useState(false);
+  const [customRu, setCustomRu] = useState('');
+  const [customRo, setCustomRo] = useState('');
+  void localSubjectsTick;
+  const subjects = isDemoMode
+    ? listSubjects(null).filter((s) => s.id === 'istorie' || s.id === 'limba_romana')
+    : listSubjects(ownerUid);
   const cardInputRefs = useRef<Partial<Record<SubjectId, HTMLInputElement | null>>>({});
-
-  const ownerUid = parentUser?.uid ?? 'local';
-  const canSyncCloud = Boolean(isFirebaseConfigured && parentUser?.emailVerified);
+  const canSyncCloud = Boolean(!isDemoMode && isFirebaseConfigured && parentUser?.emailVerified);
 
   const [textbooks, setTextbooks] = useState<TextbookRecord[]>(() =>
-    listLocalTextbooks().filter((item) => item.parentUid === ownerUid),
+    isDemoMode
+      ? DEMO_TEXTBOOKS
+      : ownerUid
+        ? listLocalTextbooks().filter((item) => item.parentUid === ownerUid)
+        : [],
   );
   const [chunks, setChunks] = useState<TextbookChunkRecord[]>(() =>
-    listLocalTextbookChunks().filter((item) => item.parentUid === ownerUid),
+    isDemoMode
+      ? DEMO_CHUNKS
+      : ownerUid
+        ? listLocalTextbookChunks().filter((item) => item.parentUid === ownerUid)
+        : [],
   );
-  const [selectedGrade, setSelectedGrade] = useState<GradeLevel>(clampGradeLevel(defaultGrade, 6));
+  const [selectedGrade, setSelectedGrade] = useState<GradeLevel>(
+    isDemoMode ? 6 : clampGradeLevel(defaultGrade, 6),
+  );
   const [selectedSubjectId, setSelectedSubjectId] = useState<SubjectId>('istorie');
-  const [tab, setTab] = useState<ManagerTab>('import');
+  const [tab, setTab] = useState<ManagerTab>(isDemoMode ? 'chunks' : 'import');
   const [incomingPdf, setIncomingPdf] = useState<{ subjectId: SubjectId; file: File } | null>(null);
   const [dragSubjectId, setDragSubjectId] = useState<SubjectId | null>(null);
   const [busy, setBusy] = useState(false);
@@ -75,9 +103,19 @@ export function TextbookBaseManager({
   const [error, setError] = useState<string | null>(null);
 
   const reloadOwnerCache = useCallback(() => {
+    if (isDemoMode) {
+      setTextbooks(DEMO_TEXTBOOKS);
+      setChunks(DEMO_CHUNKS);
+      return;
+    }
+    if (!ownerUid) {
+      setTextbooks([]);
+      setChunks([]);
+      return;
+    }
     setTextbooks(listLocalTextbooks().filter((item) => item.parentUid === ownerUid));
     setChunks(listLocalTextbookChunks().filter((item) => item.parentUid === ownerUid));
-  }, [ownerUid]);
+  }, [isDemoMode, ownerUid]);
 
   useEffect(() => {
     reloadOwnerCache();
@@ -140,8 +178,29 @@ export function TextbookBaseManager({
     }
   }, [canSyncCloud, syncFromCloud]);
 
+  const handleQuickAddSubject = (event: React.FormEvent) => {
+    event.preventDefault();
+    if (isDemoMode || !parentUser) return;
+    const ru = customRu.trim();
+    const ro = customRo.trim();
+    if (!ru && !ro) return;
+    const created = addCustomSubject(parentUser.uid, { titleRu: ru, titleRo: ro });
+    if (!created) return;
+    setCustomRu('');
+    setCustomRo('');
+    setShowAddSubject(false);
+    setLocalSubjectsTick((v) => v + 1);
+    setSelectedSubjectId(created.id);
+    onSubjectsChanged?.();
+    setFeedback(
+      interpolate(sText.customSubjectAdded, {
+        name: uiLang === 'ro' ? created.titleRo : created.titleRu,
+      }),
+    );
+  };
+
   const handleCardPdfPick = (subjectId: SubjectId, file: File | null) => {
-    if (!file) return;
+    if (isDemoMode || !parentUser || !file) return;
     if (!file.name.toLowerCase().endsWith('.pdf') && file.type !== 'application/pdf') {
       setError(uiLang === 'ru' ? 'Выберите файл формата .pdf.' : 'Selectează un fișier .pdf.');
       return;
@@ -154,6 +213,7 @@ export function TextbookBaseManager({
   };
 
   const handleSaveMetadata = async (input: TextbookMetadataInput) => {
+    if (isDemoMode || !parentUser) return;
     setBusy(true);
     setError(null);
     setFeedback(null);
@@ -198,6 +258,7 @@ export function TextbookBaseManager({
     drafts: ChunkDraft[],
     quickTextbookMeta?: { title: string; year: number },
   ) => {
+    if (isDemoMode || !parentUser) return;
     setBusy(true);
     setError(null);
     setFeedback(null);
@@ -267,6 +328,7 @@ export function TextbookBaseManager({
     chunk: TextbookChunkRecord,
     patch: { chapter: string; topic: string; page: number; text: string; needsReview?: boolean },
   ) => {
+    if (isDemoMode || !parentUser) return;
     setBusy(true);
     setError(null);
     setFeedback(null);
@@ -302,7 +364,7 @@ export function TextbookBaseManager({
       patch: { text: string; needsReview: boolean };
     }>,
   ) => {
-    if (updates.length === 0) return;
+    if (isDemoMode || !parentUser || updates.length === 0) return;
     setBusy(true);
     setError(null);
     setFeedback(null);
@@ -333,6 +395,7 @@ export function TextbookBaseManager({
   };
 
   const handleDeleteChunk = async (chunkId: string) => {
+    if (isDemoMode || !parentUser) return;
     setBusy(true);
     setError(null);
     setFeedback(null);
@@ -363,7 +426,7 @@ export function TextbookBaseManager({
   };
 
   const handleDeleteChunksBatch = async (chunkIds: string[]) => {
-    if (chunkIds.length === 0) return;
+    if (isDemoMode || !parentUser || chunkIds.length === 0) return;
     setBusy(true);
     setError(null);
     setFeedback(null);
@@ -395,10 +458,31 @@ export function TextbookBaseManager({
 
   return (
     <div className="space-y-6" lang={uiLang}>
+      {isDemoMode && (
+        <div className="flex flex-col gap-3 rounded-2xl border border-[#BFD3DF] bg-[#E9F0F4] px-5 py-4 sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex items-start gap-2.5 text-sm text-[#173E53]">
+            <Lock className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+            <div className="space-y-0.5">
+              <p className="font-semibold">{demoText.pdfBlockedTitle}</p>
+              <p className="text-xs leading-relaxed opacity-90">{demoText.pdfBlockedDesc}</p>
+            </div>
+          </div>
+          {onOpenParentAuth && (
+            <button
+              type="button"
+              onClick={onOpenParentAuth}
+              className="inline-flex min-h-[40px] items-center justify-center rounded-xl bg-[#1E4E68] px-4 text-xs font-medium text-white hover:bg-[#173E53] whitespace-nowrap shrink-0"
+            >
+              {demoText.signInBtn}
+            </button>
+          )}
+        </div>
+      )}
+
       {/* Режим хранения, фильтр класса и синхронизация */}
       <div className="flex flex-col gap-3 rounded-2xl border border-[#E2E6EC] bg-white px-5 py-4 sm:flex-row sm:items-center sm:justify-between">
         <p className="text-xs leading-relaxed text-[#526071]">
-          {canSyncCloud ? t.storageCloud : t.storageLocal}
+          {isDemoMode ? demoText.readOnlyNotice : canSyncCloud ? t.storageCloud : t.storageLocal}
         </p>
         <div className="flex flex-wrap items-center gap-2 shrink-0">
           <label htmlFor="tb-grade-filter" className="text-xs font-medium text-[#526071]">
@@ -416,6 +500,16 @@ export function TextbookBaseManager({
               </option>
             ))}
           </select>
+          {!isDemoMode && parentUser && (
+            <button
+              type="button"
+              onClick={() => setShowAddSubject((prev) => !prev)}
+              className="inline-flex min-h-[38px] items-center justify-center gap-1.5 rounded-lg border border-[#1E4E68]/30 bg-[#E9F0F4] px-3 text-xs font-medium text-[#173E53] hover:bg-[#DCE7EE] whitespace-nowrap shrink-0"
+            >
+              <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>{sText.customSubjectAddBtn}</span>
+            </button>
+          )}
           {canSyncCloud && (
             <button
               type="button"
@@ -430,8 +524,40 @@ export function TextbookBaseManager({
         </div>
       </div>
 
+      {showAddSubject && !isDemoMode && parentUser && (
+        <form
+          onSubmit={handleQuickAddSubject}
+          className="grid grid-cols-1 gap-2.5 rounded-2xl border border-[#BFD3DF] bg-[#F6F9FB] p-4 sm:grid-cols-[1fr_1fr_auto]"
+        >
+          <input
+            type="text"
+            value={customRu}
+            maxLength={100}
+            onChange={(e) => setCustomRu(e.target.value)}
+            placeholder={sText.customSubjectRuPlaceholder}
+            className="min-h-[40px] rounded-xl border border-[#CBD2DC] bg-white px-3.5 text-sm text-[#141923] placeholder:text-[#6E7C8E]"
+          />
+          <input
+            type="text"
+            value={customRo}
+            maxLength={100}
+            onChange={(e) => setCustomRo(e.target.value)}
+            placeholder={sText.customSubjectRoPlaceholder}
+            className="min-h-[40px] rounded-xl border border-[#CBD2DC] bg-white px-3.5 text-sm text-[#141923] placeholder:text-[#6E7C8E]"
+          />
+          <button
+            type="submit"
+            disabled={!customRu.trim() && !customRo.trim()}
+            className="inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-xl bg-[#1E4E68] px-4 text-xs font-medium text-white hover:bg-[#173E53] disabled:opacity-45 whitespace-nowrap shrink-0"
+          >
+            <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>{sText.customSubjectAddBtn}</span>
+          </button>
+        </form>
+      )}
+
       {/* Карточки учебников для выбранного класса (5–12) */}
-      <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
         {subjects.map((subject) => {
           const book =
             textbooks.find(
@@ -448,14 +574,17 @@ export function TextbookBaseManager({
             <div
               key={subject.id}
               onDragEnter={(event) => {
+                if (isDemoMode) return;
                 event.preventDefault();
                 setDragSubjectId(subject.id);
               }}
               onDragOver={(event) => {
+                if (isDemoMode) return;
                 event.preventDefault();
                 if (dragSubjectId !== subject.id) setDragSubjectId(subject.id);
               }}
               onDragLeave={(event) => {
+                if (isDemoMode) return;
                 event.preventDefault();
                 if (event.currentTarget.contains(event.relatedTarget as Node)) return;
                 setDragSubjectId(null);
@@ -463,6 +592,7 @@ export function TextbookBaseManager({
               onDrop={(event) => {
                 event.preventDefault();
                 setDragSubjectId(null);
+                if (isDemoMode) return;
                 const dropped = event.dataTransfer.files?.[0] ?? null;
                 handleCardPdfPick(subject.id, dropped);
               }}
@@ -516,7 +646,7 @@ export function TextbookBaseManager({
 
                 <div className="space-y-1">
                   <h2 className="font-editorial text-lg font-semibold text-[#141923]">
-                    {getSubjectTitle(subject.id, uiLang)} ({formatGradeLabel(selectedGrade, uiLang)})
+                    {resolveSubjectTitle(subject.id, uiLang, ownerUid)} ({formatGradeLabel(selectedGrade, uiLang)})
                   </h2>
                   <p className="text-xs text-[#6E7C8E]">
                     {book ? book.language.toUpperCase() : 'RO / RU'}
@@ -541,8 +671,10 @@ export function TextbookBaseManager({
                 </span>
                 <button
                   type="button"
+                  disabled={isDemoMode}
+                  title={isDemoMode ? demoText.readOnlyNotice : undefined}
                   onClick={() => cardInputRefs.current[subject.id]?.click()}
-                  className="inline-flex min-h-[40px] items-center gap-2 rounded-xl bg-[#1E4E68] px-3.5 py-2 text-xs font-medium text-white transition-colors hover:bg-[#173E53] whitespace-nowrap shrink-0"
+                  className="inline-flex min-h-[40px] items-center gap-2 rounded-xl bg-[#1E4E68] px-3.5 py-2 text-xs font-medium text-white transition-colors hover:bg-[#173E53] disabled:cursor-not-allowed disabled:opacity-45 whitespace-nowrap shrink-0"
                 >
                   <FileUp className="h-3.5 w-3.5" aria-hidden="true" />
                   <span>{t.uploadPdf}</span>
@@ -595,43 +727,81 @@ export function TextbookBaseManager({
         </div>
 
         {tab === 'import' && (
-          <ChunkImportForm
-            subjectTitleRo={selectedSubject.titleRo}
-            textbook={selectedTextbook}
-            textbookLanguage={selectedTextbook?.language ?? 'ro'}
-            uiLang={uiLang}
-            incomingPdfFile={
-              incomingPdf?.subjectId === selectedSubjectId ? incomingPdf.file : null
-            }
-            onIncomingPdfConsumed={() => setIncomingPdf(null)}
-            canSyncCloud={canSyncCloud}
-            busy={busy}
-            onCommitChunks={handleCommitChunks}
-          />
+          isDemoMode ? (
+            <div className="rounded-2xl border border-[#E2E6EC] bg-white p-6 space-y-2">
+              <p className="font-editorial text-lg font-semibold text-[#141923]">
+                {demoText.pdfBlockedTitle}
+              </p>
+              <p className="text-sm leading-relaxed text-[#526071]">{demoText.pdfBlockedDesc}</p>
+            </div>
+          ) : (
+            <ChunkImportForm
+              subjectTitleRo={selectedSubject.titleRo}
+              textbook={selectedTextbook}
+              textbookLanguage={selectedTextbook?.language ?? 'ro'}
+              uiLang={uiLang}
+              incomingPdfFile={
+                incomingPdf?.subjectId === selectedSubjectId ? incomingPdf.file : null
+              }
+              onIncomingPdfConsumed={() => setIncomingPdf(null)}
+              canSyncCloud={canSyncCloud}
+              busy={busy}
+              onCommitChunks={handleCommitChunks}
+            />
+          )
         )}
 
         {tab === 'chunks' && (
-          <TextbookChunksList
-            chunks={selectedChunks}
-            busy={busy}
-            uiLang={uiLang}
-            textbookLanguage={selectedTextbook?.language ?? 'ro'}
-            onUpdateChunk={handleUpdateChunk}
-            onUpdateChunksBatch={handleUpdateChunksBatch}
-            onDeleteChunk={handleDeleteChunk}
-            onDeleteChunksBatch={handleDeleteChunksBatch}
-          />
+          isDemoMode ? (
+            <div className="space-y-3 rounded-2xl border border-[#E2E6EC] bg-white p-6">
+              <p className="text-xs font-medium text-[#6E7C8E]">{demoText.readOnlyNotice}</p>
+              {selectedChunks.length === 0 ? (
+                <p className="text-sm text-[#526071]">{demoText.pdfBlockedDesc}</p>
+              ) : (
+                <ul className="divide-y divide-[#E2E6EC]">
+                  {selectedChunks.map((chunk) => (
+                    <li key={chunk.id} className="space-y-1.5 py-4 first:pt-1 last:pb-1">
+                      <p className="text-xs font-medium text-[#6E7C8E] tabular-nums">
+                        {chunk.chapter} · {chunk.topic} · p. {chunk.page}
+                      </p>
+                      <p className="text-sm leading-relaxed text-[#141923]">{chunk.text}</p>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          ) : (
+            <TextbookChunksList
+              chunks={selectedChunks}
+              busy={busy}
+              uiLang={uiLang}
+              textbookLanguage={selectedTextbook?.language ?? 'ro'}
+              onUpdateChunk={handleUpdateChunk}
+              onUpdateChunksBatch={handleUpdateChunksBatch}
+              onDeleteChunk={handleDeleteChunk}
+              onDeleteChunksBatch={handleDeleteChunksBatch}
+            />
+          )
         )}
 
         {tab === 'metadata' && (
-          <TextbookMetadataForm
-            subjectId={selectedSubject.id}
-            defaultGrade={selectedGrade}
-            uiLang={uiLang}
-            existing={selectedTextbook}
-            busy={busy}
-            onSave={handleSaveMetadata}
-          />
+          isDemoMode ? (
+            <div className="rounded-2xl border border-[#E2E6EC] bg-white p-6 space-y-2">
+              <p className="font-editorial text-lg font-semibold text-[#141923]">
+                {selectedTextbook?.title ?? resolveSubjectTitle(selectedSubject.id, uiLang, ownerUid)}
+              </p>
+              <p className="text-xs text-[#6E7C8E]">{demoText.readOnlyNotice}</p>
+            </div>
+          ) : (
+            <TextbookMetadataForm
+              subjectId={selectedSubject.id}
+              defaultGrade={selectedGrade}
+              uiLang={uiLang}
+              existing={selectedTextbook}
+              busy={busy}
+              onSave={handleSaveMetadata}
+            />
+          )
         )}
       </div>
     </div>

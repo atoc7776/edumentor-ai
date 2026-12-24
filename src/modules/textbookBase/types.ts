@@ -6,11 +6,24 @@ export interface SubjectDefinition {
   titleRo: string;
   shortTitleRo: string;
   titleRu: string;
+  shortTitleRu?: string;
   descriptionRo: string;
   descriptionRu: string;
   status: SubjectStatus;
   statusLabelRo: string;
   statusLabelRu: string;
+  isCustom?: boolean;
+  parentUid?: string;
+}
+
+export interface CustomSubjectRecord {
+  id: SubjectId;
+  parentUid: string;
+  titleRu: string;
+  titleRo: string;
+  shortTitleRu: string;
+  shortTitleRo: string;
+  createdAt: string;
 }
 
 export interface TextbookUnit {

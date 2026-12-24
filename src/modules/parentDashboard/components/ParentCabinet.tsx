@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react';
 import {
   AlertCircle,
   BookOpen,
@@ -6,24 +7,45 @@ import {
   History,
   Lightbulb,
   Repeat2,
+  Upload,
 } from 'lucide-react';
 import { EmptyState } from '@/src/components/EmptyState';
-import type { ParentAuthUser } from '@/src/modules/auth';
-import type { StudentProfile } from '@/src/modules/profiles';
-import { TextbookBaseManager, getChunksForOwnerAndSubject } from '@/src/modules/textbookBase';
+import { isFirebaseConfigured, type ParentAuthUser } from '@/src/modules/auth';
+import {
+  detectLegacyLocalDrafts,
+  discardLegacyLocalDrafts,
+  getProfileActiveSubjectIds,
+  importLegacyDraftsToParent,
+  listProfilesForOwner,
+  type LegacyLocalDraftSummary,
+  type StudentProfile,
+} from '@/src/modules/profiles';
+import {
+  TextbookBaseManager,
+  getChunksForOwnerAndSubject,
+  listSubjects,
+  resolveSubjectDescription,
+  resolveSubjectShortTitle,
+  resolveSubjectTitle,
+} from '@/src/modules/textbookBase';
+import {
+  DEMO_ERROR_RECORDS,
+  DEMO_PROFILE_ID,
+  DEMO_QUIZ_ATTEMPTS,
+  DEMO_STUDY_SESSIONS,
+  getDemoChunksForSubject,
+} from '@/src/shared/demoData';
 import {
   UI_TEXT,
   formatGradeShort,
   getErrorCategoryLabel,
   getParentNavItems,
   getSessionKindLabel,
-  getSubjectDescription,
-  getSubjectShortTitle,
-  getSubjectTitle,
   interpolate,
 } from '@/src/shared/i18n';
 import type { ParentSectionId, UiLanguage } from '@/src/shared/types';
 import { buildParentDashboardSnapshot } from '../service';
+import type { ParentDashboardSnapshot } from '../types';
 import { ParentReviewNotes } from './ParentReviewNotes';
 import { ParentSettings } from './ParentSettings';
 
@@ -44,6 +66,71 @@ interface ParentCabinetProps {
   onSignOutParent: () => Promise<void>;
   onOpenParentAuth: () => void;
   onResetAllData: () => void;
+  isDemoMode?: boolean;
+  onDraftsImported?: () => void;
+  onSubjectsChanged?: () => void;
+}
+
+function buildDemoParentSnapshot(): ParentDashboardSnapshot {
+  const subjects = listSubjects(null)
+    .filter((d) => d.id === 'istorie' || d.id === 'limba_romana')
+    .map((definition) => {
+    const isIstorie = definition.id === 'istorie';
+    return {
+      definition,
+      progress: isIstorie
+        ? {
+            subjectId: definition.id,
+            sessionsCount: DEMO_STUDY_SESSIONS.length,
+            totalMinutes: DEMO_STUDY_SESSIONS.reduce((sum, s) => sum + s.durationMinutes, 0),
+            quizAttemptsCount: DEMO_QUIZ_ATTEMPTS.length,
+            averageAccuracyPercent: 67,
+            unresolvedErrorsCount: DEMO_ERROR_RECORDS.filter((e) => !e.resolved).length,
+          }
+        : {
+            subjectId: definition.id,
+            sessionsCount: 0,
+            totalMinutes: 0,
+            quizAttemptsCount: 0,
+            averageAccuracyPercent: null,
+            unresolvedErrorsCount: 0,
+          },
+      unitsCount: 0,
+      lessonsCount: 0,
+    };
+  });
+
+  return {
+    profileId: DEMO_PROFILE_ID,
+    overall: {
+      sessionsCount: DEMO_STUDY_SESSIONS.length,
+      totalMinutes: DEMO_STUDY_SESSIONS.reduce((sum, s) => sum + s.durationMinutes, 0),
+      quizAttemptsCount: DEMO_QUIZ_ATTEMPTS.length,
+      averageAccuracyPercent: 67,
+      unresolvedErrorsCount: DEMO_ERROR_RECORDS.filter((e) => !e.resolved).length,
+    },
+    subjects,
+    quizAttempts: DEMO_QUIZ_ATTEMPTS,
+    sessionHistory: DEMO_STUDY_SESSIONS,
+    problemTopics: [
+      {
+        subjectId: 'istorie',
+        topicTitle: 'Marile descoperiri geografice',
+        unresolvedErrorsCount: 1,
+      },
+    ],
+    recurringErrors: [
+      {
+        subjectId: 'istorie',
+        topicTitle: 'Marile descoperiri geografice',
+        category: 'chronology',
+        count: 1,
+        unresolvedCount: 1,
+      },
+    ],
+    recentErrors: DEMO_ERROR_RECORDS,
+    recommendations: [],
+  };
 }
 
 export function ParentCabinet({
@@ -63,10 +150,75 @@ export function ParentCabinet({
   onSignOutParent,
   onOpenParentAuth,
   onResetAllData,
+  isDemoMode = false,
+  onDraftsImported,
+  onSubjectsChanged,
 }: ParentCabinetProps) {
   const navMeta = getParentNavItems(uiLang)[section];
   const t = UI_TEXT[uiLang].parent;
   const c = UI_TEXT[uiLang].common;
+  const draftText = UI_TEXT[uiLang].draftImport;
+
+  const [draftSummary, setDraftSummary] = useState<LegacyLocalDraftSummary | null>(() =>
+    !isDemoMode && parentUser ? detectLegacyLocalDrafts() : null,
+  );
+  const [draftDismissed, setDraftDismissed] = useState(false);
+  const [draftBusy, setDraftBusy] = useState(false);
+  const [draftNotice, setDraftNotice] = useState<string | null>(null);
+  const [draftError, setDraftError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (isDemoMode || !parentUser) {
+      setDraftSummary(null);
+      return;
+    }
+    setDraftSummary(detectLegacyLocalDrafts());
+  }, [isDemoMode, parentUser]);
+
+  const canImportDraftCloud = Boolean(
+    isFirebaseConfigured && parentUser?.emailVerified,
+  );
+
+  const handleImportDrafts = async () => {
+    if (!parentUser || isDemoMode || draftBusy) return;
+    if (isFirebaseConfigured && !parentUser.emailVerified) {
+      setDraftError(draftText.verifyFirst);
+      return;
+    }
+    setDraftBusy(true);
+    setDraftError(null);
+    setDraftNotice(null);
+    try {
+      const result = await importLegacyDraftsToParent(parentUser.uid, {
+        syncCloud: canImportDraftCloud,
+      });
+      setDraftSummary(detectLegacyLocalDrafts());
+      onProfilesChanged(listProfilesForOwner(parentUser.uid));
+      onDraftsImported?.();
+      const baseMsg = interpolate(draftText.importedOk, {
+        profiles: result.importedProfiles,
+        textbooks: result.importedTextbooks,
+        chunks: result.importedChunks,
+      });
+      const extraMsg =
+        result.skippedProfiles > 0
+          ? interpolate(draftText.importedSkipped, { skipped: result.skippedProfiles })
+          : '';
+      setDraftNotice(`${baseMsg}${extraMsg}`);
+    } catch {
+      setDraftError(draftText.importError);
+    } finally {
+      setDraftBusy(false);
+    }
+  };
+
+  const handleDiscardDrafts = () => {
+    if (isDemoMode || draftBusy) return;
+    discardLegacyLocalDrafts();
+    setDraftSummary(detectLegacyLocalDrafts());
+    setDraftError(null);
+    setDraftNotice(draftText.discardedOk);
+  };
 
   const effectiveProfile =
     (selectedProfileId ? profiles.find((item) => item.id === selectedProfileId) : null) ??
@@ -74,10 +226,72 @@ export function ParentCabinet({
     null;
   const effectiveProfileId = effectiveProfile?.id ?? null;
   const effectiveGrade = effectiveProfile?.grade ?? 6;
-  const snapshot = buildParentDashboardSnapshot(effectiveProfileId);
+  const effectiveActiveIds = getProfileActiveSubjectIds(effectiveProfile);
+  const ownerUid = isDemoMode ? null : parentUser?.uid ?? null;
+  const snapshot = isDemoMode
+    ? buildDemoParentSnapshot()
+    : buildParentDashboardSnapshot(effectiveProfileId, ownerUid);
 
   return (
     <section className="space-y-6" lang={uiLang}>
+      {!isDemoMode && parentUser && draftSummary?.hasDrafts && !draftDismissed && (
+        <div className="rounded-2xl border border-[#E5C9A8] bg-[#FAF3EA] p-5 space-y-3">
+          <div className="flex items-start gap-2.5 text-[#5C3409]">
+            <Upload className="mt-0.5 h-4 w-4 shrink-0 text-[#8F4F0E]" aria-hidden="true" />
+            <div className="space-y-1">
+              <h2 className="text-sm font-semibold text-[#5C3409]">{draftText.title}</h2>
+              <p className="text-xs leading-relaxed">
+                {interpolate(draftText.desc, {
+                  profiles: draftSummary.profiles.length,
+                  textbooks: draftSummary.textbooks.length,
+                  chunks: draftSummary.chunks.length,
+                })}
+              </p>
+              {isFirebaseConfigured && !parentUser.emailVerified && (
+                <p className="text-xs font-medium text-[#8F4F0E]">{draftText.verifyFirst}</p>
+              )}
+            </div>
+          </div>
+
+          {draftError && (
+            <p className="rounded-xl bg-[#FDF2F2] px-3 py-2 text-xs text-[#9F2B2B]" role="alert">
+              {draftError}
+            </p>
+          )}
+
+          <div className="flex flex-wrap items-center gap-2 pl-6">
+            <button
+              type="button"
+              disabled={draftBusy || (isFirebaseConfigured && !parentUser.emailVerified)}
+              onClick={() => void handleImportDrafts()}
+              className="inline-flex min-h-[38px] items-center justify-center rounded-xl bg-[#1E4E68] px-4 text-xs font-medium text-white hover:bg-[#173E53] disabled:cursor-not-allowed disabled:opacity-50 whitespace-nowrap"
+            >
+              {draftBusy ? draftText.importing : draftText.importBtn}
+            </button>
+            <button
+              type="button"
+              disabled={draftBusy}
+              onClick={handleDiscardDrafts}
+              className="inline-flex min-h-[38px] items-center justify-center rounded-xl border border-[#E2E6EC] bg-white px-3.5 text-xs font-medium text-[#9F2B2B] hover:bg-[#FDF2F2] disabled:opacity-50 whitespace-nowrap"
+            >
+              {draftText.discardBtn}
+            </button>
+            <button
+              type="button"
+              disabled={draftBusy}
+              onClick={() => setDraftDismissed(true)}
+              className="inline-flex min-h-[38px] items-center justify-center rounded-xl px-3 text-xs font-medium text-[#5C3409] hover:underline whitespace-nowrap"
+            >
+              {draftText.laterBtn}
+            </button>
+          </div>
+        </div>
+      )}
+
+      {draftNotice && (
+        <p className="rounded-xl bg-[#E9F0F4] px-4 py-3 text-sm text-[#1E4E68]">{draftNotice}</p>
+      )}
+
       <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
         <div className="space-y-1.5">
           <p className="text-xs font-medium text-[#6E7C8E]">{t.eyebrow}</p>
@@ -115,6 +329,9 @@ export function ParentCabinet({
           parentUser={parentUser}
           defaultGrade={effectiveGrade}
           uiLang={uiLang}
+          isDemoMode={isDemoMode}
+          onOpenParentAuth={onOpenParentAuth}
+          onSubjectsChanged={onSubjectsChanged}
         />
       )}
 
@@ -183,7 +400,7 @@ export function ParentCabinet({
                         <div className="min-w-0">
                           <p className="truncate font-medium text-[#141923]">{attempt.topicTitle}</p>
                           <p className="text-xs text-[#6E7C8E] tabular-nums">
-                            {getSubjectShortTitle(attempt.subjectId, uiLang)} ·{' '}
+                            {resolveSubjectShortTitle(attempt.subjectId, uiLang, ownerUid)} ·{' '}
                             {formatGradeShort(attempt.grade ?? effectiveGrade, uiLang)} ·{' '}
                             {attempt.completedAt.slice(0, 10)}
                           </p>
@@ -229,74 +446,93 @@ export function ParentCabinet({
             studentName={effectiveProfile?.displayName ?? '—'}
             snapshot={snapshot}
             uiLang={uiLang}
+            isDemoMode={isDemoMode}
           />
         </div>
       )}
 
       {section === 'subjects' && (
-        <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-          {snapshot.subjects.map(({ definition, progress, unitsCount, lessonsCount }) => {
-            const cleanCount = getChunksForOwnerAndSubject(
-              parentUser?.uid ?? null,
-              definition.id,
-              effectiveGrade,
-            ).cleanChunks.length;
-            const isActive = definition.status === 'active' || cleanCount > 0;
-            return (
-              <div
-                key={definition.id}
-                className="rounded-2xl border border-[#E2E6EC] bg-white p-6 space-y-4"
-              >
-                <div className="flex items-start justify-between gap-3">
-                  <div className="flex items-center gap-3">
-                    <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#F0F2F5] text-[#1E4E68]">
-                      <BookOpen className="h-5 w-5" aria-hidden="true" />
+        <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
+          {snapshot.subjects
+            .filter((item) => {
+              if (isDemoMode) return true;
+              const cleanCount = getChunksForOwnerAndSubject(
+                ownerUid,
+                item.definition.id,
+                effectiveGrade,
+              ).cleanChunks.length;
+              return (
+                effectiveActiveIds.includes(item.definition.id) ||
+                cleanCount > 0 ||
+                item.progress.sessionsCount > 0 ||
+                item.progress.quizAttemptsCount > 0
+              );
+            })
+            .map(({ definition, progress, unitsCount, lessonsCount }) => {
+              const cleanCount = isDemoMode
+                ? getDemoChunksForSubject(definition.id).length
+                : getChunksForOwnerAndSubject(
+                    ownerUid,
+                    definition.id,
+                    effectiveGrade,
+                  ).cleanChunks.length;
+              const isSelectedForChild = isDemoMode || effectiveActiveIds.includes(definition.id);
+              const isActive = isSelectedForChild || cleanCount > 0;
+              return (
+                <div
+                  key={definition.id}
+                  className="rounded-2xl border border-[#E2E6EC] bg-white p-6 space-y-4"
+                >
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="flex items-center gap-3">
+                      <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#F0F2F5] text-[#1E4E68]">
+                        <BookOpen className="h-5 w-5" aria-hidden="true" />
+                      </span>
+                      <div>
+                        <h2 className="font-editorial text-lg font-semibold text-[#141923]">
+                          {resolveSubjectTitle(definition.id, uiLang, ownerUid)}
+                        </h2>
+                        <p className="text-xs text-[#6E7C8E]">
+                          {formatGradeShort(effectiveGrade, uiLang)}
+                        </p>
+                      </div>
+                    </div>
+                    <span className="text-xs font-medium text-[#526071] whitespace-nowrap shrink-0">
+                      {isActive ? c.active : c.comingSoon}
                     </span>
+                  </div>
+
+                  <p className="text-sm leading-relaxed text-[#526071]">
+                    {resolveSubjectDescription(definition.id, effectiveGrade, uiLang, ownerUid)}
+                  </p>
+
+                  <div className="grid grid-cols-2 gap-3 border-t border-[#E2E6EC] pt-4 text-xs text-[#526071] tabular-nums">
                     <div>
-                      <h2 className="font-editorial text-lg font-semibold text-[#141923]">
-                        {getSubjectTitle(definition.id, uiLang)}
-                      </h2>
-                      <p className="text-xs text-[#6E7C8E]">
-                        {formatGradeShort(effectiveGrade, uiLang)}
-                      </p>
+                      <span className="text-[#6E7C8E]">{t.cleanChunks}</span>{' '}
+                      <span className="font-medium text-[#141923]">{cleanCount}</span>
+                    </div>
+                    <div>
+                      <span className="text-[#6E7C8E]">{t.unitsLessons}</span>{' '}
+                      <span className="font-medium text-[#141923]">
+                        {unitsCount} / {lessonsCount}
+                      </span>
+                    </div>
+                    <div>
+                      <span className="text-[#6E7C8E]">{t.quizzesLabel}</span>{' '}
+                      <span className="font-medium text-[#141923]">{progress.quizAttemptsCount}</span>
+                    </div>
+                    <div>
+                      <span className="text-[#6E7C8E]">{t.accuracyLabel}</span>{' '}
+                      <span className="font-medium text-[#141923]">
+                        {progress.averageAccuracyPercent === null
+                          ? '—'
+                          : `${progress.averageAccuracyPercent}%`}
+                      </span>
                     </div>
                   </div>
-                  <span className="text-xs font-medium text-[#526071] whitespace-nowrap shrink-0">
-                    {isActive ? c.active : c.comingSoon}
-                  </span>
                 </div>
-
-                <p className="text-sm leading-relaxed text-[#526071]">
-                  {getSubjectDescription(definition.id, effectiveGrade, uiLang)}
-                </p>
-
-                <div className="grid grid-cols-2 gap-3 border-t border-[#E2E6EC] pt-4 text-xs text-[#526071] tabular-nums">
-                  <div>
-                    <span className="text-[#6E7C8E]">{t.cleanChunks}</span>{' '}
-                    <span className="font-medium text-[#141923]">{cleanCount}</span>
-                  </div>
-                  <div>
-                    <span className="text-[#6E7C8E]">{t.unitsLessons}</span>{' '}
-                    <span className="font-medium text-[#141923]">
-                      {unitsCount} / {lessonsCount}
-                    </span>
-                  </div>
-                  <div>
-                    <span className="text-[#6E7C8E]">{t.quizzesLabel}</span>{' '}
-                    <span className="font-medium text-[#141923]">{progress.quizAttemptsCount}</span>
-                  </div>
-                  <div>
-                    <span className="text-[#6E7C8E]">{t.accuracyLabel}</span>{' '}
-                    <span className="font-medium text-[#141923]">
-                      {progress.averageAccuracyPercent === null
-                        ? '—'
-                        : `${progress.averageAccuracyPercent}%`}
-                    </span>
-                  </div>
-                </div>
-              </div>
-            );
-          })}
+              );
+            })}
         </div>
       )}
 
@@ -318,7 +554,7 @@ export function ParentCabinet({
                 <div>
                   <p className="text-sm font-semibold text-[#141923]">{attempt.topicTitle}</p>
                   <p className="text-xs text-[#6E7C8E] tabular-nums">
-                    {getSubjectShortTitle(attempt.subjectId, uiLang)} ·{' '}
+                    {resolveSubjectShortTitle(attempt.subjectId, uiLang, ownerUid)} ·{' '}
                     {formatGradeShort(attempt.grade ?? effectiveGrade, uiLang)} ·{' '}
                     {attempt.completedAt.slice(0, 10)}
                   </p>
@@ -397,7 +633,7 @@ export function ParentCabinet({
                   .map((err) => (
                     <div key={err.id} className="space-y-1.5 px-6 py-4">
                       <p className="text-xs text-[#6E7C8E]">
-                        {getSubjectShortTitle(err.subjectId, uiLang)} ·{' '}
+                        {resolveSubjectShortTitle(err.subjectId, uiLang, ownerUid)} ·{' '}
                         {formatGradeShort(err.grade ?? effectiveGrade, uiLang)} · {err.topicTitle} ·{' '}
                         {getErrorCategoryLabel(err.category, uiLang)}
                       </p>
@@ -420,6 +656,7 @@ export function ParentCabinet({
           studentName={effectiveProfile?.displayName ?? '—'}
           snapshot={snapshot}
           uiLang={uiLang}
+          isDemoMode={isDemoMode}
         />
       )}
 
@@ -470,12 +707,14 @@ export function ParentCabinet({
           testMode={testMode}
           onToggleTestMode={onToggleTestMode}
           onProfilesChanged={onProfilesChanged}
+          onSubjectsChanged={onSubjectsChanged}
           onParentPinChanged={onParentPinChanged}
           onParentUserChanged={onParentUserChanged}
           onSyncFromCloud={onSyncFromCloud}
           onSignOutParent={onSignOutParent}
           onOpenParentAuth={onOpenParentAuth}
           onResetAllData={onResetAllData}
+          isDemoMode={isDemoMode}
         />
       )}
     </section>

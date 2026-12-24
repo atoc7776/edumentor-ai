@@ -1,6 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { Check, Copy, Download, Plus, Trash2 } from 'lucide-react';
-import { UI_TEXT, getSubjectShortTitle } from '@/src/shared/i18n';
+import { listSubjects, resolveSubjectShortTitle } from '@/src/modules/textbookBase';
+import { UI_TEXT } from '@/src/shared/i18n';
 import type { UiLanguage } from '@/src/shared/types';
 import type { ParentDashboardSnapshot } from '../types';
 import {
@@ -17,6 +18,7 @@ interface ParentReviewNotesProps {
   studentName: string;
   snapshot: ParentDashboardSnapshot;
   uiLang: UiLanguage;
+  isDemoMode?: boolean;
 }
 
 export function ParentReviewNotes({
@@ -24,20 +26,25 @@ export function ParentReviewNotes({
   studentName,
   snapshot,
   uiLang,
+  isDemoMode = false,
 }: ParentReviewNotesProps) {
   const t = UI_TEXT[uiLang].reviewNotes;
-  const [notes, setNotes] = useState<ParentReviewNote[]>(() => listParentReviewNotes(parentUid));
-  const [subject, setSubject] = useState<ReviewNoteSubject>('limba_romana');
+  const demoText = UI_TEXT[uiLang].demo;
+  const availableSubjects = listSubjects(isDemoMode ? null : parentUid);
+  const [notes, setNotes] = useState<ParentReviewNote[]>(() =>
+    isDemoMode ? [] : listParentReviewNotes(parentUid),
+  );
+  const [subject, setSubject] = useState<ReviewNoteSubject>('general');
   const [draft, setDraft] = useState('');
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
 
   useEffect(() => {
-    setNotes(listParentReviewNotes(parentUid));
-  }, [parentUid]);
+    setNotes(isDemoMode ? [] : listParentReviewNotes(parentUid));
+  }, [isDemoMode, parentUid]);
 
   const subjectLabel = (key: ReviewNoteSubject) =>
-    key === 'general' ? t.general : getSubjectShortTitle(key, uiLang);
+    key === 'general' ? t.general : resolveSubjectShortTitle(key, uiLang, parentUid);
 
   const showNotice = (msg: string) => {
     setStatusMessage(msg);
@@ -46,18 +53,19 @@ export function ParentReviewNotes({
 
   const handleAddNote = (event: FormEvent) => {
     event.preventDefault();
-    if (!draft.trim()) return;
+    if (isDemoMode || !draft.trim()) return;
     setNotes(addParentReviewNote(parentUid, subject, draft));
     setDraft('');
     showNotice(t.savedNotice);
   };
 
   const handleDeleteNote = (noteId: string) => {
+    if (isDemoMode) return;
     setNotes(removeParentReviewNote(parentUid, noteId));
   };
 
   const handleCopyReport = async () => {
-    const text = buildParentReviewReportText({ studentName, snapshot, notes });
+    const text = buildParentReviewReportText({ studentName, snapshot, notes, parentUid });
     try {
       if (navigator.clipboard?.writeText) {
         await navigator.clipboard.writeText(text);
@@ -81,7 +89,7 @@ export function ParentReviewNotes({
   };
 
   const handleDownloadReport = () => {
-    const text = buildParentReviewReportText({ studentName, snapshot, notes });
+    const text = buildParentReviewReportText({ studentName, snapshot, notes, parentUid });
     const blob = new Blob([text], { type: 'text/plain;charset=utf-8' });
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
@@ -131,28 +139,33 @@ export function ParentReviewNotes({
         <select
           id="review-note-subject"
           aria-label={t.title}
+          disabled={isDemoMode}
           value={subject}
           onChange={(e) => setSubject(e.target.value as ReviewNoteSubject)}
-          className="min-h-[42px] rounded-xl border border-[#E2E6EC] bg-[#FAFBFC] px-3 text-xs font-medium text-[#141923] outline-none focus:border-[#1E4E68]"
+          className="min-h-[42px] rounded-xl border border-[#E2E6EC] bg-[#FAFBFC] px-3 text-xs font-medium text-[#141923] outline-none focus:border-[#1E4E68] disabled:cursor-not-allowed disabled:opacity-50"
         >
-          <option value="limba_romana">{getSubjectShortTitle('limba_romana', uiLang)}</option>
-          <option value="istorie">{getSubjectShortTitle('istorie', uiLang)}</option>
           <option value="general">{t.general}</option>
+          {availableSubjects.map((item) => (
+            <option key={item.id} value={item.id}>
+              {uiLang === 'ro' ? item.shortTitleRo : item.shortTitleRu ?? item.titleRu}
+            </option>
+          ))}
         </select>
 
         <input
           id="review-note-input"
           type="text"
+          disabled={isDemoMode}
           value={draft}
           onChange={(e) => setDraft(e.target.value)}
           maxLength={600}
-          placeholder={t.placeholder}
-          className="min-h-[42px] flex-1 rounded-xl border border-[#E2E6EC] bg-[#FAFBFC] px-3.5 text-sm text-[#141923] placeholder:text-[#8A94A3] outline-none focus:border-[#1E4E68]"
+          placeholder={isDemoMode ? demoText.notesReadOnly : t.placeholder}
+          className="min-h-[42px] flex-1 rounded-xl border border-[#E2E6EC] bg-[#FAFBFC] px-3.5 text-sm text-[#141923] placeholder:text-[#8A94A3] outline-none focus:border-[#1E4E68] disabled:cursor-not-allowed disabled:opacity-50"
         />
 
         <button
           type="submit"
-          disabled={!draft.trim()}
+          disabled={isDemoMode || !draft.trim()}
           className="inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl bg-[#1E4E68] px-4 text-xs font-medium text-white transition-colors hover:bg-[#173E53] disabled:cursor-not-allowed disabled:opacity-50 whitespace-nowrap shrink-0"
         >
           <Plus className="h-3.5 w-3.5" aria-hidden="true" />
@@ -176,9 +189,10 @@ export function ParentReviewNotes({
               </div>
               <button
                 type="button"
+                disabled={isDemoMode}
                 aria-label={t.deleteAria}
                 onClick={() => handleDeleteNote(note.id)}
-                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-[#6E7C8E] transition-colors hover:bg-[#F0F2F5] hover:text-[#9F2B2B]"
+                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-[#6E7C8E] transition-colors hover:bg-[#F0F2F5] hover:text-[#9F2B2B] disabled:cursor-not-allowed disabled:opacity-40"
               >
                 <Trash2 className="h-4 w-4" aria-hidden="true" />
               </button>

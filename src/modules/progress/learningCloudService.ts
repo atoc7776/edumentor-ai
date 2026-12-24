@@ -23,7 +23,7 @@ import {
   type QuizAttempt,
 } from '@/src/modules/quizzes';
 import type { SubjectId } from '@/src/shared/types';
-import { BLUEPRINT_LIMITS, isValidFirestoreId } from '@/src/shared/validation';
+import { BLUEPRINT_LIMITS, isValidFirestoreId, isValidSubjectId } from '@/src/shared/validation';
 import { listStudySessions, saveStudySessions } from './service';
 import type { StudySessionRecord } from './types';
 
@@ -41,7 +41,7 @@ function timestampToIso(value: unknown): string {
 }
 
 function asSubjectId(value: unknown): SubjectId {
-  return value === 'limba_romana' ? 'limba_romana' : 'istorie';
+  return isValidSubjectId(value) ? value : 'istorie';
 }
 
 function asErrorCategory(value: unknown): ErrorCategory {

@@ -12,9 +12,12 @@ import { listQuizAttempts } from '@/src/modules/quizzes';
 import { getTextbookCounts, listSubjects } from '@/src/modules/textbookBase';
 import type { ParentDashboardSnapshot, ProblemTopicSummary } from './types';
 
-export function buildParentDashboardSnapshot(profileId: string | null): ParentDashboardSnapshot {
+export function buildParentDashboardSnapshot(
+  profileId: string | null,
+  parentUid?: string | null,
+): ParentDashboardSnapshot {
   const scopeId = profileId ?? undefined;
-  const subjects = listSubjects().map((definition) => {
+  const subjects = listSubjects(parentUid).map((definition) => {
     const counts = getTextbookCounts(definition.id);
     return {
       definition,

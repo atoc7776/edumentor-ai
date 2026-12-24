@@ -1,17 +1,41 @@
 import { STORAGE_KEYS, readStorage, removeStorage, writeStorage } from '@/src/shared/storage';
 import {
+  DEFAULT_ACTIVE_SUBJECT_IDS,
   clampGradeLevel,
   type GradeLevel,
   type PinHashRecord,
+  type SubjectId,
   type UiLanguage,
 } from '@/src/shared/types';
 import { hashPin, isWebCryptoAvailable, verifyPin } from '@/src/modules/auth';
-import { sanitizeDisplayName } from '@/src/shared/validation';
+import {
+  BLUEPRINT_LIMITS,
+  isValidSubjectId,
+  sanitizeDisplayName,
+} from '@/src/shared/validation';
 import {
   MAX_STUDENT_PROFILES,
   type CreateProfileInput,
   type StudentProfile,
 } from './types';
+
+export function normalizeActiveSubjectIds(raw: unknown): SubjectId[] {
+  if (!Array.isArray(raw)) return [...DEFAULT_ACTIVE_SUBJECT_IDS];
+  const unique: SubjectId[] = [];
+  for (const item of raw) {
+    if (isValidSubjectId(item) && !unique.includes(item)) {
+      unique.push(item);
+      if (unique.length >= BLUEPRINT_LIMITS.activeSubjectsMax) break;
+    }
+  }
+  return unique.length > 0 ? unique : [...DEFAULT_ACTIVE_SUBJECT_IDS];
+}
+
+export function getProfileActiveSubjectIds(
+  profile: Pick<StudentProfile, 'activeSubjectIds'> | null | undefined,
+): SubjectId[] {
+  return normalizeActiveSubjectIds(profile?.activeSubjectIds);
+}
 
 function createProfileId(): string {
   if (typeof window !== 'undefined' && window.crypto?.randomUUID) {
@@ -23,37 +47,59 @@ function createProfileId(): string {
 export function listStudentProfiles(): StudentProfile[] {
   const stored = readStorage<StudentProfile[]>(STORAGE_KEYS.profiles, []);
   if (!Array.isArray(stored)) return [];
-  return stored.slice(0, MAX_STUDENT_PROFILES).map((profile) => ({
+  return stored.map((profile) => ({
     ...profile,
     grade: clampGradeLevel(profile.grade, 6),
     language: profile.language === 'ru' ? 'ru' : 'ro',
+    activeSubjectIds: normalizeActiveSubjectIds(profile.activeSubjectIds),
   }));
 }
 
-export function saveStudentProfiles(profiles: StudentProfile[]): StudentProfile[] {
-  const capped = profiles.slice(0, MAX_STUDENT_PROFILES);
-  writeStorage(STORAGE_KEYS.profiles, capped);
-  return capped;
+export function listProfilesForOwner(ownerUid: string): StudentProfile[] {
+  if (!ownerUid || ownerUid === 'local' || ownerUid === 'demo') return [];
+  return listStudentProfiles()
+    .filter((profile) => profile.ownerUid === ownerUid)
+    .slice(0, MAX_STUDENT_PROFILES);
 }
 
-export function createStudentProfile(input: CreateProfileInput): StudentProfile | null {
-  const current = listStudentProfiles();
-  if (current.length >= MAX_STUDENT_PROFILES) return null;
+export function saveStudentProfiles(profiles: StudentProfile[]): StudentProfile[] {
+  writeStorage(STORAGE_KEYS.profiles, profiles);
+  return profiles;
+}
+
+export function saveProfilesForOwner(ownerUid: string, ownedProfiles: StudentProfile[]): StudentProfile[] {
+  const others = listStudentProfiles().filter((profile) => profile.ownerUid !== ownerUid);
+  const stamped = ownedProfiles
+    .slice(0, MAX_STUDENT_PROFILES)
+    .map((profile) => ({ ...profile, ownerUid }));
+  saveStudentProfiles([...others, ...stamped]);
+  return stamped;
+}
+
+export function createStudentProfile(
+  input: CreateProfileInput,
+  ownerUid: string,
+): StudentProfile | null {
+  if (!ownerUid || ownerUid === 'local' || ownerUid === 'demo') return null;
+  const currentOwned = listProfilesForOwner(ownerUid);
+  if (currentOwned.length >= MAX_STUDENT_PROFILES) return null;
 
   const trimmed = sanitizeDisplayName(input.displayName);
   if (!trimmed) return null;
 
   const profile: StudentProfile = {
     id: createProfileId(),
+    ownerUid,
     displayName: trimmed,
     grade: clampGradeLevel(input.grade, 6),
     language: input.language === 'ru' ? 'ru' : 'ro',
+    activeSubjectIds: normalizeActiveSubjectIds(input.activeSubjectIds),
     pinHash: input.pinHash ?? null,
     createdAt: new Date().toISOString(),
     lastActiveAt: null,
   };
 
-  saveStudentProfiles([...current, profile]);
+  saveStudentProfiles([...listStudentProfiles(), profile]);
   return profile;
 }
 
@@ -81,6 +127,17 @@ export function updateStudentProfileLanguage(
   const safeLang: UiLanguage = language === 'ru' ? 'ru' : 'ro';
   const next = listStudentProfiles().map((profile) =>
     profile.id === profileId ? { ...profile, language: safeLang } : profile,
+  );
+  return saveStudentProfiles(next);
+}
+
+export function updateStudentProfileSubjects(
+  profileId: string,
+  subjectIds: SubjectId[],
+): StudentProfile[] {
+  const normalized = normalizeActiveSubjectIds(subjectIds);
+  const next = listStudentProfiles().map((profile) =>
+    profile.id === profileId ? { ...profile, activeSubjectIds: normalized } : profile,
   );
   return saveStudentProfiles(next);
 }

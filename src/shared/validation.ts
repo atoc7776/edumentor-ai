@@ -21,10 +21,15 @@ export const BLUEPRINT_LIMITS = {
   chunkTopicMax: 200,
   chunkPageMax: 2000,
   chunkTextMax: 12000,
+  subjectIdMin: 2,
+  subjectIdMax: 64,
+  subjectTitleMax: 100,
+  activeSubjectsMax: 30,
 } as const;
 
 export const BLUEPRINT_PATTERNS = {
   id: /^[a-zA-Z0-9_-]+$/,
+  subjectId: /^[a-zA-Z0-9_-]+$/,
   hex: /^[a-f0-9]+$/,
 } as const;
 
@@ -37,6 +42,15 @@ export function isValidFirestoreId(id: string): boolean {
     id.length >= BLUEPRINT_LIMITS.idMin &&
     id.length <= BLUEPRINT_LIMITS.idMax &&
     BLUEPRINT_PATTERNS.id.test(id)
+  );
+}
+
+export function isValidSubjectId(value: unknown): value is string {
+  return (
+    typeof value === 'string' &&
+    value.length >= BLUEPRINT_LIMITS.subjectIdMin &&
+    value.length <= BLUEPRINT_LIMITS.subjectIdMax &&
+    BLUEPRINT_PATTERNS.subjectId.test(value)
   );
 }
 

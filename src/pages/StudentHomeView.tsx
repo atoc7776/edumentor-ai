@@ -1,22 +1,37 @@
 import { ArrowRight, BookOpen, ClipboardCheck, RotateCcw } from 'lucide-react';
 import { InspectionNote } from '@/src/components/InspectionNote';
 import { getOverallProgress } from '@/src/modules/progress';
-import type { StudentProfile } from '@/src/modules/profiles';
-import { getChunksForOwnerAndSubject, listSubjects } from '@/src/modules/textbookBase';
+import { getProfileActiveSubjectIds, type StudentProfile } from '@/src/modules/profiles';
+import {
+  getChunksForOwnerAndSubject,
+  listSubjects,
+  resolveSubjectTitle,
+} from '@/src/modules/textbookBase';
 import { getLatestLessonContinuation } from '@/src/modules/tutor';
+import {
+  DEMO_ERROR_RECORDS,
+  DEMO_QUIZ_ATTEMPTS,
+  DEMO_STUDY_SESSIONS,
+  getDemoChunksForSubject,
+} from '@/src/shared/demoData';
 import {
   UI_TEXT,
   formatGradeLabel,
-  getSubjectTitle,
   interpolate,
 } from '@/src/shared/i18n';
-import type { StudentTabId, SubjectId, UiLanguage } from '@/src/shared/types';
+import {
+  BASE_SUBJECT_IDS,
+  type StudentTabId,
+  type SubjectId,
+  type UiLanguage,
+} from '@/src/shared/types';
 
 interface StudentHomeViewProps {
   profile: StudentProfile;
   parentUid: string | null;
   uiLang: UiLanguage;
   testMode: boolean;
+  isDemoMode?: boolean;
   onNavigate: (tab: StudentTabId) => void;
   onOpenSubject: (subjectId: SubjectId) => void;
 }
@@ -26,19 +41,43 @@ export function StudentHomeView({
   parentUid,
   uiLang,
   testMode,
+  isDemoMode = false,
   onNavigate,
   onOpenSubject,
 }: StudentHomeViewProps) {
   const t = UI_TEXT[uiLang].studentHome;
   const c = UI_TEXT[uiLang].common;
   const gradeLabel = formatGradeLabel(profile.grade, uiLang);
-  const continuation = getLatestLessonContinuation(profile.id);
-  const progress = getOverallProgress(profile.id);
-  const subjects = listSubjects();
-  const totalCleanChunks = subjects.reduce(
-    (sum, s) => sum + getChunksForOwnerAndSubject(parentUid, s.id, profile.grade).cleanChunks.length,
-    0,
+  const continuation = isDemoMode
+    ? { topicTitle: 'Umanismul și Renașterea' }
+    : getLatestLessonContinuation(profile.id);
+  const progress = isDemoMode
+    ? {
+        sessionsCount: DEMO_STUDY_SESSIONS.length,
+        totalMinutes: DEMO_STUDY_SESSIONS.reduce((sum, s) => sum + s.durationMinutes, 0),
+        quizAttemptsCount: DEMO_QUIZ_ATTEMPTS.length,
+        averageAccuracyPercent: 67,
+        unresolvedErrorsCount: DEMO_ERROR_RECORDS.filter((e) => !e.resolved).length,
+      }
+    : getOverallProgress(profile.id);
+  const effectiveParentUid = isDemoMode ? null : parentUid;
+  const allSubjects = listSubjects(effectiveParentUid);
+  const allowedSet = new Set<SubjectId>(
+    isDemoMode ? BASE_SUBJECT_IDS : getProfileActiveSubjectIds(profile),
   );
+  const visibleSubjects = allSubjects
+    .map((subject) => {
+      const cleanCount = isDemoMode
+        ? getDemoChunksForSubject(subject.id).length
+        : getChunksForOwnerAndSubject(parentUid, subject.id, profile.grade).cleanChunks.length;
+      return { subject, cleanCount, isAllowed: allowedSet.has(subject.id) };
+    })
+    .filter((entry) =>
+      isDemoMode
+        ? (BASE_SUBJECT_IDS as readonly SubjectId[]).includes(entry.subject.id)
+        : entry.isAllowed || entry.cleanCount > 0,
+    );
+  const totalCleanChunks = visibleSubjects.reduce((sum, entry) => sum + entry.cleanCount, 0);
 
   return (
     <section className="space-y-8">
@@ -110,14 +149,13 @@ export function StudentHomeView({
           </button>
         </div>
 
-        <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-          {subjects.map((subject) => {
-            const cleanCount = getChunksForOwnerAndSubject(
-              parentUid,
-              subject.id,
-              profile.grade,
-            ).cleanChunks.length;
-            const isActive = subject.status === 'active' || cleanCount > 0;
+        <div
+          className={`grid grid-cols-1 gap-4 md:grid-cols-2 ${
+            visibleSubjects.length > 2 ? 'lg:grid-cols-3' : ''
+          }`}
+        >
+          {visibleSubjects.map(({ subject, cleanCount, isAllowed }) => {
+            const isActive = isAllowed || cleanCount > 0;
             return (
               <div
                 key={subject.id}
@@ -128,7 +166,7 @@ export function StudentHomeView({
                 <div className="flex items-start justify-between gap-3">
                   <div className="space-y-1">
                     <h3 className="font-editorial text-lg font-semibold text-[#141923]">
-                      {getSubjectTitle(subject.id, uiLang)}
+                      {resolveSubjectTitle(subject.id, uiLang, effectiveParentUid)}
                     </h3>
                     <p className="text-xs text-[#6E7C8E] tabular-nums">
                       {gradeLabel} ·{' '}

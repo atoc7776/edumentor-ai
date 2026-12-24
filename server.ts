@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import express, { type Request, type Response } from 'express';
 import { GoogleGenAI } from '@google/genai';
 
-type SubjectId = 'istorie' | 'limba_romana';
+type SubjectId = string;
 type UiLanguage = 'ru' | 'ro';
 type GradeLevel = 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12;
 type ErrorCategory = 'chronology' | 'terminology' | 'comprehension' | 'carelessness' | 'other';
@@ -55,12 +55,49 @@ function normalizeUiLang(value: unknown): UiLanguage {
   return value === 'ru' ? 'ru' : 'ro';
 }
 
-function formatSubjectLabel(subjectId: SubjectId, grade: GradeLevel, lang: UiLanguage): string {
+const STANDARD_SUBJECT_LABELS: Record<string, { ru: string; ro: string }> = {
+  istorie: { ru: 'История', ro: 'Istorie' },
+  limba_romana: { ru: 'Румынский язык и литература', ro: 'Limba și literatura română' },
+  matematica: { ru: 'Математика', ro: 'Matematică' },
+  geografia: { ru: 'География', ro: 'Geografie' },
+  biologia: { ru: 'Биология', ro: 'Biologie' },
+  informatica: { ru: 'Информатика', ro: 'Informatică' },
+  fizica: { ru: 'Физика', ro: 'Fizică' },
+  chimia: { ru: 'Химия', ro: 'Chimie' },
+  limba_engleza: { ru: 'Английский язык', ro: 'Limba engleză' },
+};
+
+function sanitizeSubjectName(value: unknown): string {
+  if (typeof value !== 'string') return '';
+  return value.replace(/[\r\n\t]+/g, ' ').replace(BROKEN_GLYPH_RE, '').trim().slice(0, 100);
+}
+
+function resolveSubjectDisplayName(
+  subjectId: SubjectId,
+  lang: UiLanguage,
+  customNameRu?: string,
+  customNameRo?: string,
+): string {
+  const std = STANDARD_SUBJECT_LABELS[subjectId];
+  if (std) return std[lang];
+  if (lang === 'ru' && customNameRu) return customNameRu;
+  if (lang === 'ro' && customNameRo) return customNameRo;
+  if (customNameRu) return customNameRu;
+  if (customNameRo) return customNameRo;
+  return subjectId.replace(/^custom_/, '').replace(/_/g, ' ');
+}
+
+function formatSubjectLabel(
+  subjectId: SubjectId,
+  grade: GradeLevel,
+  lang: UiLanguage,
+  customNameRu?: string,
+  customNameRo?: string,
+): string {
+  const name = resolveSubjectDisplayName(subjectId, lang, customNameRu, customNameRo);
   if (lang === 'ru') {
-    const name = subjectId === 'istorie' ? 'История' : 'Румынский язык и литература';
     return `${name} (${grade} класс)`;
   }
-  const name = subjectId === 'istorie' ? 'Istorie' : 'Limba și literatura română';
   return `${name} (clasa a ${ROMAN_GRADE[grade]}-a)`;
 }
 
@@ -97,7 +134,12 @@ function getAiClient(): GoogleGenAI | null {
 }
 
 function isSubjectId(value: unknown): value is SubjectId {
-  return value === 'istorie' || value === 'limba_romana';
+  return (
+    typeof value === 'string' &&
+    value.length >= 2 &&
+    value.length <= 64 &&
+    /^[a-zA-Z0-9_-]+$/.test(value)
+  );
 }
 
 function sanitizeOutputText(value: unknown, maxLen: number): string {
@@ -174,8 +216,10 @@ function buildNotInBaseResponse(
   grade: GradeLevel,
   uiLang: UiLanguage,
   reasonRu: string,
+  customNameRu?: string,
+  customNameRo?: string,
 ) {
-  const label = formatSubjectLabel(subjectId, grade, uiLang);
+  const label = formatSubjectLabel(subjectId, grade, uiLang, customNameRu, customNameRo);
   const answer =
     uiLang === 'ru'
       ? `В загруженной базе учебников для «${label}» пока нет подходящих чистых фрагментов по этому вопросу. Я не буду выдумывать факты, которых нет в учебнике. Попробуйте переформулировать вопрос или попросите родителя загрузить нужную тему.`
@@ -227,38 +271,112 @@ function extractHttpStatusAndMessage(
   };
 }
 
+function getTutorSubjectGuidance(
+  subjectId: SubjectId,
+  subjectLabel: string,
+  uiLang: UiLanguage,
+): string {
+  const isStem =
+    subjectId === 'matematica' ||
+    subjectId === 'fizica' ||
+    subjectId === 'chimia' ||
+    subjectId === 'informatica';
+  const isLanguage = subjectId === 'limba_romana' || subjectId === 'limba_engleza';
+  const isNaturalOrGeo = subjectId === 'biologia' || subjectId === 'geografia';
+
+  if (uiLang === 'ru') {
+    if (subjectId === 'istorie') {
+      return `Для предмета ${subjectLabel}: опирайся строго на даты, события, исторические личности и термины из переданных фрагментов.`;
+    }
+    if (isLanguage) {
+      return `Для предмета ${subjectLabel}: бережно сохраняй оригинальные цитаты, названия произведений, правила, имена авторов и термины на языке учебника (включая румынские диакритики ă, â, î, ș, ț). Не искажай цитаты при объяснении на русском.`;
+    }
+    if (isStem) {
+      return `Для предмета ${subjectLabel}: точно сохраняй формулы, единицы измерения, обозначения, алгоритмы и шаги решения строго из переданных фрагментов. Объясняй логику шагов понятно и без пропусков.`;
+    }
+    if (isNaturalOrGeo) {
+      return `Для предмета ${subjectLabel}: чётко опирайся на понятия, процессы, классификации, природные объекты и термины из переданных фрагментов учебника.`;
+    }
+    return `Для предмета ${subjectLabel}: строго опирайся на термины, определения, примеры и факты из переданных фрагментов учебника, сохраняя оригинальное написание терминов (включая ă, â, î, ș, ț).`;
+  }
+
+  if (subjectId === 'istorie') {
+    return `Pentru ${subjectLabel}: sprijină-te strict pe datele, evenimentele, personalitățile și termenii din fragmentele oferite. Nu adăuga informații externe neprezente în text.`;
+  }
+  if (isLanguage) {
+    return `Pentru ${subjectLabel}: păstrează cu grijă toate diacriticele românești (ă, â, î, ș, ț), regulile și citatele exacte din text. Ajută elevul să înțeleagă lecția folosind strict fragmentele oferite.`;
+  }
+  if (isStem) {
+    return `Pentru ${subjectLabel}: păstrează exact formulele, unitățile de măsură, algoritmii și pașii de rezolvare din fragmentele oferite. Explică fiecare etapă clar și logic.`;
+  }
+  if (isNaturalOrGeo) {
+    return `Pentru ${subjectLabel}: sprijină-te clar pe conceptele, procesele, clasificările și termenii din fragmentele manualului.`;
+  }
+  return `Pentru ${subjectLabel}: bazează-te strict pe termenii, definițiile, exemplele și faptele din fragmentele oferite, păstrând diacriticele corecte (ă, â, î, ș, ț).`;
+}
+
+function getQuizSubjectGuidance(
+  subjectId: SubjectId,
+  subjectLabel: string,
+  uiLang: UiLanguage,
+): string {
+  const isStem =
+    subjectId === 'matematica' ||
+    subjectId === 'fizica' ||
+    subjectId === 'chimia' ||
+    subjectId === 'informatica';
+  const isLanguage = subjectId === 'limba_romana' || subjectId === 'limba_engleza';
+
+  if (uiLang === 'ru') {
+    if (subjectId === 'istorie') {
+      return `Предмет ${subjectLabel}. Используй категории: chronology (даты/порядок), terminology (термины), comprehension (причины/факты) или carelessness.`;
+    }
+    if (isLanguage) {
+      return `Предмет ${subjectLabel}. Обязательно сохраняй точные цитаты, названия произведений, правила и термины из учебника (ă, â, î, ș, ț). Используй категории: comprehension, terminology или carelessness.`;
+    }
+    if (isStem) {
+      return `Предмет ${subjectLabel}. Проверяй формулы, определения, единицы измерения, шаги/алгоритмы строго по фрагментам. Используй категории: terminology, comprehension, carelessness или other.`;
+    }
+    return `Предмет ${subjectLabel}. Сохраняй точные термины и факты из фрагментов (включая диакритики ă, â, î, ș, ț). Используй категории: terminology, comprehension, carelessness или other.`;
+  }
+
+  if (subjectId === 'istorie') {
+    return `Materia ${subjectLabel}. Folosește categorii potrivite: chronology (date/ordine), terminology (concepte), comprehension (cauze/fapte) sau carelessness.`;
+  }
+  if (isLanguage) {
+    return `Materia ${subjectLabel}. Păstrează impecabil diacriticele românești (ă, â, î, ș, ț, Ă, Â, Î, Ș, Ț) și citatele exacte din text. Folosește categorii potrivite: comprehension, terminology sau carelessness.`;
+  }
+  if (isStem) {
+    return `Materia ${subjectLabel}. Verifică formulele, definițiile, unitățile și pașii de rezolvare strict din fragmente. Folosește categorii potrivite: terminology, comprehension, carelessness sau other.`;
+  }
+  return `Materia ${subjectLabel}. Păstrează exact termenii și faptele din fragmente (inclusiv diacriticele ă, â, î, ș, ț). Folosește categorii potrivite: terminology, comprehension, carelessness sau other.`;
+}
+
 function buildTutorSystemInstruction(
   subjectId: SubjectId,
   grade: GradeLevel,
   uiLang: UiLanguage,
+  customNameRu?: string,
+  customNameRo?: string,
 ): string {
   const gradeGuide = getGradeAdaptationGuide(grade, uiLang);
-  const subjectLabel = formatSubjectLabel(subjectId, grade, uiLang);
+  const subjectLabel = formatSubjectLabel(subjectId, grade, uiLang, customNameRu, customNameRo);
+  const subjectGuidance = getTutorSubjectGuidance(subjectId, subjectLabel, uiLang);
 
   if (uiLang === 'ru') {
-    const subjectGuidance =
-      subjectId === 'istorie'
-        ? `Для предмета ${subjectLabel}: опирайся строго на даты, события, исторические личности и термины из переданных фрагментов.`
-        : `Для предмета ${subjectLabel}: бережно сохраняй оригинальные цитаты, названия произведений, имена авторов и термины на языке учебника (включая румынские диакритики ă, â, î, ș, ț). Не искажай цитаты при объяснении на русском.`;
-
     return [
       `Ты — EduMentor AI, спокойный и терпеливый репетитор для ученика ${grade} класса.`,
       gradeGuide,
       'Обязательные правила:',
       '1. Отвечай СТРОГО на основе переданных фрагментов учебника.',
       '2. Если фрагменты НЕ содержат ответа на вопрос, установи notInBase=true, sources=[] и честно напиши на русском, что этой информации пока нет в загруженных фрагментах учебника. Никогда не выдумывай факты.',
-      '3. Ответ ученику (поле answer) пиши на понятном русском языке, но оригинальные термины, имена, определения и короткие цитаты из румынского учебника оставляй в точном оригинальном написании (с диакритиками ă, â, î, ș, ț).',
+      '3. Ответ ученику (поле answer) пиши на понятном русском языке, но оригинальные термины, имена, определения, формулы и короткие цитаты из румынского учебника оставляй в точном оригинальном написании (с диакритиками ă, â, î, ș, ț).',
       '4. Не включай битые символы (■, □, ) или обрезанные слова.',
       `5. ${subjectGuidance}`,
       '6. В поле sources укажи точные главу, тему и страницу использованных фрагментов.',
       '7. В поле noteRu запиши короткую заметку (1–2 предложения) на русском для родителя/проверки.',
     ].join('\n');
   }
-
-  const subjectGuidance =
-    subjectId === 'istorie'
-      ? `Pentru ${subjectLabel}: sprijină-te strict pe datele, evenimentele, personalitățile și termenii din fragmentele oferite. Nu adăuga informații externe neprezente în text.`
-      : `Pentru ${subjectLabel}: păstrează cu grijă toate diacriticele românești (ă, â, î, ș, ț) și citatele exacte din text. Ajută elevul să înțeleagă lecția folosind strict fragmentele oferite.`;
 
   return [
     `Ești EduMentor AI, un meditator calm și răbdător pentru un elev din clasa a ${ROMAN_GRADE[grade]}-a.`,
@@ -279,9 +397,13 @@ function buildQuizSystemInstruction(
   grade: GradeLevel,
   uiLang: UiLanguage,
   questionCount: number,
+  customNameRu?: string,
+  customNameRo?: string,
 ): string {
   const shortAnswerTarget = questionCount >= 7 ? '2' : '1–2';
   const gradeGuide = getGradeAdaptationGuide(grade, uiLang);
+  const subjectLabel = formatSubjectLabel(subjectId, grade, uiLang, customNameRu, customNameRo);
+  const subjectGuidance = getQuizSubjectGuidance(subjectId, subjectLabel, uiLang);
   const difficultyGuide =
     grade <= 6
       ? uiLang === 'ru'
@@ -296,21 +418,16 @@ function buildQuizSystemInstruction(
           : 'Dificultate: nivel de liceu (analiză de text, definiții precise, argumentare pe baza fragmentelor).';
 
   if (uiLang === 'ru') {
-    const subjectGuidance =
-      subjectId === 'istorie'
-        ? 'Используй категории: chronology (даты/порядок), terminology (термины), comprehension (причины/факты) или carelessness.'
-        : 'Обязательно сохраняй точные цитаты, названия произведений и термины из румынского учебника (ă, â, î, ș, ț). Используй категории: comprehension, terminology или carelessness.';
-
     return [
       `Сгенерируй до ${questionCount} коротких и РАЗНЫХ проверочных вопросов для ученика ${grade} класса, строго по переданным фрагментам учебника.`,
       gradeGuide,
       difficultyGuide,
       'Обязательные правила:',
-      '1. Каждый вопрос, вариант ответа, верный ответ и пояснение должны на 100% опираться на факты из фрагментов. Не выдумывай внешние даты, имена или цитаты.',
+      '1. Каждый вопрос, вариант ответа, верный ответ и пояснение должны на 100% опираться на факты из фрагментов. Не выдумывай внешние даты, имена, формулы или цитаты.',
       `2. Баланс типов вопросов (для ${questionCount} вопросов):`,
       '   - multiple_choice (4 чётких варианта, один верный);',
       '   - true_false (утверждение для оценки Верно/Неверно);',
-      `   - short_answer — ровно ${shortAnswerTarget} коротких открытых вопроса (ответ 1–5 слов, год или ключевая идея) с expectedAnswer, acceptedKeywords (2–5 ключевых слов/форм) и minKeywordsRequired (1 или 2).`,
+      `   - short_answer — ровно ${shortAnswerTarget} коротких открытых вопроса (ответ 1–5 слов, год, формула или ключевая идея) с expectedAnswer, acceptedKeywords (2–5 ключевых слов/форм) и minKeywordsRequired (1 или 2).`,
       '3. ЗАПРЕЩЕНЫ дубли: каждый вопрос проверяет отдельный факт или понятие.',
       `4. Если фактов НЕ хватает на ${questionCount} разных вопросов, сгенерируй максимум возможных (не выдумывая), поставь insufficientMaterial=true и заполни materialNoteRo (на румынском) и materialNoteRu (на русском). Иначе insufficientMaterial=false.`,
       '5. Формулировки вопросов, вариантов и explanationRu пиши на русском языке, бережно сохраняя оригинальные термины/цитаты из учебника (в том числе румынские диакритики ă, â, î, ș, ț). В explanationRo продублируй короткое пояснение на румынском.',
@@ -320,21 +437,16 @@ function buildQuizSystemInstruction(
     ].join('\n');
   }
 
-  const subjectGuidance =
-    subjectId === 'istorie'
-      ? 'Folosește categorii potrivite: chronology (date/ordine), terminology (concepte), comprehension (cauze/fapte) sau carelessness.'
-      : 'Păstrează impecabil diacriticele românești (ă, â, î, ș, ț, Ă, Â, Î, Ș, Ț) și citatele exacte din text. Folosește categorii potrivite: comprehension, terminology sau carelessness.';
-
   return [
     `Generează până la ${questionCount} întrebări scurte și DISTINCTE de verificare pentru un elev din clasa a ${ROMAN_GRADE[grade]}-a, strict din fragmentele de manual furnizate.`,
     gradeGuide,
     difficultyGuide,
     'Reguli obligatorii:',
-    '1. Fiecare întrebare, opțiune, răspuns corect și explicație trebuie să se bazeze 100% pe faptele existente în fragmentele primite. Nu inventa niciodată date, nume, citate sau concepte externe.',
+    '1. Fiecare întrebare, opțiune, răspuns corect și explicație trebuie să se bazeze 100% pe faptele existente în fragmentele primite. Nu inventa niciodată date, nume, formule, citate sau concepte externe.',
     `2. Păstrează echilibrul tipurilor de întrebări pentru testul cerut (${questionCount} întrebări):`,
     '   - multiple_choice (4 opțiuni clare, un singur răspuns corect);',
     '   - true_false (afirmație clară de evaluat cu Adevărat/Fals);',
-    `   - short_answer — exact ${shortAnswerTarget} întrebări scurte deschise (răspuns de 1–5 cuvinte, un an sau o idee-cheie), cu expectedAnswer, acceptedKeywords (2–5 cuvinte-cheie exacte din text) și minKeywordsRequired (1 sau 2).`,
+    `   - short_answer — exact ${shortAnswerTarget} întrebări scurte deschise (răspuns de 1–5 cuvinte, un an, o formulă sau o idee-cheie), cu expectedAnswer, acceptedKeywords (2–5 cuvinte-cheie exacte din text) și minKeywordsRequired (1 sau 2).`,
     '3. INTERZIS dublurile: fiecare întrebare trebuie să verifice un fapt sau un concept diferit.',
     `4. Dacă fragmentele primite NU conțin suficiente fapte distincte pentru ${questionCount} întrebări, generează numărul maxim posibil fără să inventezi, setează insufficientMaterial=true și scrie un avertisment scurt: materialNoteRo (română) și materialNoteRu (rusă). Altfel insufficientMaterial=false.`,
     '5. Limba întrebărilor, opțiunilor și explanationRo este STRICT română, cu diacritice corecte (ă, â, î, ș, ț). explanationRu este 1 propoziție scurtă în rusă pentru părinte.',
@@ -564,6 +676,8 @@ async function startServer() {
     }
 
     const cleanChunks = sanitizeIncomingChunks(body.chunks);
+    const customNameRu = sanitizeSubjectName(body.subjectNameRu ?? body.subjectName);
+    const customNameRo = sanitizeSubjectName(body.subjectNameRo ?? body.subjectName);
     if (cleanChunks.length === 0) {
       res.json(
         buildNotInBaseResponse(
@@ -571,6 +685,8 @@ async function startServer() {
           grade,
           uiLang,
           'Нет чистых фрагментов учебника по теме — ответ сформирован без обращения к Gemini.',
+          customNameRu,
+          customNameRo,
         ),
       );
       return;
@@ -589,12 +705,18 @@ async function startServer() {
     }
 
     const contextBlock = formatChunksForPrompt(cleanChunks);
-    const subjectLabel = formatSubjectLabel(subjectId, grade, uiLang);
+    const subjectLabel = formatSubjectLabel(subjectId, grade, uiLang, customNameRu, customNameRo);
 
     try {
       const interaction = await ai.interactions.create({
         model: MODEL_NAME,
-        system_instruction: buildTutorSystemInstruction(subjectId, grade, uiLang),
+        system_instruction: buildTutorSystemInstruction(
+          subjectId,
+          grade,
+          uiLang,
+          customNameRu,
+          customNameRo,
+        ),
         input: [
           `Materie / Предмет: ${subjectLabel}`,
           `Clasa / Класс: ${grade}`,
@@ -742,7 +864,9 @@ async function startServer() {
       return;
     }
 
-    const subjectLabel = formatSubjectLabel(subjectId, grade, uiLang);
+    const customNameRu = sanitizeSubjectName(body.subjectNameRu ?? body.subjectName);
+    const customNameRo = sanitizeSubjectName(body.subjectNameRo ?? body.subjectName);
+    const subjectLabel = formatSubjectLabel(subjectId, grade, uiLang, customNameRu, customNameRo);
     const fallbackTopic =
       (typeof body.topicTitle === 'string' && body.topicTitle.trim().slice(0, 160)) ||
       cleanChunks[0].topic ||
@@ -754,7 +878,14 @@ async function startServer() {
     try {
       const interaction = await ai.interactions.create({
         model: MODEL_NAME,
-        system_instruction: buildQuizSystemInstruction(subjectId, grade, uiLang, questionCount),
+        system_instruction: buildQuizSystemInstruction(
+          subjectId,
+          grade,
+          uiLang,
+          questionCount,
+          customNameRu,
+          customNameRo,
+        ),
         input: [
           `Materie / Предмет: ${subjectLabel}`,
           `Clasa / Класс: ${grade}`,

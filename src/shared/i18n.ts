@@ -22,18 +22,111 @@ export function formatGradeShort(grade: GradeLevel, lang: UiLanguage): string {
   return lang === 'ro' ? `cl. a ${ROMANIAN_GRADE_ORDINALS[grade]}-a` : `${grade} кл.`;
 }
 
-export function getSubjectTitle(subjectId: SubjectId, lang: UiLanguage): string {
-  if (subjectId === 'limba_romana') {
-    return lang === 'ro' ? 'Limba și literatura română' : 'Румынский язык и литература';
+const STANDARD_SUBJECT_META: Record<
+  string,
+  {
+    titleRo: string;
+    shortRo: string;
+    titleRu: string;
+    shortRu: string;
+    descRo: string;
+    descRu: string;
   }
-  return lang === 'ro' ? 'Istorie' : 'История';
+> = {
+  istorie: {
+    titleRo: 'Istorie',
+    shortRo: 'Istorie',
+    titleRu: 'История',
+    shortRu: 'История',
+    descRo: 'Structură pregătită pentru manualul și lecțiile tale.',
+    descRu: 'Базовый предмет, готовый к подключению учебника и тем.',
+  },
+  limba_romana: {
+    titleRo: 'Limba și literatura română',
+    shortRo: 'Română',
+    titleRu: 'Румынский язык и литература',
+    shortRu: 'Румынский',
+    descRo: 'Secțiune pentru lectură, înțelegerea textului și manuale încărcate.',
+    descRu: 'Раздел для чтения, разбора текстов и загруженных учебников.',
+  },
+  matematica: {
+    titleRo: 'Matematică',
+    shortRo: 'Matematică',
+    titleRu: 'Математика',
+    shortRu: 'Матем.',
+    descRo: 'Formule, exerciții pas cu pas și reguli din manual.',
+    descRu: 'Формулы, пошаговые решения и правила из учебника.',
+  },
+  geografia: {
+    titleRo: 'Geografie',
+    shortRo: 'Geografie',
+    titleRu: 'География',
+    shortRu: 'Геогр.',
+    descRo: 'Regiuni, hărți, climă și noțiuni din manual.',
+    descRu: 'Регионы, карты, климат и понятия из учебника.',
+  },
+  biologia: {
+    titleRo: 'Biologie',
+    shortRo: 'Biologie',
+    titleRu: 'Биология',
+    shortRu: 'Биол.',
+    descRo: 'Procese naturale, organisme și definiții din manual.',
+    descRu: 'Природные процессы, организмы и термины из учебника.',
+  },
+  informatica: {
+    titleRo: 'Informatică',
+    shortRo: 'Informatică',
+    titleRu: 'Информатика',
+    shortRu: 'Информ.',
+    descRo: 'Algoritmi, logică și concepte digitale din manual.',
+    descRu: 'Алгоритмы, логика и цифровые понятия из учебника.',
+  },
+  fizica: {
+    titleRo: 'Fizică',
+    shortRo: 'Fizică',
+    titleRu: 'Физика',
+    shortRu: 'Физика',
+    descRo: 'Legi, mărimi fizice și exemple din manual.',
+    descRu: 'Законы, физические величины и примеры из учебника.',
+  },
+  chimia: {
+    titleRo: 'Chimie',
+    shortRo: 'Chimie',
+    titleRu: 'Химия',
+    shortRu: 'Химия',
+    descRo: 'Substanțe, reacții și formule din manual.',
+    descRu: 'Вещества, реакции и формулы из учебника.',
+  },
+  limba_engleza: {
+    titleRo: 'Limba engleză',
+    shortRo: 'Engleză',
+    titleRu: 'Английский язык',
+    shortRu: 'Англ.',
+    descRo: 'Vocabular, gramatică și texte din manual.',
+    descRu: 'Лексика, грамматика и тексты из учебника.',
+  },
+};
+
+export function getSubjectTitle(
+  subjectId: SubjectId,
+  lang: UiLanguage,
+  customTitle?: string,
+): string {
+  const meta = STANDARD_SUBJECT_META[subjectId];
+  if (meta) return lang === 'ro' ? meta.titleRo : meta.titleRu;
+  if (customTitle?.trim()) return customTitle.trim();
+  return subjectId.replace(/^custom_/, '').replace(/_/g, ' ');
 }
 
-export function getSubjectShortTitle(subjectId: SubjectId, lang: UiLanguage): string {
-  if (subjectId === 'limba_romana') {
-    return lang === 'ro' ? 'Română' : 'Румынский';
-  }
-  return lang === 'ro' ? 'Istorie' : 'История';
+export function getSubjectShortTitle(
+  subjectId: SubjectId,
+  lang: UiLanguage,
+  customTitle?: string,
+): string {
+  const meta = STANDARD_SUBJECT_META[subjectId];
+  if (meta) return lang === 'ro' ? meta.shortRo : meta.shortRu;
+  if (customTitle?.trim()) return customTitle.trim().slice(0, 18);
+  return subjectId.replace(/^custom_/, '').replace(/_/g, ' ').slice(0, 18);
 }
 
 export function getSubjectDescription(
@@ -42,14 +135,13 @@ export function getSubjectDescription(
   lang: UiLanguage,
 ): string {
   const g = formatGradeLabel(grade, lang);
-  if (subjectId === 'limba_romana') {
-    return lang === 'ro'
-      ? `${g} · Secțiune pentru lectură, înțelegerea textului și manuale încărcate.`
-      : `${g} · Раздел для чтения, разбора текстов и загруженных учебников.`;
+  const meta = STANDARD_SUBJECT_META[subjectId];
+  if (meta) {
+    return `${g} · ${lang === 'ro' ? meta.descRo : meta.descRu}`;
   }
   return lang === 'ro'
-    ? `${g} · Structură pregătită pentru manualul și lecțiile tale.`
-    : `${g} · Активный предмет, готовый к подключению учебника и тем.`;
+    ? `${g} · Materie adăugată de părinte, pregătită pentru manual și fragmente.`
+    : `${g} · Предмет, добавленный родителем, готов к загрузке учебника и тем.`;
 }
 
 export function getErrorCategoryLabel(category: string, lang: UiLanguage): string {
@@ -255,6 +347,12 @@ export const UI_TEXT = {
       newStudentName: 'Имя ученика',
       newStudentPlaceholder: 'Например: Ана или Михай',
       newStudentGrade: 'Класс',
+      signInRequiredTitle: 'Войдите как родитель, чтобы начать',
+      signInRequiredDesc:
+        'Создание профилей учеников, загрузка учебников и сохранение прогресса доступны только в аккаунте родителя (Firebase Auth). Чтобы просто посмотреть интерфейс, откройте демо-режим.',
+      signInParentBtn: 'Войти / Зарегистрироваться как родитель',
+      demoViewBtn: 'Демо-просмотр (только чтение)',
+      demoHint: 'Примеры 6 класса: Istorie и Limba și literatura română, без сохранения данных.',
     },
     pin: {
       parentTitle: 'Вход для родителя',
@@ -501,6 +599,17 @@ export const UI_TEXT = {
       resetBtn: 'Очистить данные',
       uiLangTitle: 'Язык интерфейса',
       uiLangDesc: 'Переключает все меню, кнопки, подсказки и ответы AI-репетитора между русским и румынским.',
+      activeSubjectsLabel: 'Активные предметы ученика:',
+      activeSubjectsMinHint: 'Должен оставаться хотя бы 1 активный предмет.',
+      customSubjectsTitle: 'Свои предметы',
+      customSubjectsDesc:
+        'Добавьте любой школьный предмет с названием на русском и румынском (например, Литература, Обществознание, Музыка). Он сразу появится в профилях детей и в учебниках.',
+      customSubjectRuPlaceholder: 'Название на русском (напр. Литература)',
+      customSubjectRoPlaceholder: 'Denumire în română (ex. Literatură)',
+      customSubjectAddBtn: 'Добавить предмет',
+      customSubjectAdded: 'Предмет «{name}» добавлен и доступен для выбора.',
+      customSubjectRemoved: 'Свой предмет удалён.',
+      customSubjectEmpty: 'Своих предметов пока нет. Можно выбрать из 9 стандартных или добавить свой.',
     },
     textbookManager: {
       storageCloud:
@@ -561,6 +670,46 @@ export const UI_TEXT = {
       flaggedScope: 'требующие проверки',
       updatedCount: 'Обновлено и принято фрагментов: {count}.',
     },
+    demo: {
+      bannerStudent:
+        'Демо-режим (только чтение) · Данные не сохраняются. Войдите как родитель, чтобы работать со своими детьми.',
+      bannerParent:
+        'Демо-кабинет (только чтение) · Импорт PDF, изменение профилей, классов и PIN заблокированы. Данные не сохраняются.',
+      signInBtn: 'Войти как родитель',
+      exitDemo: 'Выйти из демо',
+      readOnlyNotice: 'Только чтение · в демо-режиме изменения и сохранение отключены.',
+      tutorDisabledHint:
+        'В демо-режиме отправка новых вопросов отключена. Войдите как родитель, чтобы загрузить свои учебники.',
+      quizNotSaved:
+        'Демо-просмотр: результат проверен локально и никуда не сохраняется.',
+      quizGenerateDisabled:
+        'В демо-режиме генерация новых тестов отключена. Вы можете пройти готовый пример теста ниже.',
+      errorResolveDisabled: 'Недоступно в демо-режиме (только чтение)',
+      settingsBannerTitle: 'Демо-режим: все действия записи заблокированы',
+      settingsBannerDesc:
+        'Вы просматриваете безопасный пример для 6 класса. Создание учеников, смена класса, загрузка PDF, смена PIN и сохранение прогресса недоступны без входа родителя.',
+      pdfBlockedTitle: 'Импорт и редактирование заблокированы в демо-режиме',
+      pdfBlockedDesc:
+        'Ниже показаны учебные примеры 6 класса (Istorie и Limba și literatura română). Войдите или зарегистрируйтесь как родитель, чтобы загружать свои PDF и редактировать фрагменты.',
+      notesReadOnly: 'В демо-режиме добавление и удаление заметок отключены.',
+    },
+    draftImport: {
+      title: 'Импортировать локальный черновик в мой аккаунт?',
+      desc: 'В памяти этого браузера обнаружены старые локальные данные без привязки к аккаунту: учеников — {profiles}, учебников — {textbooks}, фрагментов — {chunks}. Они не привязываются автоматически.',
+      verifyFirst:
+        'Сначала подтвердите ваш email, чтобы правила Firestore разрешили запись черновика в ваш аккаунт.',
+      importBtn: 'Импортировать в мой аккаунт',
+      importing: 'Перенос...',
+      discardBtn: 'Удалить черновик',
+      laterBtn: 'Позже',
+      importedOk:
+        'Черновик перенесён в ваш аккаунт (учеников: {profiles}, учебников: {textbooks}, фрагментов: {chunks}).',
+      importedSkipped:
+        ' Перенесено с ограничением до 2 профилей (пропущено: {skipped}).',
+      discardedOk: 'Старый локальный черновик удалён из браузера.',
+      importError:
+        'Не удалось импортировать черновик в Firestore. Проверьте подтверждение email, интернет и правила безопасности.',
+    },
   },
   ro: {
     common: {
@@ -608,6 +757,12 @@ export const UI_TEXT = {
       newStudentName: 'Numele elevului',
       newStudentPlaceholder: 'Ex: Ana sau Mihai',
       newStudentGrade: 'Clasa',
+      signInRequiredTitle: 'Autentifică-te ca părinte pentru a începe',
+      signInRequiredDesc:
+        'Crearea profilurilor de elevi, încărcarea manualelor și salvarea progresului sunt disponibile doar în contul părintelui (Firebase Auth). Pentru o previzualizare rapidă, deschide modul demo.',
+      signInParentBtn: 'Autentificare / Înregistrare părinte',
+      demoViewBtn: 'Vizualizare demo (doar citire)',
+      demoHint: 'Exemple clasa a VI-a: Istorie și Limba și literatura română, fără salvare de date.',
     },
     pin: {
       parentTitle: 'Acces părinte',
@@ -854,6 +1009,17 @@ export const UI_TEXT = {
       resetBtn: 'Șterge datele locale',
       uiLangTitle: 'Limba interfeței',
       uiLangDesc: 'Comută toate meniurile, butoanele, indiciile și răspunsurile AI între română și rusă.',
+      activeSubjectsLabel: 'Materiile active ale elevului:',
+      activeSubjectsMinHint: 'Trebuie să rămână cel puțin 1 materie activă.',
+      customSubjectsTitle: 'Materii personalizate',
+      customSubjectsDesc:
+        'Adaugă orice materie școlară cu denumire în rusă și română (ex.: Educație civică, Muzică, Franceză). Va apărea imediat în profilurile copiilor și la manuale.',
+      customSubjectRuPlaceholder: 'Название на русском (ex. Французский)',
+      customSubjectRoPlaceholder: 'Denumire în română (ex. Limba franceză)',
+      customSubjectAddBtn: 'Adaugă materie',
+      customSubjectAdded: 'Materia „{name}” a fost adăugată și poate fi selectată.',
+      customSubjectRemoved: 'Materia personalizată a fost ștearsă.',
+      customSubjectEmpty: 'Nu există încă materii personalizate. Poți alege din cele 9 standard sau adăuga una.',
     },
     textbookManager: {
       storageCloud:
@@ -913,6 +1079,46 @@ export const UI_TEXT = {
       selectedScope: 'selectate',
       flaggedScope: 'de verificat',
       updatedCount: 'Fragmente actualizate și acceptate: {count}.',
+    },
+    demo: {
+      bannerStudent:
+        'Mod demo (doar citire) · Datele nu se salvează. Autentifică-te ca părinte pentru a lucra cu copiii tăi.',
+      bannerParent:
+        'Cabinet demo (doar citire) · Importul PDF, editarea profilurilor, claselor și PIN sunt blocate. Datele nu se salvează.',
+      signInBtn: 'Autentificare părinte',
+      exitDemo: 'Ieși din demo',
+      readOnlyNotice: 'Doar citire · în modul demo modificările și salvarea sunt dezactivate.',
+      tutorDisabledHint:
+        'În modul demo trimiterea întrebărilor noi este dezactivată. Autentifică-te ca părinte pentru a încărca manualele tale.',
+      quizNotSaved:
+        'Vizualizare demo: rezultatul a fost verificat local și nu se salvează.',
+      quizGenerateDisabled:
+        'În modul demo generarea de teste noi este dezactivată. Poți parcurge testul exemplu de mai jos.',
+      errorResolveDisabled: 'Indisponibil în modul demo (doar citire)',
+      settingsBannerTitle: 'Mod demo: toate acțiunile de scriere sunt blocate',
+      settingsBannerDesc:
+        'Vizualizezi un exemplu sigur pentru clasa a VI-a. Crearea elevilor, schimbarea clasei, importul PDF, schimbarea PIN și salvarea progresului necesită autentificarea părintelui.',
+      pdfBlockedTitle: 'Importul și editarea sunt blocate în modul demo',
+      pdfBlockedDesc:
+        'Mai jos sunt afișate exemple pentru clasa a VI-a (Istorie și Limba și literatura română). Autentifică-te sau înregistrează-te ca părinte pentru a încărca propriile PDF-uri.',
+      notesReadOnly: 'În modul demo adăugarea și ștergerea notelor sunt dezactivate.',
+    },
+    draftImport: {
+      title: 'Imporți ciorna locală în contul tău?',
+      desc: 'În memoria acestui browser există date locale vechi fără proprietar: elevi — {profiles}, manuale — {textbooks}, fragmente — {chunks}. Acestea nu se leagă automat de contul tău.',
+      verifyFirst:
+        'Confirmă mai întâi adresa de email pentru ca regulile Firestore să permită salvarea ciornei în contul tău.',
+      importBtn: 'Importă în contul meu',
+      importing: 'Se importă...',
+      discardBtn: 'Șterge ciorna',
+      laterBtn: 'Mai târziu',
+      importedOk:
+        'Ciorna a fost importată în contul tău (elevi: {profiles}, manuale: {textbooks}, fragmente: {chunks}).',
+      importedSkipped:
+        ' Limită de 2 profiluri atinsă (omise: {skipped}).',
+      discardedOk: 'Ciorna locală veche a fost ștearsă din browser.',
+      importError:
+        'Nu s-a putut importa ciorna în Firestore. Verifică emailul confirmat, rețeaua și regulile de securitate.',
     },
   },
 } as const;

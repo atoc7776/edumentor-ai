@@ -1,7 +1,9 @@
+import { resolveSubjectTitle } from '@/src/modules/textbookBase';
 import { STORAGE_KEYS, readStorage, writeStorage } from '@/src/shared/storage';
+import type { SubjectId } from '@/src/shared/types';
 import type { ParentDashboardSnapshot } from './types';
 
-export type ReviewNoteSubject = 'general' | 'istorie' | 'limba_romana';
+export type ReviewNoteSubject = 'general' | SubjectId;
 
 export interface ParentReviewNote {
   id: string;
@@ -11,11 +13,10 @@ export interface ParentReviewNote {
   createdAt: string;
 }
 
-const SUBJECT_LABEL_RU: Record<ReviewNoteSubject, string> = {
-  general: 'Общее',
-  istorie: 'История',
-  limba_romana: 'Румынский язык',
-};
+function getReviewSubjectLabelRu(subject: ReviewNoteSubject, parentUid: string | null): string {
+  if (subject === 'general') return 'Общее';
+  return resolveSubjectTitle(subject, 'ru', parentUid);
+}
 
 function createNoteId(): string {
   if (typeof window !== 'undefined' && window.crypto?.randomUUID) {
@@ -75,8 +76,9 @@ export function buildParentReviewReportText(params: {
   studentName: string;
   snapshot: ParentDashboardSnapshot;
   notes: ParentReviewNote[];
+  parentUid?: string | null;
 }): string {
-  const { studentName, snapshot, notes } = params;
+  const { studentName, snapshot, notes, parentUid = null } = params;
   const lines: string[] = [];
   const today = new Date().toISOString().slice(0, 10);
 
@@ -96,7 +98,7 @@ export function buildParentReviewReportText(params: {
     lines.push('- Пока нет неразобранных тем.');
   } else {
     for (const topic of snapshot.problemTopics) {
-      const subj = topic.subjectId === 'limba_romana' ? 'Румынский язык' : 'История';
+      const subj = getReviewSubjectLabelRu(topic.subjectId, parentUid);
       lines.push(`- ${subj} · ${topic.topicTitle}: ${topic.unresolvedErrorsCount} ош.`);
     }
   }
@@ -108,7 +110,7 @@ export function buildParentReviewReportText(params: {
     lines.push('- Нет открытых ошибок.');
   } else {
     for (const err of openErrors) {
-      const subj = err.subjectId === 'limba_romana' ? 'Румынский язык' : 'История';
+      const subj = getReviewSubjectLabelRu(err.subjectId, parentUid);
       lines.push(`- [${subj} · ${err.topicTitle} · ${err.category}] ${err.questionSummary}`);
       if (err.noteRu) {
         lines.push(`  Пояснение: ${err.noteRu}`);
@@ -122,7 +124,9 @@ export function buildParentReviewReportText(params: {
     lines.push('- Заметок пока нет.');
   } else {
     for (const note of notes) {
-      lines.push(`- [${SUBJECT_LABEL_RU[note.subject]} · ${note.createdAt.slice(0, 10)}] ${note.text}`);
+      lines.push(
+        `- [${getReviewSubjectLabelRu(note.subject, parentUid)} · ${note.createdAt.slice(0, 10)}] ${note.text}`,
+      );
     }
   }
 

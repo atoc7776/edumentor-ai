@@ -21,11 +21,11 @@ import {
 import { ErrorReviewView } from '@/src/modules/errorAnalysis';
 import { ParentCabinet } from '@/src/modules/parentDashboard';
 import {
-  createCloudStudentProfile,
   fetchCloudStudentProfiles,
   getActiveProfileId,
-  listStudentProfiles,
-  saveStudentProfiles,
+  getProfileActiveSubjectIds,
+  listProfilesForOwner,
+  saveProfilesForOwner,
   setActiveProfileId,
   touchCloudStudentActivity,
   touchStudentProfileActivity,
@@ -53,6 +53,7 @@ import {
 import { TutorWorkspace } from '@/src/modules/tutor';
 import { EntryScreen } from '@/src/pages/EntryScreen';
 import { StudentHomeView } from '@/src/pages/StudentHomeView';
+import { DEMO_PROFILE } from '@/src/shared/demoData';
 import { UI_TEXT, interpolate } from '@/src/shared/i18n';
 import {
   STORAGE_KEYS,
@@ -60,12 +61,13 @@ import {
   readStorage,
   writeStorage,
 } from '@/src/shared/storage';
-import type {
-  AppRole,
-  ParentSectionId,
-  StudentTabId,
-  SubjectId,
-  UiLanguage,
+import {
+  BASE_SUBJECT_IDS,
+  type AppRole,
+  type ParentSectionId,
+  type StudentTabId,
+  type SubjectId,
+  type UiLanguage,
 } from '@/src/shared/types';
 
 type PinPromptState =
@@ -81,7 +83,7 @@ function loadInitialUiLang(): UiLanguage {
 }
 
 export default function App() {
-  const [profiles, setProfiles] = useState<StudentProfile[]>(() => listStudentProfiles());
+  const [profiles, setProfiles] = useState<StudentProfile[]>([]);
   const [activeProfileId, setActiveProfileIdState] = useState<string | null>(() =>
     getActiveProfileId(),
   );
@@ -89,6 +91,7 @@ export default function App() {
     getActiveProfileId(),
   );
   const [role, setRole] = useState<ExtendedRole>('entry');
+  const [isDemoMode, setIsDemoMode] = useState(false);
   const [studentTab, setStudentTab] = useState<StudentTabId>('home');
   const [selectedSubjectId, setSelectedSubjectId] = useState<SubjectId>('istorie');
   const [parentSection, setParentSection] = useState<ParentSectionId>('overview');
@@ -102,11 +105,19 @@ export default function App() {
   const [pendingQuizChunks, setPendingQuizChunks] = useState<TextbookChunkRecord[] | null>(null);
   const [pendingQuizTopic, setPendingQuizTopic] = useState<string>('');
   const [dataSyncVersion, setDataSyncVersion] = useState(0);
+  const [subjectsVersion, setSubjectsVersion] = useState(0);
 
-  const activeProfile =
-    profiles.find((item) => item.id === activeProfileId) ?? profiles[0] ?? null;
-  const effectiveParentUid = parentUser?.uid ?? null;
-  const canSyncCloud = Boolean(isFirebaseConfigured && parentUser?.emailVerified);
+  const visibleProfiles = isDemoMode ? [DEMO_PROFILE] : parentUser ? profiles : [];
+  const activeProfile = isDemoMode
+    ? DEMO_PROFILE
+    : visibleProfiles.find((item) => item.id === activeProfileId) ?? visibleProfiles[0] ?? null;
+  const effectiveParentUid = isDemoMode ? null : parentUser?.uid ?? null;
+  const canSyncCloud = Boolean(!isDemoMode && isFirebaseConfigured && parentUser?.emailVerified);
+  const activeProfileSubjectIds: SubjectId[] = isDemoMode
+    ? [...BASE_SUBJECT_IDS]
+    : activeProfile
+      ? getProfileActiveSubjectIds(activeProfile)
+      : [...BASE_SUBJECT_IDS];
   const pText = UI_TEXT[uiLang].pin;
   const cText = UI_TEXT[uiLang].common;
 
@@ -114,14 +125,29 @@ export default function App() {
     document.documentElement.lang = uiLang;
   }, [uiLang]);
 
+  useEffect(() => {
+    if (!activeProfile) return;
+    const allowed: readonly SubjectId[] = isDemoMode
+      ? BASE_SUBJECT_IDS
+      : getProfileActiveSubjectIds(activeProfile);
+    if (
+      !allowed.includes(selectedSubjectId) &&
+      (isDemoMode || !hasCleanChunksForSubject(effectiveParentUid, selectedSubjectId, activeProfile.grade))
+    ) {
+      setSelectedSubjectId(allowed[0] ?? 'istorie');
+    }
+  }, [activeProfile, effectiveParentUid, isDemoMode, selectedSubjectId, subjectsVersion]);
+
   const handleChangeUiLang = (nextLang: UiLanguage) => {
     const safeLang: UiLanguage = nextLang === 'ru' ? 'ru' : 'ro';
     setUiLangState(safeLang);
     writeStorage(STORAGE_KEYS.uiLang, safeLang);
-    if (role === 'student' && activeProfile) {
-      const updated = updateStudentProfileLanguage(activeProfile.id, safeLang);
+    if (!isDemoMode && parentUser && role === 'student' && activeProfile) {
+      const updated = updateStudentProfileLanguage(activeProfile.id, safeLang).filter(
+        (item) => item.ownerUid === parentUser.uid,
+      );
       setProfiles(updated);
-      if (parentUser?.emailVerified) {
+      if (parentUser.emailVerified) {
         void updateCloudStudentLanguage(parentUser.uid, activeProfile.id, safeLang).catch(() => {});
       }
     }
@@ -143,7 +169,7 @@ export default function App() {
 
     const cloudProfiles = await fetchCloudStudentProfiles(user.uid);
     if (cloudProfiles.length > 0) {
-      const saved = saveStudentProfiles(cloudProfiles);
+      const saved = saveProfilesForOwner(user.uid, cloudProfiles);
       setProfiles(saved);
       setParentSelectedProfileId((prev) =>
         prev && saved.some((item) => item.id === prev) ? prev : saved[0]?.id ?? null,
@@ -170,7 +196,8 @@ export default function App() {
     saveLocalTextbooks([...otherBooks, ...cloudTextbooks]);
     saveLocalTextbookChunks([...otherChunks, ...cloudChunks]);
 
-    const targetStudents = cloudProfiles.length > 0 ? cloudProfiles : listStudentProfiles();
+    const targetStudents =
+      cloudProfiles.length > 0 ? cloudProfiles : listProfilesForOwner(user.uid);
     await Promise.all(
       targetStudents.map((student) => syncStudentLearningFromCloud(user.uid, student.id)),
     );
@@ -178,13 +205,30 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    if (!authReady || !parentUser || !parentUser.emailVerified) return;
-    void syncFromCloud(parentUser).catch(() => {
-      // Structured Firestore error is already logged by handleFirestoreError.
-    });
+    if (!authReady) return;
+    if (!parentUser) {
+      setProfiles([]);
+      setActiveProfileIdState(null);
+      setParentSelectedProfileId(null);
+      return;
+    }
+    const owned = listProfilesForOwner(parentUser.uid);
+    setProfiles(owned);
+    setActiveProfileIdState((prev) =>
+      prev && owned.some((item) => item.id === prev) ? prev : owned[0]?.id ?? null,
+    );
+    setParentSelectedProfileId((prev) =>
+      prev && owned.some((item) => item.id === prev) ? prev : owned[0]?.id ?? null,
+    );
+    if (parentUser.emailVerified) {
+      void syncFromCloud(parentUser).catch(() => {
+        // Structured Firestore error is already logged by handleFirestoreError.
+      });
+    }
   }, [authReady, parentUser, syncFromCloud]);
 
   const handleToggleTestMode = (nextValue?: boolean) => {
+    if (isDemoMode) return;
     const resolved = typeof nextValue === 'boolean' ? nextValue : !testMode;
     persistTestMode(resolved);
     setTestModeState(resolved);
@@ -193,12 +237,40 @@ export default function App() {
     }
   };
 
+  const handleEnterDemo = () => {
+    setPinPrompt(null);
+    setPinError(null);
+    setPendingQuizChunks(null);
+    setPendingQuizTopic('');
+    setSelectedSubjectId('istorie');
+    setStudentTab('home');
+    setIsDemoMode(true);
+    setRole('student');
+  };
+
+  const handleExitDemo = () => {
+    setIsDemoMode(false);
+    setPendingQuizChunks(null);
+    setPendingQuizTopic('');
+    setRole('entry');
+  };
+
+  const handleSignInFromDemo = () => {
+    setIsDemoMode(false);
+    setPendingQuizChunks(null);
+    setPendingQuizTopic('');
+    setRole('parent_auth');
+  };
+
   const enterStudentProfile = (profile: StudentProfile) => {
+    if (!parentUser || isDemoMode) return;
     setActiveProfileId(profile.id);
     setActiveProfileIdState(profile.id);
-    const updated = touchStudentProfileActivity(profile.id);
+    const updated = touchStudentProfileActivity(profile.id).filter(
+      (item) => item.ownerUid === parentUser.uid,
+    );
     setProfiles(updated);
-    if (parentUser?.emailVerified) {
+    if (parentUser.emailVerified) {
       void touchCloudStudentActivity(parentUser.uid, profile.id).catch(() => {});
     }
     setStudentTab('home');
@@ -206,6 +278,10 @@ export default function App() {
   };
 
   const handleRequestSelectProfile = (profile: StudentProfile) => {
+    if (!parentUser) {
+      setRole('parent_auth');
+      return;
+    }
     if (profile.pinHash) {
       setPinError(null);
       setPinPrompt({ kind: 'student', profile });
@@ -214,17 +290,16 @@ export default function App() {
     enterStudentProfile(profile);
   };
 
-  const handleProfileCreated = (profile: StudentProfile) => {
-    const next = listStudentProfiles();
-    setProfiles(next);
-    setParentSelectedProfileId(profile.id);
-    if (parentUser?.emailVerified) {
-      void createCloudStudentProfile(parentUser.uid, profile).catch(() => {});
-    }
-    enterStudentProfile(profile);
-  };
-
   const enterParentCabinet = () => {
+    if (isDemoMode) {
+      setParentSection('overview');
+      setRole('parent');
+      return;
+    }
+    if (!parentUser) {
+      setRole('parent_auth');
+      return;
+    }
     void parentPinVersion;
     if (hasParentPin()) {
       setPinError(null);
@@ -236,7 +311,12 @@ export default function App() {
   };
 
   const handleOpenParent = () => {
-    if (isFirebaseConfigured && !parentUser) {
+    if (isDemoMode) {
+      setParentSection('overview');
+      setRole('parent');
+      return;
+    }
+    if (!parentUser) {
       setRole('parent_auth');
       return;
     }
@@ -246,7 +326,11 @@ export default function App() {
   const handleSwitchToStudent = () => {
     setPinPrompt(null);
     setPinError(null);
-    if (activeProfile) {
+    if (isDemoMode) {
+      setRole('student');
+      return;
+    }
+    if (parentUser && activeProfile) {
       setRole('student');
     } else {
       setRole('entry');
@@ -256,6 +340,11 @@ export default function App() {
   const handleParentSignOut = async () => {
     await signOutParent();
     setParentUser(null);
+    setProfiles([]);
+    setActiveProfileId(null);
+    setActiveProfileIdState(null);
+    setParentSelectedProfileId(null);
+    setIsDemoMode(false);
     setPendingQuizChunks(null);
     setPendingQuizTopic('');
     setDataSyncVersion((v) => v + 1);
@@ -292,7 +381,8 @@ export default function App() {
 
   const handleOpenSubject = (subjectId: SubjectId) => {
     if (
-      subjectId !== 'istorie' &&
+      !isDemoMode &&
+      !activeProfileSubjectIds.includes(subjectId) &&
       !hasCleanChunksForSubject(effectiveParentUid, subjectId, activeProfile?.grade)
     ) {
       return;
@@ -313,6 +403,7 @@ export default function App() {
   };
 
   const handleResetAllData = () => {
+    if (isDemoMode) return;
     clearAllEduMentorStorage();
     setProfiles([]);
     setActiveProfileIdState(null);
@@ -331,17 +422,21 @@ export default function App() {
           testMode={testMode}
           onToggleTestMode={() => handleToggleTestMode()}
           onAuthenticated={(user) => {
+            setIsDemoMode(false);
             setParentUser(user);
+            const owned = listProfilesForOwner(user.uid);
+            setProfiles(owned);
+            setParentSelectedProfileId(owned[0]?.id ?? null);
             setParentSection('overview');
             setRole('parent');
           }}
-          onContinueLocal={() => enterParentCabinet()}
+          onEnterDemo={handleEnterDemo}
           onBack={handleSwitchToStudent}
         />
       );
     }
 
-    if (role === 'parent') {
+    if (role === 'parent' && (isDemoMode || parentUser)) {
       return (
         <ParentShell
           activeSection={parentSection}
@@ -351,24 +446,29 @@ export default function App() {
           onToggleTestMode={() => handleToggleTestMode()}
           onSelectSection={setParentSection}
           onExitParent={handleSwitchToStudent}
+          isDemoMode={isDemoMode}
+          onSignInFromDemo={handleSignInFromDemo}
+          onExitDemo={handleExitDemo}
         >
           <ParentCabinet
-            key={`parent-${parentSection}-${dataSyncVersion}`}
+            key={`parent-${isDemoMode ? 'demo' : parentUser?.uid ?? 'none'}-${parentSection}-${dataSyncVersion}`}
             section={parentSection}
-            profiles={profiles}
-            parentUser={parentUser}
+            profiles={visibleProfiles}
+            parentUser={isDemoMode ? null : parentUser}
             uiLang={uiLang}
             onChangeUiLang={handleChangeUiLang}
-            selectedProfileId={parentSelectedProfileId}
+            selectedProfileId={isDemoMode ? DEMO_PROFILE.id : parentSelectedProfileId}
             onSelectProfileId={setParentSelectedProfileId}
             testMode={testMode}
             onToggleTestMode={(enabled) => handleToggleTestMode(enabled)}
             onProfilesChanged={(next) => {
-              setProfiles(next);
-              if (next.length > 0 && !next.some((item) => item.id === activeProfileId)) {
-                setActiveProfileId(next[0].id);
-                setActiveProfileIdState(next[0].id);
-              } else if (next.length === 0) {
+              if (isDemoMode || !parentUser) return;
+              const scoped = next.filter((item) => item.ownerUid === parentUser.uid);
+              setProfiles(scoped);
+              if (scoped.length > 0 && !scoped.some((item) => item.id === activeProfileId)) {
+                setActiveProfileId(scoped[0].id);
+                setActiveProfileIdState(scoped[0].id);
+              } else if (scoped.length === 0) {
                 setActiveProfileId(null);
                 setActiveProfileIdState(null);
               }
@@ -376,17 +476,27 @@ export default function App() {
             onParentPinChanged={() => setParentPinVersion((v) => v + 1)}
             onParentUserChanged={setParentUser}
             onSyncFromCloud={async () => {
-              if (parentUser) await syncFromCloud(parentUser);
+              if (!isDemoMode && parentUser) await syncFromCloud(parentUser);
             }}
             onSignOutParent={handleParentSignOut}
-            onOpenParentAuth={() => setRole('parent_auth')}
+            onOpenParentAuth={() => {
+              setIsDemoMode(false);
+              setRole('parent_auth');
+            }}
             onResetAllData={handleResetAllData}
+            isDemoMode={isDemoMode}
+            onDraftsImported={() => {
+              setDataSyncVersion((v) => v + 1);
+            }}
+            onSubjectsChanged={() => {
+              setSubjectsVersion((v) => v + 1);
+            }}
           />
         </ParentShell>
       );
     }
 
-    if (role === 'student' && activeProfile) {
+    if (role === 'student' && activeProfile && (isDemoMode || parentUser)) {
       return (
         <StudentShell
           profile={activeProfile}
@@ -396,40 +506,55 @@ export default function App() {
           testMode={testMode}
           onToggleTestMode={() => handleToggleTestMode()}
           onSelectTab={setStudentTab}
-          onSwitchProfile={() => setRole('entry')}
+          onSwitchProfile={() => {
+            if (isDemoMode) {
+              handleExitDemo();
+              return;
+            }
+            setRole('entry');
+          }}
           onOpenParent={handleOpenParent}
+          isDemoMode={isDemoMode}
+          onSignInFromDemo={handleSignInFromDemo}
+          onExitDemo={handleExitDemo}
         >
           {studentTab === 'home' && (
             <StudentHomeView
-              key={`home-${dataSyncVersion}-${activeProfile.grade}`}
+              key={`home-${isDemoMode ? 'demo' : dataSyncVersion}-${subjectsVersion}-${activeProfile.grade}`}
               profile={activeProfile}
               parentUid={effectiveParentUid}
               uiLang={uiLang}
               testMode={testMode}
+              isDemoMode={isDemoMode}
               onNavigate={setStudentTab}
               onOpenSubject={handleOpenSubject}
             />
           )}
           {studentTab === 'subjects' && (
             <SubjectList
-              key={`subjects-${dataSyncVersion}-${activeProfile.grade}`}
+              key={`subjects-${isDemoMode ? 'demo' : dataSyncVersion}-${subjectsVersion}-${activeProfile.grade}`}
               parentUid={effectiveParentUid}
               grade={activeProfile.grade}
               uiLang={uiLang}
               selectedSubjectId={selectedSubjectId}
+              activeSubjectIds={activeProfileSubjectIds}
               onOpenSubject={handleOpenSubject}
               testMode={testMode}
+              isDemoMode={isDemoMode}
             />
           )}
           {studentTab === 'tutor' && (
             <TutorWorkspace
+              key={`tutor-${isDemoMode ? 'demo' : dataSyncVersion}-${subjectsVersion}-${activeProfile.id}`}
               profileId={activeProfile.id}
               grade={activeProfile.grade}
               uiLang={uiLang}
               parentUid={effectiveParentUid}
               syncCloud={canSyncCloud}
               subjectId={selectedSubjectId}
+              activeSubjectIds={activeProfileSubjectIds}
               testMode={testMode}
+              isDemoMode={isDemoMode}
               onSelectSubject={setSelectedSubjectId}
               onGoToSubjects={() => setStudentTab('subjects')}
               onStartQuizFromChunks={handleStartQuizFromChunks}
@@ -437,13 +562,16 @@ export default function App() {
           )}
           {studentTab === 'quizzes' && (
             <QuizzesView
+              key={`quizzes-${isDemoMode ? 'demo' : dataSyncVersion}-${subjectsVersion}-${activeProfile.id}`}
               profileId={activeProfile.id}
               grade={activeProfile.grade}
               uiLang={uiLang}
               parentUid={effectiveParentUid}
               syncCloud={canSyncCloud}
               subjectId={selectedSubjectId}
+              activeSubjectIds={activeProfileSubjectIds}
               testMode={testMode}
+              isDemoMode={isDemoMode}
               initialChunks={pendingQuizChunks}
               initialTopicTitle={pendingQuizTopic}
               onClearInitialChunks={() => {
@@ -462,15 +590,19 @@ export default function App() {
               parentUid={effectiveParentUid}
               syncCloud={canSyncCloud}
               testMode={testMode}
+              isDemoMode={isDemoMode}
             />
           )}
           {studentTab === 'progress' && (
             <StudentProgressView
-              key={`progress-${dataSyncVersion}-${activeProfile.grade}`}
+              key={`progress-${isDemoMode ? 'demo' : dataSyncVersion}-${subjectsVersion}-${activeProfile.grade}`}
               profileId={activeProfile.id}
+              parentUid={effectiveParentUid}
               grade={activeProfile.grade}
               uiLang={uiLang}
+              activeSubjectIds={activeProfileSubjectIds}
               testMode={testMode}
+              isDemoMode={isDemoMode}
             />
           )}
         </StudentShell>
@@ -479,15 +611,16 @@ export default function App() {
 
     return (
       <EntryScreen
-        profiles={profiles}
-        activeProfileId={activeProfileId}
+        profiles={parentUser ? profiles : []}
+        activeProfileId={parentUser ? activeProfileId : null}
+        isAuthenticated={Boolean(parentUser)}
         uiLang={uiLang}
         onChangeUiLang={handleChangeUiLang}
         testMode={testMode}
         onToggleTestMode={() => handleToggleTestMode()}
         onSelectProfile={handleRequestSelectProfile}
-        onProfileCreated={handleProfileCreated}
         onOpenParent={handleOpenParent}
+        onEnterDemo={handleEnterDemo}
       />
     );
   };
