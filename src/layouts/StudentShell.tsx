@@ -11,6 +11,7 @@ import {
 import { LanguageToggle } from '@/src/components/LanguageToggle';
 import { LogoLongPress } from '@/src/components/LogoLongPress';
 import { ModeToggle } from '@/src/components/ModeToggle';
+import { PWAInstallButton } from '@/src/components/PWAInstallButton';
 import type { StudentProfile } from '@/src/modules/profiles';
 import { UI_TEXT, formatGradeLabel, getStudentNavItems } from '@/src/shared/i18n';
 import type { StudentTabId, UiLanguage } from '@/src/shared/types';
@@ -164,6 +165,7 @@ export function StudentShell({
             <span className="truncate text-[#526071]">{navLabels[activeTab].label}</span>
           </div>
           <div className="flex items-center gap-2.5 shrink-0">
+            <PWAInstallButton lang={uiLang} />
             <ModeToggle
               mode="student"
               lang={uiLang}
@@ -185,6 +187,7 @@ export function StudentShell({
             />
           </div>
           <div className="flex items-center gap-1.5 shrink-0">
+            <PWAInstallButton lang={uiLang} compact />
             <ModeToggle
               mode="student"
               lang={uiLang}

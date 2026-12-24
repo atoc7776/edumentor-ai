@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <rect width="512" height="512" fill="#0f172a" />
+  <circle cx="256" cy="256" r="196" fill="#162238" />
+  <!-- Open book emblem -->
+  <path
+    d="M126 196c0-10 8-18 18-18h70c19 0 34 11 42 28 8-17 23-28 42-28h70c10 0 18 8 18 18v152c0 10-8 18-18 18h-74c-16 0-30 8-38 22-8-14-22-22-38-22h-74c-10 0-18-8-18-18V196z"
+    fill="#1e3a5f"
+    stroke="#38bdf8"
+    stroke-width="14"
+    stroke-linejoin="round"
+  />
+  <path
+    d="M256 206v182"
+    stroke="#e2e8f0"
+    stroke-width="12"
+    stroke-linecap="round"
+  />
+  <!-- Stylized text lines on pages -->
+  <path d="M164 238h58M164 276h58M164 314h42" stroke="#bae6fd" stroke-width="11" stroke-linecap="round" />
+  <path d="M290 238h58M290 276h58M290 314h42" stroke="#e2e8f0" stroke-width="11" stroke-linecap="round" />
+  <!-- Guiding star spark above spine -->
+  <path
+    d="M256 108l11 26 26 11-26 11-11 26-11-26-26-11 26-11 11-26z"
+    fill="#38bdf8"
+  />
+</svg>

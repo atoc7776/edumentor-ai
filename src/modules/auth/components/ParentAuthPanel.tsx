@@ -3,6 +3,7 @@ import { KeyRound, MailCheck } from 'lucide-react';
 import { LanguageToggle } from '@/src/components/LanguageToggle';
 import { LogoLongPress } from '@/src/components/LogoLongPress';
 import { ModeToggle } from '@/src/components/ModeToggle';
+import { PWAInstallButton } from '@/src/components/PWAInstallButton';
 import type { UiLanguage } from '@/src/shared/types';
 import { isFirebaseConfigured, missingFirebaseEnvKeys } from '../firebase';
 import { mapFirebaseAuthError } from '../firebaseErrors';
@@ -150,6 +151,7 @@ export function ParentAuthPanel({
         <div className="mx-auto flex w-full max-w-5xl flex-wrap items-center justify-between gap-2 px-4 py-2.5 sm:px-8 sm:py-3">
           <LogoLongPress onLongPress={onToggleTestMode} testMode={testMode} />
           <div className="flex items-center gap-2 shrink-0">
+            <PWAInstallButton lang={uiLang} compact />
             <ModeToggle
               mode="parent"
               lang={uiLang}

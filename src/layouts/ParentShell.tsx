@@ -13,6 +13,7 @@ import {
 import { LanguageToggle } from '@/src/components/LanguageToggle';
 import { LogoLongPress } from '@/src/components/LogoLongPress';
 import { ModeToggle } from '@/src/components/ModeToggle';
+import { PWAInstallButton } from '@/src/components/PWAInstallButton';
 import { UI_TEXT, getParentNavItems } from '@/src/shared/i18n';
 import type { ParentSectionId, UiLanguage } from '@/src/shared/types';
 
@@ -141,6 +142,7 @@ export function ParentShell({
             <span className="truncate text-[#526071]">{navLabels[activeSection].label}</span>
           </div>
           <div className="flex items-center gap-2.5 shrink-0">
+            <PWAInstallButton lang={uiLang} />
             <ModeToggle
               mode="parent"
               lang={uiLang}
@@ -156,6 +158,7 @@ export function ParentShell({
           <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2">
             <LogoLongPress onLongPress={onToggleTestMode} testMode={testMode} className="text-base" />
             <div className="flex items-center gap-1.5 shrink-0">
+              <PWAInstallButton lang={uiLang} compact />
               <ModeToggle
                 mode="parent"
                 lang={uiLang}
