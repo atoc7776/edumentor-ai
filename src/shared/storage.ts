@@ -19,6 +19,29 @@ export const STORAGE_KEYS = {
   uiLang: `${STORAGE_PREFIX}ui.lang`,
 } as const;
 
+const CACHE_AND_DRAFT_KEYS: readonly string[] = [
+  STORAGE_KEYS.profiles,
+  STORAGE_KEYS.activeProfileId,
+  STORAGE_KEYS.textbookUnits,
+  STORAGE_KEYS.lessons,
+  STORAGE_KEYS.textbooks,
+  STORAGE_KEYS.textbookChunks,
+  STORAGE_KEYS.tutorSessions,
+  STORAGE_KEYS.quizDefinitions,
+  STORAGE_KEYS.quizAttempts,
+  STORAGE_KEYS.errorRecords,
+  STORAGE_KEYS.studySessions,
+  STORAGE_KEYS.parentReviewNotes,
+  STORAGE_KEYS.customSubjects,
+];
+
+const STUDENT_SCOPED_LIST_KEYS: readonly string[] = [
+  STORAGE_KEYS.tutorSessions,
+  STORAGE_KEYS.quizAttempts,
+  STORAGE_KEYS.errorRecords,
+  STORAGE_KEYS.studySessions,
+];
+
 export function readStorage<T>(key: string, fallback: T): T {
   try {
     const raw = window.localStorage.getItem(key);
@@ -46,6 +69,50 @@ export function removeStorage(key: string): void {
   }
 }
 
+function clearPrefixedSessionStorage(): void {
+  try {
+    const keysToDelete: string[] = [];
+    for (let i = 0; i < window.sessionStorage.length; i += 1) {
+      const key = window.sessionStorage.key(i);
+      if (key && key.startsWith(STORAGE_PREFIX)) {
+        keysToDelete.push(key);
+      }
+    }
+    keysToDelete.forEach((key) => window.sessionStorage.removeItem(key));
+  } catch {
+    // Ignore sessionStorage access errors.
+  }
+}
+
+/**
+ * Удаляет локальные записи (сессии, попытки тестов, ошибки, диалоги репетитора)
+ * только для указанного профиля ученика, не затрагивая остальных детей и учебники.
+ */
+export function purgeLocalStudentRecords(studentId: string): void {
+  if (!studentId) return;
+  for (const key of STUDENT_SCOPED_LIST_KEYS) {
+    const list = readStorage<Array<Record<string, unknown>>>(key, []);
+    if (!Array.isArray(list)) continue;
+    const filtered = list.filter(
+      (item) => item?.profileId !== studentId && item?.studentId !== studentId,
+    );
+    if (filtered.length !== list.length) {
+      writeStorage(key, filtered);
+    }
+  }
+}
+
+/**
+ * Очищает только локальный кэш и черновики EduMentor (включая sessionStorage),
+ * сохраняя авторизацию Firebase Auth, язык интерфейса и локальный PIN родителя.
+ */
+export function clearEduMentorCacheAndDrafts(): void {
+  for (const key of CACHE_AND_DRAFT_KEYS) {
+    removeStorage(key);
+  }
+  clearPrefixedSessionStorage();
+}
+
 export function clearAllEduMentorStorage(): void {
   try {
     const keysToDelete: string[] = [];
@@ -59,4 +126,5 @@ export function clearAllEduMentorStorage(): void {
   } catch {
     // Ignore storage access errors.
   }
+  clearPrefixedSessionStorage();
 }

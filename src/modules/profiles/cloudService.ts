@@ -10,6 +10,7 @@ import {
   setDoc,
   updateDoc,
   where,
+  writeBatch,
   type Timestamp,
 } from 'firebase/firestore';
 import { OperationType, db, handleFirestoreError } from '@/src/modules/auth';
@@ -272,17 +273,68 @@ export async function touchCloudStudentActivity(
   }
 }
 
+const STUDENT_SUBCOLLECTIONS = ['progress', 'sessions', 'quizAttempts', 'errors'] as const;
+const MAX_DELETE_BATCH_OPS = 450;
+
+export interface DeleteStudentCloudResult {
+  deletedSubDocs: number;
+}
+
+/**
+ * Удаляет профиль ученика `parents/{parentUid}/students/{studentId}` и все связанные
+ * подколлекции (`progress`, `sessions`, `quizAttempts`, `errors`) батчами в Firestore.
+ * Все запросы строго фильтруются по `ownerUid == parentUid` для соответствия Security Rules.
+ */
+export async function deleteCloudStudentProfileAndData(
+  parentUid: string,
+  studentId: string,
+): Promise<DeleteStudentCloudResult> {
+  if (!db || !isValidFirestoreId(parentUid) || !isValidFirestoreId(studentId)) {
+    return { deletedSubDocs: 0 };
+  }
+
+  let deletedSubDocs = 0;
+
+  for (const subName of STUDENT_SUBCOLLECTIONS) {
+    const subPath = `parents/${parentUid}/students/${studentId}/${subName}`;
+    try {
+      while (true) {
+        const snap = await getDocs(
+          query(
+            collection(db, 'parents', parentUid, 'students', studentId, subName),
+            where('ownerUid', '==', parentUid),
+            limit(MAX_DELETE_BATCH_OPS),
+          ),
+        );
+        if (snap.empty) break;
+
+        const batch = writeBatch(db);
+        snap.docs.forEach((docSnap) => {
+          batch.delete(docSnap.ref);
+        });
+        await batch.commit();
+        deletedSubDocs += snap.docs.length;
+
+        if (snap.docs.length < MAX_DELETE_BATCH_OPS) break;
+      }
+    } catch (error) {
+      handleFirestoreError(error, OperationType.DELETE, subPath);
+    }
+  }
+
+  const profilePath = `parents/${parentUid}/students/${studentId}`;
+  try {
+    await deleteDoc(doc(db, 'parents', parentUid, 'students', studentId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, profilePath);
+  }
+
+  return { deletedSubDocs };
+}
+
 export async function deleteCloudStudentProfile(
   parentUid: string,
   studentId: string,
 ): Promise<void> {
-  if (!db || !isValidFirestoreId(parentUid) || !isValidFirestoreId(studentId)) return;
-  const path = `parents/${parentUid}/students/${studentId}`;
-  const ref = doc(db, 'parents', parentUid, 'students', studentId);
-
-  try {
-    await deleteDoc(ref);
-  } catch (error) {
-    handleFirestoreError(error, OperationType.DELETE, path);
-  }
+  await deleteCloudStudentProfileAndData(parentUid, studentId);
 }

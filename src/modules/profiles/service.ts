@@ -1,4 +1,10 @@
-import { STORAGE_KEYS, readStorage, removeStorage, writeStorage } from '@/src/shared/storage';
+import {
+  STORAGE_KEYS,
+  purgeLocalStudentRecords,
+  readStorage,
+  removeStorage,
+  writeStorage,
+} from '@/src/shared/storage';
 import {
   DEFAULT_ACTIVE_SUBJECT_IDS,
   clampGradeLevel,
@@ -166,10 +172,16 @@ export async function verifyStudentPin(profileId: string, pin: string): Promise<
 }
 
 export function deleteStudentProfile(profileId: string): StudentProfile[] {
-  const next = listStudentProfiles().filter((profile) => profile.id !== profileId);
+  const all = listStudentProfiles();
+  const target = all.find((profile) => profile.id === profileId);
+  const next = all.filter((profile) => profile.id !== profileId);
   saveStudentProfiles(next);
+  purgeLocalStudentRecords(profileId);
   if (getActiveProfileId() === profileId) {
-    setActiveProfileId(next[0]?.id ?? null);
+    const sameOwner = target
+      ? next.filter((profile) => profile.ownerUid === target.ownerUid)
+      : next;
+    setActiveProfileId(sameOwner[0]?.id ?? null);
   }
   return next;
 }

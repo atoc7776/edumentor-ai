@@ -58,6 +58,7 @@ import { UI_TEXT, interpolate } from '@/src/shared/i18n';
 import {
   STORAGE_KEYS,
   clearAllEduMentorStorage,
+  clearEduMentorCacheAndDrafts,
   readStorage,
   writeStorage,
 } from '@/src/shared/storage';
@@ -168,18 +169,16 @@ export default function App() {
     await ensureParentAccountDocument(user);
 
     const cloudProfiles = await fetchCloudStudentProfiles(user.uid);
-    if (cloudProfiles.length > 0) {
-      const saved = saveProfilesForOwner(user.uid, cloudProfiles);
-      setProfiles(saved);
-      setParentSelectedProfileId((prev) =>
-        prev && saved.some((item) => item.id === prev) ? prev : saved[0]?.id ?? null,
-      );
-      setActiveProfileIdState((prev) => {
-        if (prev && saved.some((item) => item.id === prev)) return prev;
-        setActiveProfileId(saved[0]?.id ?? null);
-        return saved[0]?.id ?? null;
-      });
-    }
+    const saved = saveProfilesForOwner(user.uid, cloudProfiles);
+    setProfiles(saved);
+    setParentSelectedProfileId((prev) =>
+      prev && saved.some((item) => item.id === prev) ? prev : saved[0]?.id ?? null,
+    );
+    setActiveProfileIdState((prev) => {
+      if (prev && saved.some((item) => item.id === prev)) return prev;
+      setActiveProfileId(saved[0]?.id ?? null);
+      return saved[0]?.id ?? null;
+    });
 
     const cloudTestMode = await loadParentTestModeFromCloud(user);
     if (cloudTestMode !== null) {
@@ -196,10 +195,8 @@ export default function App() {
     saveLocalTextbooks([...otherBooks, ...cloudTextbooks]);
     saveLocalTextbookChunks([...otherChunks, ...cloudChunks]);
 
-    const targetStudents =
-      cloudProfiles.length > 0 ? cloudProfiles : listProfilesForOwner(user.uid);
     await Promise.all(
-      targetStudents.map((student) => syncStudentLearningFromCloud(user.uid, student.id)),
+      saved.map((student) => syncStudentLearningFromCloud(user.uid, student.id)),
     );
     setDataSyncVersion((v) => v + 1);
   }, []);
@@ -402,14 +399,38 @@ export default function App() {
     setStudentTab('quizzes');
   };
 
+  const handleClearLocalCache = async () => {
+    if (isDemoMode) return;
+    clearEduMentorCacheAndDrafts();
+    setProfiles([]);
+    setActiveProfileId(null);
+    setActiveProfileIdState(null);
+    setParentSelectedProfileId(null);
+    setPendingQuizChunks(null);
+    setPendingQuizTopic('');
+    setSubjectsVersion((v) => v + 1);
+    if (parentUser && isFirebaseConfigured && parentUser.emailVerified) {
+      await syncFromCloud(parentUser).catch(() => {});
+    } else {
+      setDataSyncVersion((v) => v + 1);
+    }
+  };
+
   const handleResetAllData = () => {
     if (isDemoMode) return;
     clearAllEduMentorStorage();
+    void signOutParent();
+    setParentUser(null);
     setProfiles([]);
+    setActiveProfileId(null);
     setActiveProfileIdState(null);
     setParentSelectedProfileId(null);
+    setPendingQuizChunks(null);
+    setPendingQuizTopic('');
     setTestModeState(false);
     setParentPinVersion((v) => v + 1);
+    setDataSyncVersion((v) => v + 1);
+    setSubjectsVersion((v) => v + 1);
     setRole('entry');
   };
 
@@ -451,7 +472,7 @@ export default function App() {
           onExitDemo={handleExitDemo}
         >
           <ParentCabinet
-            key={`parent-${isDemoMode ? 'demo' : parentUser?.uid ?? 'none'}-${parentSection}-${dataSyncVersion}`}
+            key={`parent-${isDemoMode ? 'demo' : parentUser?.uid ?? 'none'}-${parentSection === 'settings' ? 'settings' : `${parentSection}-${dataSyncVersion}`}`}
             section={parentSection}
             profiles={visibleProfiles}
             parentUser={isDemoMode ? null : parentUser}
@@ -472,6 +493,28 @@ export default function App() {
                 setActiveProfileId(null);
                 setActiveProfileIdState(null);
               }
+              setParentSelectedProfileId((prev) =>
+                prev && scoped.some((item) => item.id === prev) ? prev : scoped[0]?.id ?? null,
+              );
+            }}
+            onProfileDeleted={(deletedId, nextProfiles) => {
+              if (isDemoMode || !parentUser) return;
+              const scoped = nextProfiles.filter((item) => item.ownerUid === parentUser.uid);
+              const fallbackId = scoped[0]?.id ?? null;
+              setProfiles(scoped);
+              setPendingQuizChunks(null);
+              setPendingQuizTopic('');
+              if (activeProfileId === deletedId || !scoped.some((item) => item.id === activeProfileId)) {
+                setActiveProfileId(fallbackId);
+                setActiveProfileIdState(fallbackId);
+              }
+              if (
+                parentSelectedProfileId === deletedId ||
+                !scoped.some((item) => item.id === parentSelectedProfileId)
+              ) {
+                setParentSelectedProfileId(fallbackId);
+              }
+              setDataSyncVersion((v) => v + 1);
             }}
             onParentPinChanged={() => setParentPinVersion((v) => v + 1)}
             onParentUserChanged={setParentUser}
@@ -483,6 +526,7 @@ export default function App() {
               setIsDemoMode(false);
               setRole('parent_auth');
             }}
+            onClearLocalCache={handleClearLocalCache}
             onResetAllData={handleResetAllData}
             isDemoMode={isDemoMode}
             onDraftsImported={() => {

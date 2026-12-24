@@ -593,10 +593,35 @@ export const UI_TEXT = {
       parentPinChange: 'Изменить PIN',
       parentPinSet: 'Установить PIN',
       parentPinDisable: 'Отключить PIN',
-      resetTitle: 'Локальный кэш (localStorage)',
-      resetDesc: 'Очищает только локальные данные в этом браузере. Облачные документы Firestore не удаляются.',
-      confirmReset: 'Подтвердить очистку',
-      resetBtn: 'Очистить данные',
+      resetTitle: 'Локальный кэш и черновики',
+      resetDesc:
+        'Очищает локальные черновики тестов, импорта и кэш (localStorage / sessionStorage), не выходя из аккаунта родителя. После очистки реальные данные подтягиваются из Firestore, а удалённые тестовые профили не восстанавливаются.',
+      confirmReset: 'Очистить кэш и черновики',
+      resetBtn: 'Очистить локальный кэш / черновики',
+      resetDoneNotice:
+        'Локальный кэш и черновики очищены. Вы остаётесь в аккаунте родителя.',
+      resetAndSignOutBtn: 'Выйти и сбросить всё',
+      resetAndSignOutConfirm: 'Подтвердить выход и сброс',
+      resetAndSignOutWarn:
+        'Выход из аккаунта и удаление всех локальных настроек (включая PIN и язык интерфейса) на этом устройстве. Облачные данные Firestore не удаляются.',
+      deleteProfileBtn: 'Удалить профиль',
+      deleteProfileModalTitle: 'Удалить профиль ученика?',
+      deleteProfileCloudDesc:
+        'Профиль и все связанные с ним данные в Firestore (прогресс, сессии, попытки тестов, ошибки) будут удалены пакетом без возможности восстановления.',
+      deleteProfileLocalDesc:
+        'Профиль и все локально сохранённые сессии, тесты и ошибки этого ученика будут удалены без возможности восстановления.',
+      deleteProfileTextbooksNote:
+        'Учебники и фрагменты учебников (textbooks / textbookChunks) привязаны к аккаунту родителя и являются общими для всех детей — при удалении одного ученика они сохраняются. Удалить учебник можно отдельно в разделе «Учебная база».',
+      deleteProfileTypeNameLabel: 'Для подтверждения введите имя ученика: «{name}»',
+      deleteProfileAcknowledge:
+        'Понимаю, что безвозвратно удалятся профиль, прогресс, тесты, сессии и ошибки этого ребёнка.',
+      deleteProfileConfirmBtn: 'Удалить навсегда',
+      deleteProfileDeleting: 'Удаление...',
+      deleteProfileSuccessCloud:
+        'Профиль «{name}» и связанные записи ({count}) удалены из Firestore и локального кэша.',
+      deleteProfileSuccessLocal: 'Профиль «{name}» и локальная история удалены.',
+      deleteProfileErrorCloud:
+        'Не удалось удалить профиль из Firestore. Проверьте интернет, подтверждение email и правила безопасности.',
       uiLangTitle: 'Язык интерфейса',
       uiLangDesc: 'Переключает все меню, кнопки, подсказки и ответы AI-репетитора между русским и румынским.',
       activeSubjectsLabel: 'Активные предметы ученика:',
@@ -1003,10 +1028,35 @@ export const UI_TEXT = {
       parentPinChange: 'Modifică PIN',
       parentPinSet: 'Setează PIN',
       parentPinDisable: 'Dezactivează PIN',
-      resetTitle: 'Cache local (localStorage)',
-      resetDesc: 'Șterge doar datele locale din acest browser. Documentele din Firestore nu sunt șterse.',
-      confirmReset: 'Confirmă ștergerea',
-      resetBtn: 'Șterge datele locale',
+      resetTitle: 'Cache local și ciorne',
+      resetDesc:
+        'Șterge doar ciornele locale de teste/import și cache-ul (localStorage / sessionStorage), fără a te deconecta din contul de părinte. Datele reale se încarcă din Firestore, iar profilurile șterse nu sunt restaurate.',
+      confirmReset: 'Șterge cache-ul și ciornele',
+      resetBtn: 'Șterge cache local / ciorne',
+      resetDoneNotice:
+        'Cache-ul local și ciornele au fost șterse. Rămâi autentificat în contul de părinte.',
+      resetAndSignOutBtn: 'Ieși și resetează tot',
+      resetAndSignOutConfirm: 'Confirmă ieșirea și resetarea',
+      resetAndSignOutWarn:
+        'Deconectează contul și șterge toate setările locale (inclusiv codul PIN și limba) de pe acest dispozitiv. Documentele din Firestore nu sunt șterse.',
+      deleteProfileBtn: 'Șterge profilul',
+      deleteProfileModalTitle: 'Ștergi profilul elevului?',
+      deleteProfileCloudDesc:
+        'Profilul și toate datele asociate din Firestore (progres, sesiuni, teste, greșeli) vor fi șterse definitiv.',
+      deleteProfileLocalDesc:
+        'Profilul și toate sesiunile, testele și greșelile salvate local pentru acest elev vor fi șterse definitiv.',
+      deleteProfileTextbooksNote:
+        'Manualele și fragmentele (textbooks / textbookChunks) aparțin contului de părinte și sunt comune tuturor copiilor — nu se șterg automat la eliminarea unui elev. Le poți șterge separat din „Baza de manuale”.',
+      deleteProfileTypeNameLabel: 'Pentru confirmare, introdu numele elevului: „{name}”',
+      deleteProfileAcknowledge:
+        'Înțeleg că se vor șterge definitiv profilul, progresul, testele, sesiunile și greșelile acestui copil.',
+      deleteProfileConfirmBtn: 'Șterge definitiv',
+      deleteProfileDeleting: 'Se șterge...',
+      deleteProfileSuccessCloud:
+        'Profilul „{name}” și înregistrările asociate ({count}) au fost șterse din Firestore și din cache-ul local.',
+      deleteProfileSuccessLocal: 'Profilul „{name}” și istoricul local au fost șterse.',
+      deleteProfileErrorCloud:
+        'Nu s-a putut șterge profilul din Firestore. Verifică internetul, confirmarea emailului și regulile de securitate.',
       uiLangTitle: 'Limba interfeței',
       uiLangDesc: 'Comută toate meniurile, butoanele, indiciile și răspunsurile AI între română și rusă.',
       activeSubjectsLabel: 'Materiile active ale elevului:',

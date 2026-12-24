@@ -60,11 +60,13 @@ interface ParentCabinetProps {
   testMode: boolean;
   onToggleTestMode: (enabled: boolean) => void;
   onProfilesChanged: (profiles: StudentProfile[]) => void;
+  onProfileDeleted?: (deletedProfileId: string, nextProfiles: StudentProfile[]) => void;
   onParentPinChanged: () => void;
   onParentUserChanged: (user: ParentAuthUser | null) => void;
   onSyncFromCloud: () => Promise<void>;
   onSignOutParent: () => Promise<void>;
   onOpenParentAuth: () => void;
+  onClearLocalCache: () => Promise<void>;
   onResetAllData: () => void;
   isDemoMode?: boolean;
   onDraftsImported?: () => void;
@@ -144,11 +146,13 @@ export function ParentCabinet({
   testMode,
   onToggleTestMode,
   onProfilesChanged,
+  onProfileDeleted,
   onParentPinChanged,
   onParentUserChanged,
   onSyncFromCloud,
   onSignOutParent,
   onOpenParentAuth,
+  onClearLocalCache,
   onResetAllData,
   isDemoMode = false,
   onDraftsImported,
@@ -707,12 +711,14 @@ export function ParentCabinet({
           testMode={testMode}
           onToggleTestMode={onToggleTestMode}
           onProfilesChanged={onProfilesChanged}
+          onProfileDeleted={onProfileDeleted}
           onSubjectsChanged={onSubjectsChanged}
           onParentPinChanged={onParentPinChanged}
           onParentUserChanged={onParentUserChanged}
           onSyncFromCloud={onSyncFromCloud}
           onSignOutParent={onSignOutParent}
           onOpenParentAuth={onOpenParentAuth}
+          onClearLocalCache={onClearLocalCache}
           onResetAllData={onResetAllData}
           isDemoMode={isDemoMode}
         />

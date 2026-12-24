@@ -70,12 +70,6 @@ function clampText(value: string, maxLen: number, fallback = '—'): string {
   return trimmed.slice(0, maxLen);
 }
 
-function mergeById<T extends { id: string }>(localItems: T[], cloudItems: T[]): T[] {
-  const map = new Map<string, T>();
-  for (const item of localItems) map.set(item.id, item);
-  for (const item of cloudItems) map.set(item.id, item);
-  return Array.from(map.values());
-}
 
 /**
  * Пересчитывает и обновляет агрегат progress/{subjectId} в Firestore (Spark-safe rollup).
@@ -412,26 +406,23 @@ export async function syncStudentLearningFromCloud(
       };
     });
 
-    if (cloudSessions.length > 0) {
-      const merged = mergeById(listStudySessions(), cloudSessions).sort(
-        (a, b) => new Date(b.completedAt).getTime() - new Date(a.completedAt).getTime(),
-      );
-      saveStudySessions(merged);
-    }
+    const otherSessions = listStudySessions().filter((item) => item.profileId !== studentId);
+    const mergedSessions = [...otherSessions, ...cloudSessions].sort(
+      (a, b) => new Date(b.completedAt).getTime() - new Date(a.completedAt).getTime(),
+    );
+    saveStudySessions(mergedSessions);
 
-    if (cloudAttempts.length > 0) {
-      const merged = mergeById(listQuizAttempts(), cloudAttempts).sort(
-        (a, b) => new Date(b.completedAt).getTime() - new Date(a.completedAt).getTime(),
-      );
-      saveQuizAttempts(merged);
-    }
+    const otherAttempts = listQuizAttempts().filter((item) => item.profileId !== studentId);
+    const mergedAttempts = [...otherAttempts, ...cloudAttempts].sort(
+      (a, b) => new Date(b.completedAt).getTime() - new Date(a.completedAt).getTime(),
+    );
+    saveQuizAttempts(mergedAttempts);
 
-    if (cloudErrors.length > 0) {
-      const merged = mergeById(listErrorRecords(), cloudErrors).sort(
-        (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime(),
-      );
-      saveErrorRecords(merged);
-    }
+    const otherErrors = listErrorRecords().filter((item) => item.profileId !== studentId);
+    const mergedErrors = [...otherErrors, ...cloudErrors].sort(
+      (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime(),
+    );
+    saveErrorRecords(mergedErrors);
   } catch (error) {
     handleFirestoreError(
       error,

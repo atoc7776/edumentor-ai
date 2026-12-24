@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import {
   Cloud,
   Eye,
@@ -30,7 +30,7 @@ import {
   MAX_STUDENT_PROFILES,
   createCloudStudentProfile,
   createStudentProfile,
-  deleteCloudStudentProfile,
+  deleteCloudStudentProfileAndData,
   deleteStudentProfile,
   getProfileActiveSubjectIds,
   renameCloudStudentProfile,
@@ -52,6 +52,7 @@ import {
 } from '@/src/modules/textbookBase';
 import { UI_TEXT, formatGradeLabel, interpolate } from '@/src/shared/i18n';
 import { GRADE_LEVELS, type GradeLevel, type SubjectId, type UiLanguage } from '@/src/shared/types';
+import { DeleteProfileModal } from './DeleteProfileModal';
 
 interface ParentSettingsProps {
   profiles: StudentProfile[];
@@ -61,12 +62,14 @@ interface ParentSettingsProps {
   testMode: boolean;
   onToggleTestMode: (enabled: boolean) => void;
   onProfilesChanged: (profiles: StudentProfile[]) => void;
+  onProfileDeleted?: (deletedProfileId: string, nextProfiles: StudentProfile[]) => void;
   onSubjectsChanged?: () => void;
   onParentPinChanged: () => void;
   onParentUserChanged: (user: ParentAuthUser | null) => void;
   onSyncFromCloud: () => Promise<void>;
   onSignOutParent: () => Promise<void>;
   onOpenParentAuth: () => void;
+  onClearLocalCache: () => Promise<void>;
   onResetAllData: () => void;
   isDemoMode?: boolean;
 }
@@ -84,12 +87,14 @@ export function ParentSettings({
   testMode,
   onToggleTestMode,
   onProfilesChanged,
+  onProfileDeleted,
   onSubjectsChanged,
   onParentPinChanged,
   onParentUserChanged,
   onSyncFromCloud,
   onSignOutParent,
   onOpenParentAuth,
+  onClearLocalCache,
   onResetAllData,
   isDemoMode = false,
 }: ParentSettingsProps) {
@@ -98,12 +103,18 @@ export function ParentSettings({
   const pText = UI_TEXT[uiLang].pin;
   const demoText = UI_TEXT[uiLang].demo;
 
+  const newProfileInputRef = useRef<HTMLInputElement | null>(null);
   const [newProfileName, setNewProfileName] = useState('');
   const [newProfileGrade, setNewProfileGrade] = useState<GradeLevel>(6);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editingName, setEditingName] = useState('');
   const [pinDialog, setPinDialog] = useState<PinDialogState>(null);
   const [pinError, setPinError] = useState<string | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<StudentProfile | null>(null);
+  const [deleteBusy, setDeleteBusy] = useState(false);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
+  const [confirmClearCache, setConfirmClearCache] = useState(false);
+  const [clearCacheBusy, setClearCacheBusy] = useState(false);
   const [confirmReset, setConfirmReset] = useState(false);
   const [feedback, setFeedback] = useState<string | null>(null);
   const [cloudBusy, setCloudBusy] = useState(false);
@@ -276,28 +287,63 @@ export function ParentSettings({
     setFeedback(t.customSubjectRemoved);
   };
 
-  const handleDeleteProfile = async (profileId: string) => {
-    if (mutationsLocked) return;
-    const updated = deleteStudentProfile(profileId);
-    onProfilesChanged(updated);
+  const handleConfirmDeleteProfile = async (profile: StudentProfile) => {
+    if (mutationsLocked || deleteBusy) return;
+    setDeleteBusy(true);
+    setDeleteError(null);
 
-    if (canWriteCloud && parentUser) {
-      try {
-        await deleteCloudStudentProfile(parentUser.uid, profileId);
-        setFeedback(
-          uiLang === 'ru'
-            ? 'Профиль удалён локально и из Firestore.'
-            : 'Profilul a fost șters local și din Firestore.',
-        );
-      } catch {
-        setFeedback(
-          uiLang === 'ru'
-            ? 'Профиль удалён локально (ошибка удаления из Firestore).'
-            : 'Profilul a fost șters local (eroare Firestore).',
-        );
+    try {
+      let deletedSubDocs = 0;
+      if (canWriteCloud && parentUser) {
+        const result = await deleteCloudStudentProfileAndData(parentUser.uid, profile.id);
+        deletedSubDocs = result.deletedSubDocs;
       }
-    } else {
-      setFeedback(uiLang === 'ru' ? 'Профиль удалён локально.' : 'Profilul a fost șters local.');
+
+      const updatedAll = deleteStudentProfile(profile.id);
+      const ownedRemaining = parentUser
+        ? updatedAll.filter((item) => item.ownerUid === parentUser.uid)
+        : updatedAll;
+
+      if (onProfileDeleted) {
+        onProfileDeleted(profile.id, ownedRemaining);
+      } else {
+        onProfilesChanged(ownedRemaining);
+      }
+
+      setDeleteTarget(null);
+      setFeedback(
+        canWriteCloud && parentUser
+          ? interpolate(t.deleteProfileSuccessCloud, {
+              name: profile.displayName,
+              count: deletedSubDocs,
+            })
+          : interpolate(t.deleteProfileSuccessLocal, {
+              name: profile.displayName,
+            }),
+      );
+
+      if (ownedRemaining.length === 0) {
+        window.setTimeout(() => {
+          newProfileInputRef.current?.focus();
+        }, 50);
+      }
+    } catch {
+      setDeleteError(t.deleteProfileErrorCloud);
+    } finally {
+      setDeleteBusy(false);
+    }
+  };
+
+  const handleClearCacheClick = async () => {
+    if (mutationsLocked || clearCacheBusy) return;
+    setClearCacheBusy(true);
+    try {
+      await onClearLocalCache();
+      setConfirmClearCache(false);
+      setLocalSubjectsTick((v) => v + 1);
+      setFeedback(t.resetDoneNotice);
+    } finally {
+      setClearCacheBusy(false);
     }
   };
 
@@ -721,11 +767,14 @@ export function ParentSettings({
                         <button
                           type="button"
                           disabled={mutationsLocked}
-                          onClick={() => void handleDeleteProfile(profile.id)}
-                          aria-label={`${c.delete} ${profile.displayName}`}
-                          className="flex min-h-[40px] min-w-[40px] items-center justify-center rounded-lg border border-[#E2E6EC] bg-white text-[#9F2B2B] hover:bg-[#FDF2F2] disabled:cursor-not-allowed disabled:opacity-50"
+                          onClick={() => {
+                            setDeleteError(null);
+                            setDeleteTarget(profile);
+                          }}
+                          className="inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-lg border border-[#E2E6EC] bg-white px-3 text-xs font-medium text-[#9F2B2B] hover:bg-[#FDF2F2] disabled:cursor-not-allowed disabled:opacity-50 whitespace-nowrap shrink-0"
                         >
-                          <Trash2 className="h-4 w-4" aria-hidden="true" />
+                          <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                          <span>{t.deleteProfileBtn}</span>
                         </button>
                       </div>
                     )}
@@ -775,6 +824,7 @@ export function ParentSettings({
             className="flex flex-col gap-2.5 pt-2 sm:flex-row"
           >
             <input
+              ref={newProfileInputRef}
               type="text"
               disabled={mutationsLocked}
               value={newProfileName}
@@ -921,33 +971,32 @@ export function ParentSettings({
         </div>
       </div>
 
-      {/* Сброс локальных данных */}
-      <div className="rounded-2xl border border-[#E2E6EC] bg-white p-6">
-        <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+      {/* Сброс локального кэша и черновиков */}
+      <div className="rounded-2xl border border-[#E2E6EC] bg-white p-6 space-y-4">
+        <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
           <div className="space-y-1">
             <div className="flex items-center gap-2">
-              <ShieldAlert className="h-4 w-4 text-[#9F2B2B]" aria-hidden="true" />
+              <ShieldAlert className="h-4 w-4 text-[#8F4F0E]" aria-hidden="true" />
               <h2 className="font-editorial text-lg font-semibold text-[#141923]">
                 {t.resetTitle}
               </h2>
             </div>
-            <p className="text-sm text-[#526071]">{t.resetDesc}</p>
+            <p className="max-w-xl text-sm leading-relaxed text-[#526071]">{t.resetDesc}</p>
           </div>
-          {confirmReset ? (
-            <div className="flex flex-wrap items-center gap-2">
+          {confirmClearCache ? (
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
               <button
                 type="button"
-                onClick={() => {
-                  onResetAllData();
-                  setConfirmReset(false);
-                }}
-                className="inline-flex min-h-[44px] items-center justify-center rounded-xl bg-[#9F2B2B] px-4 py-2 text-sm font-medium text-white hover:bg-[#822121] whitespace-nowrap shrink-0"
+                disabled={clearCacheBusy}
+                onClick={() => void handleClearCacheClick()}
+                className="inline-flex min-h-[44px] items-center justify-center rounded-xl bg-[#8F4F0E] px-4 py-2 text-sm font-medium text-white hover:bg-[#75400B] disabled:opacity-50 whitespace-nowrap shrink-0"
               >
-                {t.confirmReset}
+                {clearCacheBusy ? c.loading : t.confirmReset}
               </button>
               <button
                 type="button"
-                onClick={() => setConfirmReset(false)}
+                disabled={clearCacheBusy}
+                onClick={() => setConfirmClearCache(false)}
                 className="inline-flex min-h-[44px] items-center justify-center rounded-xl border border-[#E2E6EC] bg-white px-4 py-2 text-sm font-medium text-[#526071] whitespace-nowrap shrink-0"
               >
                 {c.cancel}
@@ -957,14 +1006,68 @@ export function ParentSettings({
             <button
               type="button"
               disabled={mutationsLocked}
-              onClick={() => setConfirmReset(true)}
-              className="inline-flex min-h-[44px] items-center justify-center rounded-xl border border-[#E2E6EC] bg-white px-4 py-2 text-sm font-medium text-[#9F2B2B] hover:bg-[#FDF2F2] disabled:cursor-not-allowed disabled:opacity-45 whitespace-nowrap shrink-0"
+              onClick={() => {
+                setConfirmReset(false);
+                setConfirmClearCache(true);
+              }}
+              className="inline-flex min-h-[44px] items-center justify-center rounded-xl border border-[#E5C9A8] bg-[#FAF3EA] px-4 py-2 text-sm font-medium text-[#5C3409] hover:bg-[#F5E7D5] disabled:cursor-not-allowed disabled:opacity-45 whitespace-nowrap shrink-0"
             >
               {t.resetBtn}
             </button>
           )}
         </div>
+
+        <div className="border-t border-[#E2E6EC] pt-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+          <p className="max-w-xl text-xs leading-relaxed text-[#6E7C8E]">{t.resetAndSignOutWarn}</p>
+          {confirmReset ? (
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => {
+                  onResetAllData();
+                  setConfirmReset(false);
+                }}
+                className="inline-flex min-h-[40px] items-center justify-center rounded-xl bg-[#9F2B2B] px-3.5 text-xs font-medium text-white hover:bg-[#822121] whitespace-nowrap shrink-0"
+              >
+                {t.resetAndSignOutConfirm}
+              </button>
+              <button
+                type="button"
+                onClick={() => setConfirmReset(false)}
+                className="inline-flex min-h-[40px] items-center justify-center rounded-xl border border-[#E2E6EC] bg-white px-3.5 text-xs font-medium text-[#526071] whitespace-nowrap shrink-0"
+              >
+                {c.cancel}
+              </button>
+            </div>
+          ) : (
+            <button
+              type="button"
+              disabled={mutationsLocked}
+              onClick={() => {
+                setConfirmClearCache(false);
+                setConfirmReset(true);
+              }}
+              className="inline-flex min-h-[40px] items-center justify-center rounded-xl border border-[#E2E6EC] bg-white px-3.5 text-xs font-medium text-[#9F2B2B] hover:bg-[#FDF2F2] disabled:cursor-not-allowed disabled:opacity-45 whitespace-nowrap shrink-0"
+            >
+              {t.resetAndSignOutBtn}
+            </button>
+          )}
+        </div>
       </div>
+
+      <DeleteProfileModal
+        profile={deleteTarget}
+        uiLang={uiLang}
+        busy={deleteBusy}
+        willDeleteCloud={canWriteCloud}
+        errorMessage={deleteError}
+        onCancel={() => {
+          if (deleteBusy) return;
+          setDeleteTarget(null);
+          setDeleteError(null);
+        }}
+        onConfirm={handleConfirmDeleteProfile}
+      />
 
       <PinModal
         open={pinDialog !== null}
