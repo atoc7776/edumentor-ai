@@ -71,10 +71,9 @@ export function TextbookBaseManager({
   const [customRu, setCustomRu] = useState('');
   const [customRo, setCustomRo] = useState('');
   void localSubjectsTick;
-  const subjects = isDemoMode
-    ? listSubjects(null).filter((s) => s.id === 'istorie' || s.id === 'limba_romana')
-    : listSubjects(ownerUid);
+  const subjects = isDemoMode ? listSubjects(null) : listSubjects(ownerUid);
   const cardInputRefs = useRef<Partial<Record<SubjectId, HTMLInputElement | null>>>({});
+  const quickPdfInputRef = useRef<HTMLInputElement | null>(null);
   const canSyncCloud = Boolean(!isDemoMode && isFirebaseConfigured && parentUser?.emailVerified);
 
   const [textbooks, setTextbooks] = useState<TextbookRecord[]>(() =>
@@ -479,46 +478,114 @@ export function TextbookBaseManager({
         </div>
       )}
 
-      {/* Режим хранения, фильтр класса и синхронизация */}
-      <div className="flex flex-col gap-3 rounded-2xl border border-[#E2E6EC] bg-white px-5 py-4 sm:flex-row sm:items-center sm:justify-between">
-        <p className="text-xs leading-relaxed text-[#526071]">
-          {isDemoMode ? demoText.readOnlyNotice : canSyncCloud ? t.storageCloud : t.storageLocal}
-        </p>
-        <div className="flex flex-wrap items-center gap-2 shrink-0">
-          <label htmlFor="tb-grade-filter" className="text-xs font-medium text-[#526071]">
-            {t.gradeFilter}
-          </label>
-          <select
-            id="tb-grade-filter"
-            value={selectedGrade}
-            onChange={(e) => setSelectedGrade(Number(e.target.value) as GradeLevel)}
-            className="min-h-[38px] rounded-lg border border-[#CBD2DC] bg-[#F6F7F9] px-3 text-xs font-semibold text-[#141923] focus:bg-white"
-          >
-            {GRADE_LEVELS.map((g) => (
-              <option key={g} value={g}>
-                {formatGradeLabel(g, uiLang)}
-              </option>
-            ))}
-          </select>
-          {!isDemoMode && parentUser && (
-            <button
-              type="button"
-              onClick={() => setShowAddSubject((prev) => !prev)}
-              className="inline-flex min-h-[38px] items-center justify-center gap-1.5 rounded-lg border border-[#1E4E68]/30 bg-[#E9F0F4] px-3 text-xs font-medium text-[#173E53] hover:bg-[#DCE7EE] whitespace-nowrap shrink-0"
-            >
-              <Plus className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>{sText.customSubjectAddBtn}</span>
-            </button>
-          )}
+      {/* Панель выбора предмета, класса и загрузки учебника */}
+      <div className="space-y-4 rounded-2xl border border-[#E2E6EC] bg-white p-5">
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+          <div className="space-y-0.5">
+            <h2 className="text-sm font-semibold text-[#141923]">
+              {uiLang === 'ru'
+                ? 'Выберите предмет и класс для загрузки учебника'
+                : 'Alege materia și clasa pentru a încărca manualul'}
+            </h2>
+            <p className="text-xs leading-relaxed text-[#526071]">
+              {isDemoMode ? demoText.readOnlyNotice : canSyncCloud ? t.storageCloud : t.storageLocal}
+            </p>
+          </div>
           {canSyncCloud && (
             <button
               type="button"
               disabled={busy}
               onClick={() => void syncFromCloud()}
-              className="inline-flex min-h-[38px] items-center justify-center gap-2 rounded-lg border border-[#E2E6EC] bg-[#F6F7F9] px-3.5 text-xs font-medium text-[#141923] hover:bg-[#E9F0F4] disabled:opacity-50 whitespace-nowrap shrink-0"
+              className="inline-flex min-h-[38px] items-center justify-center gap-2 rounded-lg border border-[#E2E6EC] bg-[#F6F7F9] px-3.5 text-xs font-medium text-[#141923] hover:bg-[#E9F0F4] disabled:opacity-50 whitespace-nowrap shrink-0 self-start sm:self-auto"
             >
               <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
               <span>{t.refreshCloud}</span>
+            </button>
+          )}
+        </div>
+
+        <div className="grid grid-cols-1 gap-3 md:grid-cols-[minmax(0,1fr)_180px_auto_auto] md:items-end">
+          <div className="space-y-1">
+            <label htmlFor="tb-subject-picker" className="block text-xs font-medium text-[#526071]">
+              {uiLang === 'ru' ? 'Предмет' : 'Materia'}
+            </label>
+            <select
+              id="tb-subject-picker"
+              value={selectedSubject.id}
+              onChange={(e) => {
+                setSelectedSubjectId(e.target.value);
+                setFeedback(null);
+                setError(null);
+              }}
+              className="min-h-[42px] w-full rounded-xl border border-[#CBD2DC] bg-[#F6F7F9] px-3 text-sm font-medium text-[#141923] focus:border-[#1E4E68] focus:bg-white"
+            >
+              {subjects.map((subject) => {
+                const book = textbooks.find(
+                  (item) =>
+                    item.subjectId === subject.id &&
+                    clampGradeLevel(item.grade, 6) === selectedGrade,
+                );
+                const count = book ? chunks.filter((c) => c.textbookId === book.id).length : 0;
+                const label = resolveSubjectTitle(subject.id, uiLang, isDemoMode ? null : ownerUid);
+                return (
+                  <option key={subject.id} value={subject.id}>
+                    {label} ({count})
+                  </option>
+                );
+              })}
+            </select>
+          </div>
+
+          <div className="space-y-1">
+            <label htmlFor="tb-grade-filter" className="block text-xs font-medium text-[#526071]">
+              {t.gradeFilter}
+            </label>
+            <select
+              id="tb-grade-filter"
+              value={selectedGrade}
+              onChange={(e) => setSelectedGrade(Number(e.target.value) as GradeLevel)}
+              className="min-h-[42px] w-full rounded-xl border border-[#CBD2DC] bg-[#F6F7F9] px-3 text-sm font-medium text-[#141923] focus:border-[#1E4E68] focus:bg-white"
+            >
+              {GRADE_LEVELS.map((g) => (
+                <option key={g} value={g}>
+                  {formatGradeLabel(g, uiLang)}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div>
+            <input
+              ref={quickPdfInputRef}
+              type="file"
+              accept="application/pdf,.pdf"
+              className="sr-only"
+              onChange={(event) => {
+                const picked = event.target.files?.[0] ?? null;
+                event.target.value = '';
+                handleCardPdfPick(selectedSubject.id, picked);
+              }}
+            />
+            <button
+              type="button"
+              disabled={isDemoMode || !parentUser}
+              title={isDemoMode ? demoText.readOnlyNotice : undefined}
+              onClick={() => quickPdfInputRef.current?.click()}
+              className="inline-flex min-h-[42px] w-full items-center justify-center gap-2 rounded-xl bg-[#1E4E68] px-4 text-xs font-medium text-white transition-colors hover:bg-[#173E53] disabled:cursor-not-allowed disabled:opacity-45 whitespace-nowrap shrink-0 md:w-auto"
+            >
+              <FileUp className="h-4 w-4" aria-hidden="true" />
+              <span>{t.uploadPdf}</span>
+            </button>
+          </div>
+
+          {!isDemoMode && parentUser && (
+            <button
+              type="button"
+              onClick={() => setShowAddSubject((prev) => !prev)}
+              className="inline-flex min-h-[42px] w-full items-center justify-center gap-1.5 rounded-xl border border-[#1E4E68]/30 bg-[#E9F0F4] px-4 text-xs font-medium text-[#173E53] hover:bg-[#DCE7EE] whitespace-nowrap shrink-0 md:w-auto"
+            >
+              <Plus className="h-4 w-4" aria-hidden="true" />
+              <span>{sText.customSubjectAddBtn}</span>
             </button>
           )}
         </div>
@@ -795,10 +862,17 @@ export function TextbookBaseManager({
           ) : (
             <TextbookMetadataForm
               subjectId={selectedSubject.id}
+              subjects={subjects}
+              ownerUid={ownerUid}
               defaultGrade={selectedGrade}
               uiLang={uiLang}
               existing={selectedTextbook}
               busy={busy}
+              onChangeSubject={(nextSubjectId) => {
+                setSelectedSubjectId(nextSubjectId);
+                setFeedback(null);
+                setError(null);
+              }}
               onSave={handleSaveMetadata}
             />
           )

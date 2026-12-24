@@ -1,28 +1,36 @@
 import { useEffect, useState } from 'react';
-import { UI_TEXT, formatGradeLabel, getSubjectTitle, interpolate } from '@/src/shared/i18n';
+import { UI_TEXT, formatGradeLabel, interpolate } from '@/src/shared/i18n';
 import { GRADE_LEVELS, type GradeLevel, type SubjectId, type UiLanguage } from '@/src/shared/types';
 import { BLUEPRINT_LIMITS } from '@/src/shared/validation';
-import type { TextbookMetadataInput, TextbookRecord } from '../types';
+import { listSubjects, resolveSubjectTitle } from '../service';
+import type { SubjectDefinition, TextbookMetadataInput, TextbookRecord } from '../types';
 
 interface TextbookMetadataFormProps {
   subjectId: SubjectId;
+  subjects?: SubjectDefinition[];
+  ownerUid?: string | null;
   defaultGrade: GradeLevel;
   uiLang: UiLanguage;
   existing: TextbookRecord | null;
   busy: boolean;
+  onChangeSubject?: (subjectId: SubjectId) => void;
   onSave: (input: TextbookMetadataInput) => Promise<void>;
   onCancel?: () => void;
 }
 
 export function TextbookMetadataForm({
   subjectId,
+  subjects,
+  ownerUid = null,
   defaultGrade,
   uiLang,
   existing,
   busy,
+  onChangeSubject,
   onSave,
   onCancel,
 }: TextbookMetadataFormProps) {
+  const availableSubjects = subjects ?? listSubjects(ownerUid);
   const t = UI_TEXT[uiLang].textbookMeta;
   const c = UI_TEXT[uiLang].common;
 
@@ -87,7 +95,7 @@ export function TextbookMetadataForm({
     >
       <div className="space-y-1">
         <p className="text-xs font-medium text-[#6E7C8E]">
-          {getSubjectTitle(subjectId, uiLang)} · {formatGradeLabel(grade, uiLang)} ·{' '}
+          {resolveSubjectTitle(subjectId, uiLang, ownerUid)} · {formatGradeLabel(grade, uiLang)} ·{' '}
           {language.toUpperCase()}
         </p>
         <h3 className="font-editorial text-xl font-semibold text-[#141923]">
@@ -97,6 +105,25 @@ export function TextbookMetadataForm({
       </div>
 
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+        {onChangeSubject && (
+          <div className="space-y-1.5 sm:col-span-2">
+            <label htmlFor="tb-meta-subject" className="block text-sm font-medium text-[#141923]">
+              {uiLang === 'ru' ? 'Предмет' : 'Materia'}
+            </label>
+            <select
+              id="tb-meta-subject"
+              value={subjectId}
+              onChange={(event) => onChangeSubject(event.target.value)}
+              className="min-h-[44px] w-full rounded-xl border border-[#CBD2DC] bg-[#F6F7F9] px-3 text-sm text-[#141923] focus:bg-white"
+            >
+              {availableSubjects.map((subj) => (
+                <option key={subj.id} value={subj.id}>
+                  {resolveSubjectTitle(subj.id, uiLang, ownerUid)}
+                </option>
+              ))}
+            </select>
+          </div>
+        )}
         <div className="space-y-1.5 sm:col-span-2">
           <label htmlFor="tb-title" className="block text-sm font-medium text-[#141923]">
             {t.titleLabel}
