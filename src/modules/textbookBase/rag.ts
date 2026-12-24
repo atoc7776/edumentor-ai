@@ -68,6 +68,85 @@ const RO_STOPWORDS = new Set([
   'lectia',
   'manual',
   'tema',
+  'rezuma',
+  'povesteste',
+  'ajuta',
+  'vreau',
+  'stiu',
+]);
+
+// Частотные служебные слова русского языка для кросс-языкового поиска RU <-> RO.
+const RU_STOPWORDS = new Set([
+  'и',
+  'в',
+  'во',
+  'на',
+  'с',
+  'со',
+  'по',
+  'за',
+  'из',
+  'от',
+  'до',
+  'для',
+  'про',
+  'об',
+  'обо',
+  'или',
+  'но',
+  'а',
+  'да',
+  'не',
+  'ни',
+  'что',
+  'это',
+  'как',
+  'где',
+  'когда',
+  'кто',
+  'почему',
+  'зачем',
+  'какой',
+  'какая',
+  'какие',
+  'какое',
+  'расскажи',
+  'объясни',
+  'обьясни',
+  'поясни',
+  'скажи',
+  'подскажи',
+  'помоги',
+  'переведи',
+  'резюме',
+  'кратко',
+  'подробно',
+  'пожалуйста',
+  'мне',
+  'меня',
+  'есть',
+  'было',
+  'были',
+  'будет',
+  'быть',
+  'такое',
+  'такой',
+  'также',
+  'очень',
+  'только',
+  'уже',
+  'еще',
+  'тема',
+  'теме',
+  'урок',
+  'уроке',
+  'учебник',
+  'учебнике',
+  'глава',
+  'главе',
+  'параграф',
+  'страница',
+  'вопрос',
 ]);
 
 export function isCleanChunkForRag(chunk: TextbookChunkRecord): boolean {
@@ -124,6 +203,42 @@ export function getChunksForOwnerAndSubject(
   };
 }
 
+export interface LoadedTextbookGradeSummary {
+  subjectId: SubjectId;
+  textbookId: string;
+  title: string;
+  language: 'ru' | 'ro';
+  cleanCount: number;
+  topics: string[];
+}
+
+export function listLoadedTextbooksSummaryForGrade(
+  parentUid: string | null,
+  grade: GradeLevel,
+): LoadedTextbookGradeSummary[] {
+  const ownerId = parentUid ?? 'local';
+  const books = listLocalTextbooks().filter(
+    (tb) => tb.parentUid === ownerId && clampGradeLevel(tb.grade, 6) === grade,
+  );
+  const allChunks = listLocalTextbookChunks().filter((chunk) => chunk.parentUid === ownerId);
+
+  return books
+    .map((book) => {
+      const clean = allChunks.filter(
+        (chunk) => chunk.textbookId === book.id && isCleanChunkForRag(chunk),
+      );
+      return {
+        subjectId: book.subjectId,
+        textbookId: book.id,
+        title: book.title,
+        language: book.language,
+        cleanCount: clean.length,
+        topics: listUniqueTopicsFromChunks(clean).slice(0, 4),
+      };
+    })
+    .filter((item) => item.cleanCount > 0);
+}
+
 export function listCleanChunksBySubject(
   parentUid: string | null,
   subjectId: SubjectId,
@@ -142,7 +257,9 @@ export function hasCleanChunksForSubject(
 
 function buildEffectiveRagQuery(rawQuery: string): string {
   const tokens = tokenizeSearchQuery(rawQuery);
-  const meaningful = tokens.filter((token) => !RO_STOPWORDS.has(token) && token.length >= 2);
+  const meaningful = tokens.filter(
+    (token) => !RO_STOPWORDS.has(token) && !RU_STOPWORDS.has(token) && token.length >= 2,
+  );
   return meaningful.join(' ');
 }
 
@@ -155,9 +272,9 @@ export interface RagRetrievalResult {
 }
 
 /**
- * Локальный RAG-поиск без векторных баз данных:
+ * Локальный кросс-языковой RAG-поиск без векторных баз данных:
  * фильтрует по владельцу (parentUid), предмету и качеству (игнорирует needsReview и битые глифы),
- * затем ранжирует фрагменты по ключевым словам темы, главы и текста.
+ * нормализует диакритику и ищет по корням/ключам на обоих языках (RU / RO).
  */
 export function retrieveCleanChunksForStudent(options: {
   parentUid: string | null;
@@ -199,7 +316,7 @@ export function retrieveCleanChunksForStudent(options: {
   const effectiveQuery = buildEffectiveRagQuery(query);
   const effectiveQueryTerms = tokenizeSearchQuery(effectiveQuery);
 
-  // Если пользователь не указал содержательных слов, но выбрал конкретную тему — вернём её первые фрагменты.
+  // Если ученик задал общий вопрос («объясни тему», «расскажи кратко») без узких терминов:
   if (effectiveQueryTerms.length === 0) {
     if (topicFilter.trim() && scopedChunks.length > 0) {
       return {
@@ -223,9 +340,16 @@ export function retrieveCleanChunksForStudent(options: {
     };
   }
 
-  const hits = searchTextbookChunks(candidateChunks, effectiveQuery)
-    .filter((hit) => hit.score >= 1.5)
+  let hits = searchTextbookChunks(candidateChunks, effectiveQuery)
+    .filter((hit) => hit.score >= 1.2)
     .slice(0, maxResults);
+
+  // Если фильтр темы сузил выборку до 0 совпадений, аккуратно проверим весь учебник этого предмета/класса.
+  if (hits.length === 0 && topicFilter.trim() && candidateChunks !== cleanChunks) {
+    hits = searchTextbookChunks(cleanChunks, effectiveQuery)
+      .filter((hit) => hit.score >= 1.2)
+      .slice(0, maxResults);
+  }
 
   return {
     cleanBaseCount: cleanChunks.length,

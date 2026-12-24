@@ -10,29 +10,70 @@ export interface TutorAskResponse {
   noteRu?: string;
 }
 
+export type TutorErrorKind = 'network' | 'timeout' | 'rate_limit' | 'auth_key' | 'server';
+
+export class TutorApiError extends Error {
+  public readonly kind: TutorErrorKind;
+
+  constructor(message: string, kind: TutorErrorKind) {
+    super(message);
+    this.name = 'TutorApiError';
+    this.kind = kind;
+  }
+}
+
 const REQUEST_TIMEOUT_MS = 45000;
 
-function mapTutorHttpError(status: number, lang: UiLanguage, serverMessage?: string): string {
-  if (status === 429) {
-    return lang === 'ru'
-      ? 'Достигнут временный лимит сервиса AI. Подождите несколько секунд и попробуйте снова.'
-      : 'Limita temporară pentru serviciul AI a fost atinsă. Așteaptă câteva secunde și încearcă din nou.';
+function mapTutorHttpError(
+  status: number,
+  lang: UiLanguage,
+  code?: string,
+  serverMessage?: string,
+): TutorApiError {
+  if (status === 429 || code === 'RATE_LIMITED') {
+    return new TutorApiError(
+      lang === 'ru'
+        ? 'Лимит запросов Gemini Flash временно исчерпан. Подождите несколько секунд и нажмите «Повторить».'
+        : 'Limita temporară Gemini Flash a fost atinsă. Așteaptă câteva secunde și apasă „Reîncearcă”.',
+      'rate_limit',
+    );
+  }
+  if (
+    status === 401 ||
+    status === 403 ||
+    code === 'MISSING_API_KEY' ||
+    code === 'AI_AUTH_ERROR'
+  ) {
+    return new TutorApiError(
+      lang === 'ru'
+        ? 'Ошибка ключа GEMINI_API_KEY на сервере. Проверьте настройки ключа окружения.'
+        : 'Eroare de cheie GEMINI_API_KEY pe server. Verifică configurarea cheii.',
+      'auth_key',
+    );
   }
   if (status === 503) {
-    return lang === 'ru'
-      ? 'Сервис AI временно недоступен. Проверьте настройку ключа на сервере или попробуйте позже.'
-      : 'Serviciul AI nu este disponibil momentan. Verifică configurarea cheii pe server sau încearcă mai târziu.';
+    return new TutorApiError(
+      lang === 'ru'
+        ? 'Сервис AI временно недоступен (сеть или ключ). Попробуйте повторить через пару секунд.'
+        : 'Serviciul AI nu este disponibil momentan (rețea sau cheie). Încearcă din nou.',
+      'auth_key',
+    );
   }
   if (status >= 500) {
-    return lang === 'ru'
-      ? 'Сервис AI не смог ответить сейчас. Попробуйте снова через несколько мгновений.'
-      : 'Serviciul AI nu a putut răspunde acum. Încearcă din nou peste câteva momente.';
+    return new TutorApiError(
+      serverMessage ||
+        (lang === 'ru'
+          ? 'Сервер AI не смог сформировать ответ. Нажмите «Повторить» через мгновение.'
+          : 'Serverul AI nu a putut genera răspunsul. Apasă „Reîncearcă”.'),
+      'server',
+    );
   }
-  return (
+  return new TutorApiError(
     serverMessage ||
-    (lang === 'ru'
-      ? 'Не удалось получить ответ сейчас. Попробуйте снова.'
-      : 'Nu s-a putut obține răspunsul în acest moment. Încearcă din nou.')
+      (lang === 'ru'
+        ? 'Не удалось получить ответ сейчас. Попробуйте снова.'
+        : 'Nu s-a putut obține răspunsul în acest moment. Încearcă din nou.'),
+    'server',
   );
 }
 
@@ -48,10 +89,11 @@ export async function askTutorApi(params: {
 }): Promise<TutorAskResponse> {
   const { uiLang } = params;
   if (typeof navigator !== 'undefined' && navigator.onLine === false) {
-    throw new Error(
+    throw new TutorApiError(
       uiLang === 'ru'
-        ? 'Нет подключения к интернету. Проверьте сеть и попробуйте снова.'
-        : 'Nu există conexiune la internet. Verifică rețeaua și încearcă din nou.',
+        ? 'Нет подключения к интернету. Проверьте сеть и нажмите «Повторить».'
+        : 'Nu există conexiune la internet. Verifică rețeaua și apasă „Reîncearcă”.',
+      'network',
     );
   }
 
@@ -85,23 +127,25 @@ export async function askTutorApi(params: {
     });
   } catch (error) {
     if (error instanceof DOMException && error.name === 'AbortError') {
-      throw new Error(
+      throw new TutorApiError(
         uiLang === 'ru'
-          ? 'Ответ занял слишком много времени. Попробуйте снова.'
-          : 'Răspunsul a durat prea mult. Încearcă din nou.',
+          ? 'Превышено время ожидания ответа от сети. Нажмите «Повторить».'
+          : 'Timpul de așteptare a expirat. Apasă „Reîncearcă”.',
+        'timeout',
       );
     }
-    throw new Error(
+    throw new TutorApiError(
       uiLang === 'ru'
-        ? 'Не удалось соединиться с сервером. Проверьте интернет и попробуйте снова.'
-        : 'Nu s-a putut stabili conexiunea cu serverul. Verifică internetul și încearcă din nou.',
+        ? 'Ошибка сети: не удалось соединиться с сервером. Проверьте интернет и нажмите «Повторить».'
+        : 'Eroare de rețea: nu s-a putut conecta la server. Verifică internetul și apasă „Reîncearcă”.',
+      'network',
     );
   } finally {
     window.clearTimeout(timeoutId);
   }
 
   const data = (await response.json().catch(() => null)) as
-    | (Partial<TutorAskResponse> & { error?: string })
+    | (Partial<TutorAskResponse> & { error?: string; code?: string })
     | null;
 
   const answerText =
@@ -112,7 +156,7 @@ export async function askTutorApi(params: {
         : '';
 
   if (!response.ok || !data || !answerText) {
-    throw new Error(mapTutorHttpError(response.status, uiLang, data?.error));
+    throw mapTutorHttpError(response.status, uiLang, data?.code, data?.error);
   }
 
   return {
