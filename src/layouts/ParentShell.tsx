@@ -9,6 +9,7 @@ import {
   Lightbulb,
   Menu,
   Settings,
+  TrendingUp,
   X,
 } from 'lucide-react';
 import { LanguageToggle } from '@/src/components/LanguageToggle';
@@ -35,6 +36,7 @@ interface ParentShellProps {
 const PARENT_NAV_ICONS: Array<{ id: ParentSectionId; icon: typeof Compass }> = [
   { id: 'overview', icon: Compass },
   { id: 'textbook_base', icon: Library },
+  { id: 'yearly_progress', icon: TrendingUp },
   { id: 'quizzes', icon: ClipboardList },
   { id: 'history', icon: History },
   { id: 'problem_topics', icon: AlertCircle },

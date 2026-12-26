@@ -25,12 +25,16 @@ export const BLUEPRINT_LIMITS = {
   subjectIdMax: 64,
   subjectTitleMax: 100,
   activeSubjectsMax: 30,
+  academicYearMin: 4,
+  academicYearMax: 16,
+  weakTopicsMax: 20,
 } as const;
 
 export const BLUEPRINT_PATTERNS = {
   id: /^[a-zA-Z0-9_-]+$/,
   subjectId: /^[a-zA-Z0-9_-]+$/,
   hex: /^[a-f0-9]+$/,
+  academicYear: /^[0-9-]+$/,
 } as const;
 
 export function sanitizeDisplayName(raw: string): string {

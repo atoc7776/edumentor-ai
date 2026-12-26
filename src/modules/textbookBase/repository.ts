@@ -99,9 +99,14 @@ export async function fetchCloudTextbooks(parentUid: string): Promise<TextbookRe
     const snapshot = await getDocs(q);
     return snapshot.docs.map((docSnap) => {
       const data = docSnap.data();
+      const rawStudentId = typeof data.studentId === 'string' && data.studentId.trim()
+        ? data.studentId.trim()
+        : undefined;
       return {
         id: docSnap.id,
         parentUid: String(data.parentUid ?? parentUid),
+        ...(rawStudentId ? { studentId: rawStudentId } : {}),
+        archived: Boolean(data.archived),
         subjectId: isValidSubjectId(data.subjectId) ? data.subjectId : 'istorie',
         title: String(data.title ?? ''),
         authors: String(data.authors ?? ''),
@@ -161,9 +166,15 @@ export function buildLocalTextbookRecord(
   existingId?: string,
 ): TextbookRecord {
   const now = new Date().toISOString();
+  const safeStudentId =
+    typeof input.studentId === 'string' && input.studentId.trim()
+      ? input.studentId.trim()
+      : undefined;
   return {
     id: existingId ?? createDocId('tb'),
     parentUid,
+    ...(safeStudentId ? { studentId: safeStudentId } : {}),
+    archived: Boolean(input.archived),
     subjectId: input.subjectId,
     title: input.title.trim().slice(0, BLUEPRINT_LIMITS.textbookTitleMax),
     authors: input.authors.trim().slice(0, BLUEPRINT_LIMITS.textbookAuthorsMax),
@@ -189,10 +200,17 @@ export async function saveTextbookMetadata(
   const now = new Date().toISOString();
   const safeGrade = clampGradeLevel(input.grade, existing?.grade ?? 6);
   const safeLanguage = input.language === 'ru' ? 'ru' : input.language === 'ro' ? 'ro' : (existing?.language ?? 'ro');
+  const safeStudentId =
+    typeof input.studentId === 'string' && input.studentId.trim()
+      ? input.studentId.trim()
+      : existing?.studentId;
+  const safeArchived = typeof input.archived === 'boolean' ? input.archived : Boolean(existing?.archived);
 
   const record: TextbookRecord = existing
     ? {
         ...existing,
+        ...(safeStudentId ? { studentId: safeStudentId } : {}),
+        archived: safeArchived,
         title: input.title.trim().slice(0, BLUEPRINT_LIMITS.textbookTitleMax),
         authors: input.authors.trim().slice(0, BLUEPRINT_LIMITS.textbookAuthorsMax),
         publisher: input.publisher.trim().slice(0, BLUEPRINT_LIMITS.textbookPublisherMax),
@@ -201,22 +219,19 @@ export async function saveTextbookMetadata(
         language: safeLanguage,
         updatedAt: now,
       }
-    : buildLocalTextbookRecord(ownerId, { ...input, grade: safeGrade, language: safeLanguage });
+    : buildLocalTextbookRecord(ownerId, {
+        ...input,
+        studentId: safeStudentId,
+        archived: safeArchived,
+        grade: safeGrade,
+        language: safeLanguage,
+      });
 
+  // Каждая книга хранится как отдельная папка со своим ID — никогда не перезаписываем другие книги по предмету/классу
   const currentList = listLocalTextbooks();
   const nextList = existing
     ? currentList.map((item) => (item.id === record.id ? record : item))
-    : [
-        ...currentList.filter(
-          (item) =>
-            !(
-              item.subjectId === record.subjectId &&
-              clampGradeLevel(item.grade, 6) === record.grade &&
-              item.parentUid === record.parentUid
-            ),
-        ),
-        record,
-      ];
+    : [...currentList.filter((item) => item.id !== record.id), record];
   saveLocalTextbooks(nextList);
 
   if (options.syncCloud && db && options.parentUid && isValidFirestoreId(options.parentUid)) {
@@ -224,18 +239,27 @@ export async function saveTextbookMetadata(
     const ref = doc(db, 'textbooks', record.id);
     try {
       if (existing) {
-        await updateDoc(ref, {
+        const updatePayload: Record<string, unknown> = {
           title: record.title,
           authors: record.authors,
           publisher: record.publisher,
           year: record.year,
           grade: record.grade,
           language: record.language,
+          archived: Boolean(record.archived),
           updatedAt: serverTimestamp(),
-        });
+        };
+        if (record.studentId && isValidFirestoreId(record.studentId) && record.studentId !== existing.studentId) {
+          updatePayload.studentId = record.studentId;
+        }
+        await updateDoc(ref, updatePayload);
       } else {
         await setDoc(ref, {
           parentUid: options.parentUid,
+          ...(record.studentId && isValidFirestoreId(record.studentId)
+            ? { studentId: record.studentId }
+            : {}),
+          archived: Boolean(record.archived),
           subjectId: record.subjectId,
           title: record.title,
           authors: record.authors,
@@ -637,12 +661,253 @@ export async function removeTextbookChunksBatch(
 export function getLocalTextbookBySubject(
   subjectId: SubjectId,
   grade?: GradeLevel,
+  studentId?: string,
 ): TextbookRecord | null {
   return (
     listLocalTextbooks().find(
       (item) =>
         item.subjectId === subjectId &&
-        (grade === undefined || clampGradeLevel(item.grade, 6) === grade),
+        !item.archived &&
+        (grade === undefined || clampGradeLevel(item.grade, 6) === grade) &&
+        (studentId === undefined || item.studentId === studentId),
     ) ?? null
   );
+}
+
+/**
+ * Архивирует или возвращает из архива конкретный учебник без удаления фрагментов и статистики.
+ */
+export async function setTextbookArchived(
+  textbookId: string,
+  archived: boolean,
+  options: { parentUid: string | null; syncCloud: boolean },
+): Promise<{ synced: boolean }> {
+  const now = new Date().toISOString();
+  const next = listLocalTextbooks().map((item) =>
+    item.id === textbookId ? { ...item, archived, updatedAt: now } : item,
+  );
+  saveLocalTextbooks(next);
+
+  if (
+    options.syncCloud &&
+    db &&
+    options.parentUid &&
+    isValidFirestoreId(options.parentUid) &&
+    isValidFirestoreId(textbookId)
+  ) {
+    const path = `textbooks/${textbookId}`;
+    try {
+      await updateDoc(doc(db, 'textbooks', textbookId), {
+        archived,
+        updatedAt: serverTimestamp(),
+      });
+      return { synced: true };
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, path);
+    }
+  }
+  return { synced: false };
+}
+
+/**
+ * Привязывает старый архивный учебник (без studentId) к конкретному ребёнку, классу и языку.
+ */
+export async function assignTextbookToStudent(
+  textbookId: string,
+  studentId: string,
+  grade: GradeLevel,
+  language: 'ru' | 'ro',
+  options: { parentUid: string | null; syncCloud: boolean },
+): Promise<{ synced: boolean }> {
+  const now = new Date().toISOString();
+  const safeGrade = clampGradeLevel(grade, 6);
+  const next = listLocalTextbooks().map((item) =>
+    item.id === textbookId
+      ? { ...item, studentId, grade: safeGrade, language, archived: false, updatedAt: now }
+      : item,
+  );
+  saveLocalTextbooks(next);
+
+  if (
+    options.syncCloud &&
+    db &&
+    options.parentUid &&
+    isValidFirestoreId(options.parentUid) &&
+    isValidFirestoreId(textbookId) &&
+    isValidFirestoreId(studentId)
+  ) {
+    const path = `textbooks/${textbookId}`;
+    try {
+      await updateDoc(doc(db, 'textbooks', textbookId), {
+        studentId,
+        grade: safeGrade,
+        language,
+        archived: false,
+        updatedAt: serverTimestamp(),
+      });
+      return { synced: true };
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, path);
+    }
+  }
+  return { synced: false };
+}
+
+function purgeQuizDefinitionsForTextbook(textbookId: string, chunkIds: Set<string>): void {
+  const stored = readStorage<Array<Record<string, unknown>>>(STORAGE_KEYS.quizDefinitions, []);
+  if (!Array.isArray(stored) || stored.length === 0) return;
+  const filtered = stored.filter((def) => {
+    if (def?.textbookId === textbookId) return false;
+    const sources = Array.isArray(def?.sourceChunkIds) ? def.sourceChunkIds : [];
+    if (sources.some((id) => typeof id === 'string' && chunkIds.has(id))) return false;
+    return true;
+  });
+  if (filtered.length !== stored.length) {
+    writeStorage(STORAGE_KEYS.quizDefinitions, filtered);
+  }
+}
+
+/**
+ * Удаляет учебник, все его темы/фрагменты, локальные черновики импорта и заготовки тестов по этой книге.
+ * Краткие сводки пройденных тестов, сессий и ошибок (многолетняя статистика) НЕ удаляются.
+ */
+export async function deleteTextbookAndChunks(
+  textbookId: string,
+  options: { parentUid: string | null; syncCloud: boolean },
+): Promise<{ deletedChunksCount: number; synced: boolean }> {
+  const localChunks = listLocalTextbookChunks();
+  const targetChunkIds = localChunks
+    .filter((c) => c.textbookId === textbookId)
+    .map((c) => c.id);
+  const targetChunkIdSet = new Set(targetChunkIds);
+
+  // Удаляем локально книгу, её фрагменты, связанные черновики и заготовки тестов
+  saveLocalTextbooks(listLocalTextbooks().filter((item) => item.id !== textbookId));
+  saveLocalTextbookChunks(localChunks.filter((c) => c.textbookId !== textbookId));
+  purgeQuizDefinitionsForTextbook(textbookId, targetChunkIdSet);
+
+  if (options.parentUid) {
+    const pending = getPendingImportDraft(options.parentUid);
+    if (pending && pending.textbookId === textbookId) {
+      savePendingImportDraft(null);
+    }
+  }
+
+  let synced = false;
+  let totalDeletedChunks = targetChunkIds.length;
+
+  if (
+    options.syncCloud &&
+    db &&
+    options.parentUid &&
+    isValidFirestoreId(options.parentUid) &&
+    isValidFirestoreId(textbookId)
+  ) {
+    // 1. Удаляем все фрагменты этой книги из Firestore (включая те, которых могло не быть в локальном кэше)
+    const chunksPath = 'textbookChunks';
+    try {
+      let cloudDeleted = 0;
+      const batchSize = 40;
+      while (true) {
+        const snap = await getDocs(
+          query(
+            collection(db, 'textbookChunks'),
+            where('parentUid', '==', options.parentUid),
+            where('textbookId', '==', textbookId),
+            limit(batchSize),
+          ),
+        );
+        if (snap.empty) break;
+        const batch = writeBatch(db);
+        snap.docs.forEach((docSnap) => batch.delete(docSnap.ref));
+        await batch.commit();
+        cloudDeleted += snap.docs.length;
+        if (snap.docs.length < batchSize) break;
+      }
+      totalDeletedChunks = Math.max(totalDeletedChunks, cloudDeleted);
+    } catch (error) {
+      handleFirestoreError(error, OperationType.DELETE, chunksPath);
+    }
+
+    // 2. Удаляем документ самого учебника
+    const bookPath = `textbooks/${textbookId}`;
+    try {
+      await deleteDoc(doc(db, 'textbooks', textbookId));
+      synced = true;
+    } catch (error) {
+      handleFirestoreError(error, OperationType.DELETE, bookPath);
+    }
+  }
+
+  return { deletedChunksCount: totalDeletedChunks, synced };
+}
+
+/**
+ * Массово архивирует учебники указанного класса для конкретного ребёнка.
+ */
+export async function archiveTextbooksForGrade(
+  parentUid: string | null,
+  grade: GradeLevel,
+  studentId: string | undefined,
+  options: { syncCloud: boolean },
+): Promise<{ archivedCount: number; synced: boolean }> {
+  const ownerId = parentUid ?? 'local';
+  const safeGrade = clampGradeLevel(grade, 6);
+  const targets = listLocalTextbooks().filter(
+    (tb) =>
+      tb.parentUid === ownerId &&
+      !tb.archived &&
+      clampGradeLevel(tb.grade, 6) === safeGrade &&
+      (studentId ? tb.studentId === studentId : true),
+  );
+  if (targets.length === 0) return { archivedCount: 0, synced: true };
+
+  let allSynced = true;
+  for (const book of targets) {
+    const res = await setTextbookArchived(book.id, true, {
+      parentUid,
+      syncCloud: options.syncCloud,
+    });
+    if (!res.synced) allSynced = false;
+  }
+  return { archivedCount: targets.length, synced: allSynced };
+}
+
+/**
+ * Массово удаляет учебники (и все их фрагменты) за указанный класс для ребёнка (или по всему аккаунту).
+ * Многолетняя статистика тестов и занятий не затрагивается.
+ */
+export async function deleteTextbooksForGrade(
+  parentUid: string | null,
+  grade: GradeLevel,
+  options: { studentId?: string; includeArchived?: boolean; syncCloud: boolean },
+): Promise<{ deletedBooksCount: number; deletedChunksCount: number; synced: boolean }> {
+  const ownerId = parentUid ?? 'local';
+  const safeGrade = clampGradeLevel(grade, 6);
+  const targets = listLocalTextbooks().filter(
+    (tb) =>
+      tb.parentUid === ownerId &&
+      clampGradeLevel(tb.grade, 6) === safeGrade &&
+      (options.studentId ? tb.studentId === options.studentId : true) &&
+      (options.includeArchived || !tb.archived),
+  );
+  if (targets.length === 0) {
+    return { deletedBooksCount: 0, deletedChunksCount: 0, synced: true };
+  }
+
+  let deletedChunksCount = 0;
+  let allSynced = true;
+  for (const book of targets) {
+    const res = await deleteTextbookAndChunks(book.id, {
+      parentUid,
+      syncCloud: options.syncCloud,
+    });
+    deletedChunksCount += res.deletedChunksCount;
+    if (!res.synced) allSynced = false;
+  }
+  return {
+    deletedBooksCount: targets.length,
+    deletedChunksCount,
+    synced: allSynced,
+  };
 }

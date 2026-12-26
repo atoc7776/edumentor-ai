@@ -8,8 +8,11 @@ import type { SubjectDefinition, TextbookMetadataInput, TextbookRecord } from '.
 interface TextbookMetadataFormProps {
   subjectId: SubjectId;
   subjects?: SubjectDefinition[];
+  students?: Array<{ id: string; displayName: string; grade: GradeLevel; language: 'ru' | 'ro' }>;
+  defaultStudentId?: string;
   ownerUid?: string | null;
   defaultGrade: GradeLevel;
+  defaultLanguage?: 'ru' | 'ro';
   uiLang: UiLanguage;
   existing: TextbookRecord | null;
   busy: boolean;
@@ -21,8 +24,11 @@ interface TextbookMetadataFormProps {
 export function TextbookMetadataForm({
   subjectId,
   subjects,
+  students = [],
+  defaultStudentId,
   ownerUid = null,
   defaultGrade,
+  defaultLanguage = 'ro',
   uiLang,
   existing,
   busy,
@@ -39,7 +45,8 @@ export function TextbookMetadataForm({
   const [publisher, setPublisher] = useState(existing?.publisher ?? '');
   const [year, setYear] = useState(existing ? String(existing.year) : '');
   const [grade, setGrade] = useState<GradeLevel>(existing?.grade ?? defaultGrade);
-  const [language, setLanguage] = useState<UiLanguage>(existing?.language ?? 'ro');
+  const [language, setLanguage] = useState<UiLanguage>(existing?.language ?? defaultLanguage);
+  const [studentId, setStudentId] = useState<string>(existing?.studentId ?? defaultStudentId ?? '');
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -48,9 +55,10 @@ export function TextbookMetadataForm({
     setPublisher(existing?.publisher ?? '');
     setYear(existing ? String(existing.year) : '');
     setGrade(existing?.grade ?? defaultGrade);
-    setLanguage(existing?.language ?? 'ro');
+    setLanguage(existing?.language ?? defaultLanguage);
+    setStudentId(existing?.studentId ?? defaultStudentId ?? '');
     setError(null);
-  }, [existing, subjectId, defaultGrade]);
+  }, [existing, subjectId, defaultGrade, defaultLanguage, defaultStudentId]);
 
   const handleSubmit = async (event: React.FormEvent) => {
     event.preventDefault();
@@ -79,6 +87,7 @@ export function TextbookMetadataForm({
 
     await onSave({
       subjectId,
+      ...(studentId ? { studentId } : {}),
       title: trimmedTitle,
       authors: authors.trim(),
       publisher: publisher.trim(),
@@ -105,6 +114,33 @@ export function TextbookMetadataForm({
       </div>
 
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+        {students.length > 0 && (
+          <div className="space-y-1.5 sm:col-span-2">
+            <label htmlFor="tb-meta-student" className="block text-sm font-medium text-[#141923]">
+              {uiLang === 'ru' ? 'Профиль ребёнка' : 'Profilul copilului'}
+            </label>
+            <select
+              id="tb-meta-student"
+              value={studentId}
+              onChange={(event) => {
+                const nextId = event.target.value;
+                setStudentId(nextId);
+                const found = students.find((s) => s.id === nextId);
+                if (found && !existing) {
+                  setGrade(found.grade);
+                  setLanguage(found.language);
+                }
+              }}
+              className="min-h-[44px] w-full rounded-xl border border-[#CBD2DC] bg-[#F6F7F9] px-3 text-sm text-[#141923] focus:bg-white"
+            >
+              {students.map((st) => (
+                <option key={st.id} value={st.id}>
+                  {st.displayName} ({formatGradeLabel(st.grade, uiLang)} · {st.language.toUpperCase()})
+                </option>
+              ))}
+            </select>
+          </div>
+        )}
         {onChangeSubject && (
           <div className="space-y-1.5 sm:col-span-2">
             <label htmlFor="tb-meta-subject" className="block text-sm font-medium text-[#141923]">

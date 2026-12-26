@@ -49,6 +49,10 @@ export interface LessonEntry {
 export interface TextbookRecord {
   id: string;
   parentUid: string;
+  /** Жёсткая привязка к конкретному профилю ребёнка. Отсутствует только у старых архивных загрузок. */
+  studentId?: string;
+  /** Если true — учебник скрыт в архиве (например, за прошлый класс), но не удалён. */
+  archived?: boolean;
   subjectId: SubjectId;
   title: string;
   authors: string;
@@ -62,6 +66,8 @@ export interface TextbookRecord {
 
 export interface TextbookMetadataInput {
   subjectId: SubjectId;
+  studentId?: string;
+  archived?: boolean;
   title: string;
   authors: string;
   publisher: string;

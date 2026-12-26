@@ -12,6 +12,7 @@ export interface ErrorRecord {
   profileId: string;
   subjectId: SubjectId;
   grade?: GradeLevel;
+  academicYear?: string;
   topicTitle: string;
   questionSummary: string;
   category: ErrorCategory;

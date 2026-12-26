@@ -13,6 +13,7 @@ import { recordStudySession } from '@/src/modules/progress';
 import {
   getChunksForOwnerAndSubject,
   getSubjectApiLabels,
+  listActiveBooksForStudent,
   listLoadedTextbooksSummaryForGrade,
   listSubjects,
   listUniqueTopicsFromChunks,
@@ -21,6 +22,7 @@ import {
   retrieveCleanChunksForStudent,
   type TextbookChunkRecord,
 } from '@/src/modules/textbookBase';
+import { getAcademicYearForDate } from '@/src/shared/academicYear';
 import {
   DEMO_TEXTBOOKS,
   getDemoChunksForSubject,
@@ -111,6 +113,37 @@ export function TutorWorkspace({
   const subjectShort = resolveSubjectShortTitle(subjectId, uiLang, effectiveParentUid);
   const allSubjects = useMemo(() => listSubjects(effectiveParentUid), [effectiveParentUid]);
 
+  const availableBooks = useMemo(
+    () =>
+      isDemoMode
+        ? DEMO_TEXTBOOKS.filter((b) => b.subjectId === subjectId)
+        : listActiveBooksForStudent(parentUid, {
+            studentId: profileId,
+            grade,
+            subjectId,
+          }),
+    [isDemoMode, parentUid, profileId, grade, subjectId],
+  );
+
+  const [selectedTextbookId, setSelectedTextbookId] = useState<string>('');
+
+  useEffect(() => {
+    setSelectedTextbookId((prev) => {
+      if (prev && availableBooks.some((b) => b.id === prev)) return prev;
+      const preferred = availableBooks.find((b) => b.language === uiLang);
+      return preferred?.id ?? availableBooks[0]?.id ?? '';
+    });
+  }, [availableBooks, uiLang]);
+
+  const selectedBook = useMemo(
+    () =>
+      availableBooks.find((b) => b.id === selectedTextbookId) ??
+      availableBooks.find((b) => b.language === uiLang) ??
+      availableBooks[0] ??
+      null,
+    [availableBooks, selectedTextbookId, uiLang],
+  );
+
   const baseInfo = useMemo(() => {
     if (isDemoMode) {
       const book = DEMO_TEXTBOOKS.find((b) => b.subjectId === subjectId) ?? null;
@@ -118,10 +151,25 @@ export function TutorWorkspace({
         cleanChunks: getDemoChunksForSubject(subjectId),
         excludedCount: 0,
         textbookTitle: book?.title ?? null,
+        textbookLanguage: book?.language ?? null,
+        books: book ? [book] : [],
       };
     }
-    return getChunksForOwnerAndSubject(parentUid, subjectId, grade);
-  }, [isDemoMode, parentUid, subjectId, grade]);
+    if (!selectedBook) {
+      return {
+        cleanChunks: [] as TextbookChunkRecord[],
+        excludedCount: 0,
+        textbookTitle: null,
+        textbookLanguage: null,
+        books: [],
+      };
+    }
+    return getChunksForOwnerAndSubject(parentUid, subjectId, grade, {
+      studentId: profileId,
+      textbookId: selectedBook.id,
+      language: selectedBook.language,
+    });
+  }, [isDemoMode, parentUid, profileId, subjectId, grade, selectedBook]);
   const topics = useMemo(
     () => listUniqueTopicsFromChunks(baseInfo.cleanChunks),
     [baseInfo.cleanChunks],
@@ -141,8 +189,8 @@ export function TutorWorkspace({
               topics: listUniqueTopicsFromChunks(chunks).slice(0, 4),
             };
           }).filter((item) => item.cleanCount > 0)
-        : listLoadedTextbooksSummaryForGrade(parentUid, grade),
-    [isDemoMode, parentUid, grade],
+        : listLoadedTextbooksSummaryForGrade(parentUid, grade, { studentId: profileId }),
+    [isDemoMode, parentUid, profileId, grade],
   );
 
   const [selectedTopic, setSelectedTopic] = useState('');
@@ -199,7 +247,9 @@ export function TutorWorkspace({
         .map((item) => {
           const cleanCount = isDemoMode
             ? getDemoChunksForSubject(item.id).length
-            : getChunksForOwnerAndSubject(parentUid, item.id, grade).cleanChunks.length;
+            : getChunksForOwnerAndSubject(parentUid, item.id, grade, {
+                studentId: profileId,
+              }).cleanChunks.length;
           return {
             definition: item,
             cleanCount,
@@ -213,7 +263,7 @@ export function TutorWorkspace({
             ? (BASE_SUBJECT_IDS as readonly SubjectId[]).includes(entry.definition.id)
             : entry.enabled || entry.definition.id === subjectId,
         ),
-    [allSubjects, allowedSubjectSet, isDemoMode, parentUid, grade, subjectId],
+    [allSubjects, allowedSubjectSet, isDemoMode, parentUid, profileId, grade, subjectId],
   );
 
   const persistSessionUpdate = (nextSession: TutorSession) => {
@@ -249,6 +299,9 @@ export function TutorWorkspace({
       parentUid,
       subjectId,
       grade,
+      studentId: profileId,
+      textbookId: selectedBook?.id,
+      language: selectedBook?.language,
       query: trimmed,
       topicFilter: selectedTopic,
       maxResults: 4,
@@ -380,16 +433,19 @@ export function TutorWorkspace({
       setQuestion('');
 
       if (retrieval.matchedHits.length > 0 && !mentorMessage.notInBase) {
+        const sessionNow = new Date().toISOString();
         void recordStudySession(
           {
             id: createId('sess'),
             profileId,
             subjectId,
             grade,
+            academicYear: getAcademicYearForDate(sessionNow),
+            language: selectedBook?.language ?? uiLang,
             topicTitle: derivedTopic.slice(0, 160),
             durationMinutes: 3,
             kind: 'lesson',
-            completedAt: new Date().toISOString(),
+            completedAt: sessionNow,
           },
           { parentUid, syncCloud },
         ).catch(() => {});
@@ -530,7 +586,28 @@ export function TutorWorkspace({
             <div className="rounded-2xl border border-[#E2E6EC] bg-white">
               <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#E2E6EC] px-5 py-4">
                 <div className="flex flex-wrap items-center gap-2 text-xs text-[#6E7C8E]">
-                  <span>{baseInfo.textbookTitle ?? subjectTitle}</span>
+                  {availableBooks.length > 1 && selectedBook ? (
+                    <select
+                      aria-label={uiLang === 'ru' ? 'Учебник' : 'Manual'}
+                      value={selectedBook.id}
+                      onChange={(e) => {
+                        setSelectedTextbookId(e.target.value);
+                        setSelectedTopic('');
+                      }}
+                      className="rounded-lg border border-[#E2E6EC] bg-[#F6F7F9] px-2.5 py-1 text-xs font-medium text-[#141923] outline-none focus:border-[#1E4E68]"
+                    >
+                      {availableBooks.map((book) => (
+                        <option key={book.id} value={book.id}>
+                          {book.title} ({book.language.toUpperCase()})
+                        </option>
+                      ))}
+                    </select>
+                  ) : (
+                    <span>
+                      {baseInfo.textbookTitle ?? subjectTitle}
+                      {selectedBook ? ` · ${selectedBook.language.toUpperCase()}` : ''}
+                    </span>
+                  )}
                   {topics.length > 0 && (
                     <>
                       <span aria-hidden="true">·</span>

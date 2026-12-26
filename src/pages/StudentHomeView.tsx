@@ -69,7 +69,9 @@ export function StudentHomeView({
     .map((subject) => {
       const cleanCount = isDemoMode
         ? getDemoChunksForSubject(subject.id).length
-        : getChunksForOwnerAndSubject(parentUid, subject.id, profile.grade).cleanChunks.length;
+        : getChunksForOwnerAndSubject(parentUid, subject.id, profile.grade, {
+            studentId: profile.id,
+          }).cleanChunks.length;
       return { subject, cleanCount, isAllowed: allowedSet.has(subject.id) };
     })
     .filter((entry) =>

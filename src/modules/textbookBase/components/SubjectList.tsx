@@ -22,6 +22,7 @@ import {
 
 interface SubjectListProps {
   parentUid: string | null;
+  studentId?: string;
   grade: GradeLevel;
   uiLang: UiLanguage;
   selectedSubjectId: SubjectId;
@@ -33,6 +34,7 @@ interface SubjectListProps {
 
 export function SubjectList({
   parentUid,
+  studentId,
   grade,
   uiLang,
   selectedSubjectId,
@@ -58,7 +60,7 @@ export function SubjectList({
       const demoChunks = isDemoMode ? getDemoChunksForSubject(subject.id) : null;
       const chunkInfo = demoChunks
         ? { cleanChunks: demoChunks, excludedCount: 0, textbookTitle: null }
-        : getChunksForOwnerAndSubject(parentUid, subject.id, grade);
+        : getChunksForOwnerAndSubject(parentUid, subject.id, grade, { studentId });
       const isAllowed = allowedSet.has(subject.id);
       const hasChunks = chunkInfo.cleanChunks.length > 0;
       return { subject, chunkInfo, isAllowed, hasChunks };

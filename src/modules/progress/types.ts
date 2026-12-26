@@ -5,6 +5,8 @@ export interface StudySessionRecord {
   profileId: string;
   subjectId: SubjectId;
   grade?: GradeLevel;
+  academicYear?: string;
+  language?: 'ru' | 'ro';
   topicTitle: string;
   durationMinutes: number;
   kind: 'lesson' | 'task' | 'quiz' | 'review';

@@ -28,6 +28,7 @@ export type StudentTabId =
 export type ParentSectionId =
   | 'overview'
   | 'textbook_base'
+  | 'yearly_progress'
   | 'quizzes'
   | 'history'
   | 'problem_topics'

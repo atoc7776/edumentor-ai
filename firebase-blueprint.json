@@ -188,7 +188,23 @@
         },
         "subjectId": {
           "type": "string",
-          "enum": ["istorie", "limba_romana"]
+          "minLength": 2,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "grade": {
+          "type": "integer",
+          "enum": [5, 6, 7, 8, 9, 10, 11, 12]
+        },
+        "academicYear": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 16,
+          "pattern": "^[0-9\\-]+$"
+        },
+        "language": {
+          "type": "string",
+          "enum": ["ru", "ro"]
         },
         "topicTitle": {
           "type": "string",
@@ -242,7 +258,26 @@
         },
         "subjectId": {
           "type": "string",
-          "enum": ["istorie", "limba_romana"]
+          "minLength": 2,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "grade": {
+          "type": "integer",
+          "enum": [5, 6, 7, 8, 9, 10, 11, 12]
+        },
+        "academicYear": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 16,
+          "pattern": "^[0-9\\-]+$"
+        },
+        "percentage": {
+          "type": "integer"
+        },
+        "weakTopics": {
+          "type": "array",
+          "description": "Compact list of weak topic titles (max 20) kept even when old textbooks are deleted."
         },
         "topicTitle": {
           "type": "string",
@@ -290,7 +325,19 @@
         },
         "subjectId": {
           "type": "string",
-          "enum": ["istorie", "limba_romana"]
+          "minLength": 2,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "grade": {
+          "type": "integer",
+          "enum": [5, 6, 7, 8, 9, 10, 11, 12]
+        },
+        "academicYear": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 16,
+          "pattern": "^[0-9\\-]+$"
         },
         "topicTitle": {
           "type": "string",
@@ -351,9 +398,20 @@
           "maxLength": 128,
           "pattern": "^[a-zA-Z0-9_\\-]+$"
         },
+        "studentId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "archived": {
+          "type": "boolean"
+        },
         "subjectId": {
           "type": "string",
-          "enum": ["istorie", "limba_romana"]
+          "minLength": 2,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
         },
         "title": {
           "type": "string",
@@ -373,11 +431,11 @@
         },
         "grade": {
           "type": "integer",
-          "enum": [6]
+          "enum": [5, 6, 7, 8, 9, 10, 11, 12]
         },
         "language": {
           "type": "string",
-          "enum": ["ro"]
+          "enum": ["ru", "ro"]
         },
         "createdAt": {
           "type": "string",

@@ -132,7 +132,10 @@ export default function App() {
       : getProfileActiveSubjectIds(activeProfile);
     if (
       !allowed.includes(selectedSubjectId) &&
-      (isDemoMode || !hasCleanChunksForSubject(effectiveParentUid, selectedSubjectId, activeProfile.grade))
+      (isDemoMode ||
+        !hasCleanChunksForSubject(effectiveParentUid, selectedSubjectId, activeProfile.grade, {
+          studentId: activeProfile.id,
+        }))
     ) {
       setSelectedSubjectId(allowed[0] ?? 'istorie');
     }
@@ -379,7 +382,9 @@ export default function App() {
     if (
       !isDemoMode &&
       !activeProfileSubjectIds.includes(subjectId) &&
-      !hasCleanChunksForSubject(effectiveParentUid, subjectId, activeProfile?.grade)
+      !hasCleanChunksForSubject(effectiveParentUid, subjectId, activeProfile?.grade, {
+        studentId: activeProfile?.id,
+      })
     ) {
       return;
     }
@@ -533,6 +538,9 @@ export default function App() {
             }}
             onSubjectsChanged={() => {
               setSubjectsVersion((v) => v + 1);
+            }}
+            onTextbooksChanged={() => {
+              setDataSyncVersion((v) => v + 1);
             }}
           />
         </ParentShell>

@@ -209,7 +209,13 @@ export function getParentNavItems(
         label: 'Manuale',
         shortLabel: 'Manuale',
         subtitle:
-          'Metadatele manualelor (clasele V–XII), extragere locală din PDF și împărțire în fragmente fără Firebase Storage.',
+          'Fiecare manual este legat de un copil, o clasă și o limbă, păstrat în foldere separate cu arhivă și ștergere sigură.',
+      },
+      yearly_progress: {
+        label: 'Progres pe ani',
+        shortLabel: 'Pe ani',
+        subtitle:
+          'Istoric multianual pe ani școlari și clase: reușite, teme repetitive și comparație între ani.',
       },
       quizzes: {
         label: 'Teste',
@@ -248,7 +254,13 @@ export function getParentNavItems(
       label: 'Учебники',
       shortLabel: 'Учебники',
       subtitle:
-        'Метаданные учебников (5–12 классы), локальное извлечение текста из PDF и нарезка на фрагменты без Firebase Storage.',
+        'Каждый учебник привязан к конкретному ребёнку, классу и языку — хранится отдельной книгой с архивом и безопасным удалением.',
+    },
+    yearly_progress: {
+      label: 'Прогресс по годам',
+      shortLabel: 'По годам',
+      subtitle:
+        'Многолетняя история по учебным годам и классам: успехи, повторяющиеся темы и сравнение классов.',
     },
     quizzes: {
       label: 'Тесты',

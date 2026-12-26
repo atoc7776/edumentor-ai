@@ -1,9 +1,9 @@
-import { clampGradeLevel, type GradeLevel, type SubjectId } from '@/src/shared/types';
+import { clampGradeLevel, type GradeLevel, type StudentLanguage, type SubjectId } from '@/src/shared/types';
 import { isCoherentChunkText } from './chunker';
 import { countBrokenGlyphs } from './pdfExtractor';
 import { listLocalTextbookChunks, listLocalTextbooks } from './repository';
 import { searchTextbookChunks, tokenizeSearchQuery } from './search';
-import type { ChunkSearchHit, TextbookChunkRecord } from './types';
+import type { ChunkSearchHit, TextbookChunkRecord, TextbookRecord } from './types';
 
 const STRICT_QUESTION_GARBAGE_RE = /\?(?:\s*\?){2,}/;
 
@@ -158,23 +158,87 @@ export function isCleanChunkForRag(chunk: TextbookChunkRecord): boolean {
   return true;
 }
 
+export interface TextbookScopeOptions {
+  studentId?: string;
+  textbookId?: string;
+  language?: StudentLanguage;
+  includeArchived?: boolean;
+}
+
+/**
+ * Активные учебники конкретного ребёнка (без старых архивных загрузок без studentId).
+ */
+export function listActiveBooksForStudent(
+  parentUid: string | null,
+  options: {
+    studentId?: string;
+    grade?: GradeLevel;
+    subjectId?: SubjectId;
+    language?: StudentLanguage;
+    includeArchived?: boolean;
+  },
+): TextbookRecord[] {
+  const ownerId = parentUid ?? 'local';
+  return listLocalTextbooks().filter((tb) => {
+    if (tb.parentUid !== ownerId) return false;
+    // Старые записи без привязки к ребёнку никогда не подмешиваются в активные уроки и тесты.
+    if (!tb.studentId) return false;
+    if (options.studentId && tb.studentId !== options.studentId) return false;
+    if (!options.includeArchived && tb.archived) return false;
+    if (options.grade !== undefined && clampGradeLevel(tb.grade, 6) !== options.grade) return false;
+    if (options.subjectId && tb.subjectId !== options.subjectId) return false;
+    if (options.language && tb.language !== options.language) return false;
+    return true;
+  });
+}
+
+export function listArchivedBooksForStudent(
+  parentUid: string | null,
+  studentId: string,
+): TextbookRecord[] {
+  const ownerId = parentUid ?? 'local';
+  return listLocalTextbooks().filter(
+    (tb) => tb.parentUid === ownerId && tb.studentId === studentId && Boolean(tb.archived),
+  );
+}
+
+/**
+ * Старые учебники без жёсткой привязки к ребёнку (studentId). Вынесены в отдельный архив родителя.
+ */
+export function listLegacyUnassignedBooks(parentUid: string | null): TextbookRecord[] {
+  const ownerId = parentUid ?? 'local';
+  return listLocalTextbooks().filter((tb) => tb.parentUid === ownerId && !tb.studentId);
+}
+
 export function getChunksForOwnerAndSubject(
   parentUid: string | null,
   subjectId: SubjectId,
   grade?: GradeLevel,
+  options?: TextbookScopeOptions,
 ): {
   cleanChunks: TextbookChunkRecord[];
   excludedCount: number;
   textbookTitle: string | null;
   textbookLanguage: 'ru' | 'ro' | null;
+  books: TextbookRecord[];
 } {
   const ownerId = parentUid ?? 'local';
-  const effectiveTextbooks = listLocalTextbooks().filter(
-    (tb) =>
-      tb.subjectId === subjectId &&
-      tb.parentUid === ownerId &&
-      (grade === undefined || clampGradeLevel(tb.grade, 6) === grade),
-  );
+  const effectiveTextbooks = listLocalTextbooks().filter((tb) => {
+    if (tb.parentUid !== ownerId) return false;
+    if (tb.subjectId !== subjectId) return false;
+    if (grade !== undefined && clampGradeLevel(tb.grade, 6) !== grade) return false;
+    if (!options?.includeArchived && tb.archived) return false;
+    if (options?.studentId) {
+      // Жёсткая изоляция: учебник должен принадлежать именно этому ребёнку.
+      if (tb.studentId !== options.studentId) return false;
+    } else if (!options?.textbookId) {
+      // Без явного studentId/textbookId не подмешиваем архивные записи без привязки к ребёнку.
+      if (!tb.studentId) return false;
+    }
+    if (options?.textbookId && tb.id !== options.textbookId) return false;
+    if (options?.language && tb.language !== options.language) return false;
+    return true;
+  });
 
   const textbookIds = new Set(effectiveTextbooks.map((tb) => tb.id));
 
@@ -200,6 +264,7 @@ export function getChunksForOwnerAndSubject(
     excludedCount,
     textbookTitle: effectiveTextbooks[0]?.title ?? null,
     textbookLanguage: effectiveTextbooks[0]?.language ?? null,
+    books: effectiveTextbooks,
   };
 }
 
@@ -215,11 +280,14 @@ export interface LoadedTextbookGradeSummary {
 export function listLoadedTextbooksSummaryForGrade(
   parentUid: string | null,
   grade: GradeLevel,
+  options?: { studentId?: string; language?: StudentLanguage },
 ): LoadedTextbookGradeSummary[] {
   const ownerId = parentUid ?? 'local';
-  const books = listLocalTextbooks().filter(
-    (tb) => tb.parentUid === ownerId && clampGradeLevel(tb.grade, 6) === grade,
-  );
+  const books = listActiveBooksForStudent(parentUid, {
+    studentId: options?.studentId,
+    grade,
+    language: options?.language,
+  });
   const allChunks = listLocalTextbookChunks().filter((chunk) => chunk.parentUid === ownerId);
 
   return books
@@ -243,16 +311,18 @@ export function listCleanChunksBySubject(
   parentUid: string | null,
   subjectId: SubjectId,
   grade?: GradeLevel,
+  options?: TextbookScopeOptions,
 ): TextbookChunkRecord[] {
-  return getChunksForOwnerAndSubject(parentUid, subjectId, grade).cleanChunks;
+  return getChunksForOwnerAndSubject(parentUid, subjectId, grade, options).cleanChunks;
 }
 
 export function hasCleanChunksForSubject(
   parentUid: string | null,
   subjectId: SubjectId,
   grade?: GradeLevel,
+  options?: TextbookScopeOptions,
 ): boolean {
-  return listCleanChunksBySubject(parentUid, subjectId, grade).length > 0;
+  return listCleanChunksBySubject(parentUid, subjectId, grade, options).length > 0;
 }
 
 function buildEffectiveRagQuery(rawQuery: string): string {
@@ -273,22 +343,36 @@ export interface RagRetrievalResult {
 
 /**
  * Локальный кросс-языковой RAG-поиск без векторных баз данных:
- * фильтрует по владельцу (parentUid), предмету и качеству (игнорирует needsReview и битые глифы),
- * нормализует диакритику и ищет по корням/ключам на обоих языках (RU / RO).
+ * строго фильтрует по владельцу (parentUid), ребёнку (studentId), конкретной книге (textbookId),
+ * классу, предмету, языку и качеству (игнорирует needsReview и битые глифы).
  */
 export function retrieveCleanChunksForStudent(options: {
   parentUid: string | null;
   subjectId: SubjectId;
   grade?: GradeLevel;
+  studentId?: string;
+  textbookId?: string;
+  language?: StudentLanguage;
   query: string;
   topicFilter?: string;
   maxResults?: number;
 }): RagRetrievalResult {
-  const { parentUid, subjectId, grade, query, topicFilter = '', maxResults = 4 } = options;
+  const {
+    parentUid,
+    subjectId,
+    grade,
+    studentId,
+    textbookId,
+    language,
+    query,
+    topicFilter = '',
+    maxResults = 4,
+  } = options;
   const { cleanChunks, excludedCount, textbookTitle } = getChunksForOwnerAndSubject(
     parentUid,
     subjectId,
     grade,
+    { studentId, textbookId, language },
   );
 
   if (cleanChunks.length === 0) {

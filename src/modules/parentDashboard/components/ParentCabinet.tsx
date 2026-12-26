@@ -17,6 +17,7 @@ import {
   type LegacyLocalDraftSummary,
   type StudentProfile,
 } from '@/src/modules/profiles';
+import { listErrorRecords } from '@/src/modules/errorAnalysis';
 import {
   TextbookBaseManager,
   listSubjects,
@@ -40,6 +41,7 @@ import {
 import type { ParentSectionId, UiLanguage } from '@/src/shared/types';
 import { buildParentDashboardSnapshot } from '../service';
 import type { ParentDashboardSnapshot } from '../types';
+import { MultiYearProgressView } from './MultiYearProgressView';
 import { ParentReviewNotes } from './ParentReviewNotes';
 import { ParentSettings } from './ParentSettings';
 
@@ -65,6 +67,7 @@ interface ParentCabinetProps {
   isDemoMode?: boolean;
   onDraftsImported?: () => void;
   onSubjectsChanged?: () => void;
+  onTextbooksChanged?: () => void;
 }
 
 function buildDemoParentSnapshot(): ParentDashboardSnapshot {
@@ -151,6 +154,7 @@ export function ParentCabinet({
   isDemoMode = false,
   onDraftsImported,
   onSubjectsChanged,
+  onTextbooksChanged,
 }: ParentCabinetProps) {
   const navMeta = getParentNavItems(uiLang)[section];
   const t = UI_TEXT[uiLang].parent;
@@ -324,11 +328,32 @@ export function ParentCabinet({
       {section === 'textbook_base' && (
         <TextbookBaseManager
           parentUser={parentUser}
+          profiles={profiles}
+          selectedProfileId={effectiveProfileId}
+          onSelectProfileId={onSelectProfileId}
           defaultGrade={effectiveGrade}
           uiLang={uiLang}
           isDemoMode={isDemoMode}
           onOpenParentAuth={onOpenParentAuth}
           onSubjectsChanged={onSubjectsChanged}
+        />
+      )}
+
+      {section === 'yearly_progress' && (
+        <MultiYearProgressView
+          studentName={effectiveProfile?.displayName ?? '—'}
+          currentGrade={effectiveGrade}
+          ownerUid={ownerUid}
+          uiLang={uiLang}
+          quizAttempts={snapshot.quizAttempts}
+          studySessions={snapshot.sessionHistory}
+          errorRecords={
+            isDemoMode
+              ? DEMO_ERROR_RECORDS
+              : effectiveProfileId
+                ? listErrorRecords(effectiveProfileId)
+                : []
+          }
         />
       )}
 
@@ -678,6 +703,7 @@ export function ParentCabinet({
           onProfilesChanged={onProfilesChanged}
           onProfileDeleted={onProfileDeleted}
           onSubjectsChanged={onSubjectsChanged}
+          onTextbooksChanged={onTextbooksChanged}
           onParentPinChanged={onParentPinChanged}
           onParentUserChanged={onParentUserChanged}
           onSyncFromCloud={onSyncFromCloud}

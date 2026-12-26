@@ -45,6 +45,9 @@ import {
 } from '@/src/modules/profiles';
 import {
   addCustomSubject,
+  archiveTextbooksForGrade,
+  deleteTextbooksForGrade,
+  listActiveBooksForStudent,
   listCustomSubjects,
   listSubjects,
   removeCustomSubject,
@@ -52,6 +55,7 @@ import {
 import { UI_TEXT, formatGradeLabel, interpolate } from '@/src/shared/i18n';
 import { GRADE_LEVELS, type GradeLevel, type SubjectId, type UiLanguage } from '@/src/shared/types';
 import { DeleteProfileModal } from './DeleteProfileModal';
+import { PromoteStudentModal, type PromoteBookAction } from './PromoteStudentModal';
 
 interface ParentSettingsProps {
   profiles: StudentProfile[];
@@ -63,6 +67,7 @@ interface ParentSettingsProps {
   onProfilesChanged: (profiles: StudentProfile[]) => void;
   onProfileDeleted?: (deletedProfileId: string, nextProfiles: StudentProfile[]) => void;
   onSubjectsChanged?: () => void;
+  onTextbooksChanged?: () => void;
   onParentPinChanged: () => void;
   onParentUserChanged: (user: ParentAuthUser | null) => void;
   onSyncFromCloud: () => Promise<void>;
@@ -88,6 +93,7 @@ export function ParentSettings({
   onProfilesChanged,
   onProfileDeleted,
   onSubjectsChanged,
+  onTextbooksChanged,
   onParentPinChanged,
   onParentUserChanged,
   onSyncFromCloud,
@@ -112,6 +118,12 @@ export function ParentSettings({
   const [deleteTarget, setDeleteTarget] = useState<StudentProfile | null>(null);
   const [deleteBusy, setDeleteBusy] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
+  const [promoteTarget, setPromoteTarget] = useState<{
+    profile: StudentProfile;
+    targetGrade: GradeLevel;
+    activeBooksCount: number;
+  } | null>(null);
+  const [promoteBusy, setPromoteBusy] = useState(false);
   const [confirmClearCache, setConfirmClearCache] = useState(false);
   const [clearCacheBusy, setClearCacheBusy] = useState(false);
   const [confirmReset, setConfirmReset] = useState(false);
@@ -201,32 +213,81 @@ export function ParentSettings({
     }
   };
 
-  const handleChangeGrade = async (profile: StudentProfile, nextGrade: GradeLevel) => {
-    if (mutationsLocked) return;
-    const updated = updateStudentProfileGrade(profile.id, nextGrade);
-    onProfilesChanged(updated);
+  const handleRequestChangeGrade = (profile: StudentProfile, nextGrade: GradeLevel) => {
+    if (mutationsLocked || nextGrade === profile.grade) return;
+    const activeBooksCount = listActiveBooksForStudent(parentUser?.uid ?? null, {
+      studentId: profile.id,
+      grade: profile.grade,
+    }).length;
+    setPromoteTarget({ profile, targetGrade: nextGrade, activeBooksCount });
+  };
 
-    if (canWriteCloud && parentUser) {
-      try {
-        await updateCloudStudentGrade(parentUser.uid, profile.id, nextGrade);
-        setFeedback(
-          uiLang === 'ru'
-            ? `Класс ученика «${profile.displayName}» изменён на ${formatGradeLabel(nextGrade, uiLang)} (история сохранена).`
-            : `Clasa elevului „${profile.displayName}” a fost schimbată în ${formatGradeLabel(nextGrade, uiLang)} (istoricul se păstrează).`,
+  const handleConfirmPromoteGrade = async (bookAction: PromoteBookAction) => {
+    if (mutationsLocked || !promoteTarget || promoteBusy) return;
+    const { profile, targetGrade } = promoteTarget;
+    const previousGrade = profile.grade;
+    setPromoteBusy(true);
+
+    try {
+      const updated = updateStudentProfileGrade(profile.id, targetGrade);
+      onProfilesChanged(updated);
+
+      let bookNote = '';
+      if (bookAction === 'archive') {
+        const res = await archiveTextbooksForGrade(
+          parentUser?.uid ?? null,
+          previousGrade,
+          profile.id,
+          { syncCloud: canWriteCloud },
         );
-      } catch {
+        if (res.archivedCount > 0) {
+          onTextbooksChanged?.();
+          bookNote =
+            uiLang === 'ru'
+              ? ` Учебники за ${formatGradeLabel(previousGrade, uiLang)} перенесены в архив: ${res.archivedCount}.`
+              : ` Manualele pentru ${formatGradeLabel(previousGrade, uiLang)} au fost arhivate: ${res.archivedCount}.`;
+        }
+      } else if (bookAction === 'delete') {
+        const res = await deleteTextbooksForGrade(parentUser?.uid ?? null, previousGrade, {
+          studentId: profile.id,
+          includeArchived: false,
+          syncCloud: canWriteCloud,
+        });
+        if (res.deletedBooksCount > 0) {
+          onTextbooksChanged?.();
+          bookNote =
+            uiLang === 'ru'
+              ? ` Удалено учебников за ${formatGradeLabel(previousGrade, uiLang)}: ${res.deletedBooksCount} (статистика сохранена).`
+              : ` Manuale șterse pentru ${formatGradeLabel(previousGrade, uiLang)}: ${res.deletedBooksCount} (statistica se păstrează).`;
+        }
+      }
+
+      if (canWriteCloud && parentUser) {
+        try {
+          await updateCloudStudentGrade(parentUser.uid, profile.id, targetGrade);
+          setFeedback(
+            uiLang === 'ru'
+              ? `Класс ученика «${profile.displayName}» изменён на ${formatGradeLabel(targetGrade, uiLang)} (история сохранена).${bookNote}`
+              : `Clasa elevului „${profile.displayName}” a fost schimbată în ${formatGradeLabel(targetGrade, uiLang)} (istoricul se păstrează).${bookNote}`,
+          );
+        } catch {
+          setFeedback(
+            uiLang === 'ru'
+              ? `Класс изменён локально (ошибка синхронизации Firestore).${bookNote}`
+              : `Clasa a fost schimbată local (eroare Firestore).${bookNote}`,
+          );
+        }
+      } else {
         setFeedback(
           uiLang === 'ru'
-            ? `Класс изменён локально (ошибка синхронизации Firestore).`
-            : `Clasa a fost schimbată local (eroare Firestore).`,
+            ? `Класс ученика «${profile.displayName}» изменён на ${formatGradeLabel(targetGrade, uiLang)} (история сохранена).${bookNote}`
+            : `Clasa elevului „${profile.displayName}” a fost schimbată în ${formatGradeLabel(targetGrade, uiLang)} (istoricul se păstrează).${bookNote}`,
         );
       }
-    } else {
-      setFeedback(
-        uiLang === 'ru'
-          ? `Класс ученика «${profile.displayName}» изменён на ${formatGradeLabel(nextGrade, uiLang)} (история сохранена).`
-          : `Clasa elevului „${profile.displayName}” a fost schimbată în ${formatGradeLabel(nextGrade, uiLang)} (istoricul se păstrează).`,
-      );
+
+      setPromoteTarget(null);
+    } finally {
+      setPromoteBusy(false);
     }
   };
 
@@ -707,7 +768,7 @@ export function ParentSettings({
                           value={profile.grade}
                           disabled={mutationsLocked}
                           onChange={(event) =>
-                            void handleChangeGrade(profile, Number(event.target.value) as GradeLevel)
+                            handleRequestChangeGrade(profile, Number(event.target.value) as GradeLevel)
                           }
                           className="min-h-[40px] rounded-lg border border-[#CBD2DC] bg-[#F6F7F9] px-2.5 text-xs font-medium text-[#141923] focus:bg-white disabled:cursor-not-allowed disabled:opacity-50"
                         >
@@ -1043,6 +1104,19 @@ export function ParentSettings({
           )}
         </div>
       </div>
+
+      <PromoteStudentModal
+        profile={promoteTarget?.profile ?? null}
+        targetGrade={promoteTarget?.targetGrade ?? null}
+        activeBooksCount={promoteTarget?.activeBooksCount ?? 0}
+        uiLang={uiLang}
+        busy={promoteBusy}
+        onCancel={() => {
+          if (promoteBusy) return;
+          setPromoteTarget(null);
+        }}
+        onConfirm={handleConfirmPromoteGrade}
+      />
 
       <DeleteProfileModal
         profile={deleteTarget}

@@ -14,14 +14,17 @@ import {
   getChunksForOwnerAndSubject,
   getSubjectApiLabels,
   groupChunksByTopic,
+  listActiveBooksForStudent,
   listSubjects,
   resolveSubjectShortTitle,
   resolveSubjectTitle,
   type TextbookChunkRecord,
   type TopicGroup,
 } from '@/src/modules/textbookBase';
+import { getAcademicYearForDate } from '@/src/shared/academicYear';
 import {
   DEMO_QUIZ_ATTEMPTS,
+  DEMO_TEXTBOOKS,
   getDemoChunksForSubject,
   getDemoQuizzes,
 } from '@/src/shared/demoData';
@@ -95,13 +98,63 @@ export function QuizzesView({
   const subjectShort = resolveSubjectShortTitle(subjectId, uiLang, effectiveParentUid);
   const allSubjects = useMemo(() => listSubjects(effectiveParentUid), [effectiveParentUid]);
 
-  const baseInfo = useMemo(
+  const availableBooks = useMemo(
     () =>
       isDemoMode
-        ? { cleanChunks: getDemoChunksForSubject(subjectId), excludedCount: 0, textbookTitle: null }
-        : getChunksForOwnerAndSubject(parentUid, subjectId, grade),
-    [isDemoMode, parentUid, subjectId, grade],
+        ? DEMO_TEXTBOOKS.filter((b) => b.subjectId === subjectId)
+        : listActiveBooksForStudent(parentUid, {
+            studentId: profileId,
+            grade,
+            subjectId,
+          }),
+    [isDemoMode, parentUid, profileId, grade, subjectId],
   );
+
+  const [selectedTextbookId, setSelectedTextbookId] = useState<string>('');
+
+  useEffect(() => {
+    setSelectedTextbookId((prev) => {
+      if (prev && availableBooks.some((b) => b.id === prev)) return prev;
+      const preferred = availableBooks.find((b) => b.language === uiLang);
+      return preferred?.id ?? availableBooks[0]?.id ?? '';
+    });
+  }, [availableBooks, uiLang]);
+
+  const selectedBook = useMemo(
+    () =>
+      availableBooks.find((b) => b.id === selectedTextbookId) ??
+      availableBooks.find((b) => b.language === uiLang) ??
+      availableBooks[0] ??
+      null,
+    [availableBooks, selectedTextbookId, uiLang],
+  );
+
+  const baseInfo = useMemo(() => {
+    if (isDemoMode) {
+      const book = DEMO_TEXTBOOKS.find((b) => b.subjectId === subjectId) ?? null;
+      return {
+        cleanChunks: getDemoChunksForSubject(subjectId),
+        excludedCount: 0,
+        textbookTitle: book?.title ?? null,
+        textbookLanguage: book?.language ?? null,
+        books: book ? [book] : [],
+      };
+    }
+    if (!selectedBook) {
+      return {
+        cleanChunks: [] as TextbookChunkRecord[],
+        excludedCount: 0,
+        textbookTitle: null,
+        textbookLanguage: null,
+        books: [],
+      };
+    }
+    return getChunksForOwnerAndSubject(parentUid, subjectId, grade, {
+      studentId: profileId,
+      textbookId: selectedBook.id,
+      language: selectedBook.language,
+    });
+  }, [isDemoMode, parentUid, profileId, subjectId, grade, selectedBook]);
 
   const topicGroups = useMemo(
     () => groupChunksByTopic(baseInfo.cleanChunks, uiLang),
@@ -121,7 +174,7 @@ export function QuizzesView({
   const [savedQuizzes, setSavedQuizzes] = useState<QuizDefinition[]>(() =>
     isDemoMode
       ? getDemoQuizzes(uiLang).filter((q) => q.subjectId === subjectId)
-      : listQuizDefinitions(subjectId),
+      : listQuizDefinitions(subjectId).filter((q) => q.studentId === profileId),
   );
   const [attempts, setAttempts] = useState<QuizAttempt[]>(() =>
     isDemoMode
@@ -132,7 +185,7 @@ export function QuizzesView({
   useEffect(() => {
     const nextSaved = isDemoMode
       ? getDemoQuizzes(uiLang).filter((q) => q.subjectId === subjectId)
-      : listQuizDefinitions(subjectId);
+      : listQuizDefinitions(subjectId).filter((q) => q.studentId === profileId);
     setSavedQuizzes(nextSaved);
     setAttempts(
       isDemoMode
@@ -179,7 +232,9 @@ export function QuizzesView({
         .map((item) => {
           const cleanCount = isDemoMode
             ? getDemoChunksForSubject(item.id).length
-            : getChunksForOwnerAndSubject(parentUid, item.id, grade).cleanChunks.length;
+            : getChunksForOwnerAndSubject(parentUid, item.id, grade, {
+                studentId: profileId,
+              }).cleanChunks.length;
           return {
             definition: item,
             cleanCount,
@@ -193,7 +248,7 @@ export function QuizzesView({
             ? (BASE_SUBJECT_IDS as readonly SubjectId[]).includes(entry.definition.id)
             : entry.enabled || entry.definition.id === subjectId,
         ),
-    [allSubjects, allowedSubjectSet, isDemoMode, parentUid, grade, subjectId],
+    [allSubjects, allowedSubjectSet, isDemoMode, parentUid, profileId, grade, subjectId],
   );
 
   const toggleChunkSelection = (chunkId: string) => {
@@ -271,6 +326,9 @@ export function QuizzesView({
         id: createId('quiz'),
         subjectId,
         grade,
+        studentId: profileId,
+        textbookId: selectedBook?.id,
+        language: selectedBook?.language ?? uiLang,
         title: generated.title,
         lessonId: null,
         sourceChunkIds: chosenChunks.map((c) => c.id),
@@ -284,7 +342,7 @@ export function QuizzesView({
 
       const allDefs = listQuizDefinitions();
       saveQuizDefinitions([definition, ...allDefs].slice(0, 30));
-      setSavedQuizzes(listQuizDefinitions(subjectId));
+      setSavedQuizzes(listQuizDefinitions(subjectId).filter((q) => q.studentId === profileId));
       setActiveQuiz(definition);
       setQuizStartMs(Date.now());
       onClearInitialChunks?.();
@@ -333,12 +391,23 @@ export function QuizzesView({
     const elapsedMinutes = Math.max(1, Math.min(60, Math.round((Date.now() - quizStartMs) / 60000)));
     const now = new Date().toISOString();
     const attemptGrade = activeQuiz.grade ?? grade;
+    const academicYear = getAcademicYearForDate(now);
+    const weakTopics = Array.from(
+      new Set(
+        summary.errorRecords
+          .map((e) => e.topicTitle.trim())
+          .filter(Boolean),
+      ),
+    ).slice(0, 12);
     const attempt: QuizAttempt = {
       id: createId('att'),
       profileId,
       quizId: activeQuiz.id,
       subjectId: activeQuiz.subjectId,
       grade: attemptGrade,
+      academicYear,
+      percentage: summary.accuracyPercent,
+      weakTopics,
       topicTitle: activeQuiz.title.slice(0, 160),
       correctCount: summary.correctCount,
       totalQuestions: summary.totalQuestions,
@@ -354,12 +423,18 @@ export function QuizzesView({
             profileId,
             subjectId: activeQuiz.subjectId,
             grade: attemptGrade,
+            academicYear,
+            language: activeQuiz.language ?? selectedBook?.language ?? uiLang,
             topicTitle: activeQuiz.title.slice(0, 160),
             durationMinutes: elapsedMinutes,
             kind: 'quiz',
             completedAt: now,
           },
-          errorRecords: summary.errorRecords,
+          errorRecords: summary.errorRecords.map((err) => ({
+            ...err,
+            grade: attemptGrade,
+            academicYear,
+          })),
         },
         { parentUid, syncCloud },
       );
@@ -701,13 +776,35 @@ export function QuizzesView({
       ) : (
         <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
           <div className="space-y-4 rounded-2xl border border-[#E2E6EC] bg-white p-6 lg:col-span-2">
-            <div className="space-y-1">
-              <h2 className="font-editorial text-lg font-semibold text-[#141923]">
-                {t.createTitle}
-              </h2>
-              <p className="text-xs text-[#6E7C8E] tabular-nums">
-                {interpolate(t.createDesc, { selected: selectedChunkIds.length })}
-              </p>
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+              <div className="space-y-1">
+                <h2 className="font-editorial text-lg font-semibold text-[#141923]">
+                  {t.createTitle}
+                </h2>
+                <p className="text-xs text-[#6E7C8E] tabular-nums">
+                  {interpolate(t.createDesc, { selected: selectedChunkIds.length })}
+                </p>
+              </div>
+              {selectedBook && (
+                availableBooks.length > 1 ? (
+                  <select
+                    aria-label={uiLang === 'ru' ? 'Учебник' : 'Manual'}
+                    value={selectedBook.id}
+                    onChange={(e) => setSelectedTextbookId(e.target.value)}
+                    className="rounded-xl border border-[#E2E6EC] bg-[#F6F7F9] px-3 py-1.5 text-xs font-medium text-[#141923] outline-none focus:border-[#1E4E68]"
+                  >
+                    {availableBooks.map((book) => (
+                      <option key={book.id} value={book.id}>
+                        {book.title} ({book.language.toUpperCase()})
+                      </option>
+                    ))}
+                  </select>
+                ) : (
+                  <span className="rounded-xl border border-[#E2E6EC] bg-[#F6F7F9] px-3 py-1.5 text-xs font-medium text-[#526071] max-w-full truncate">
+                    {selectedBook.title} · {selectedBook.language.toUpperCase()}
+                  </span>
+                )
+              )}
             </div>
 
             <div className="max-h-[380px] divide-y divide-[#E2E6EC] overflow-y-auto rounded-xl border border-[#E2E6EC]">

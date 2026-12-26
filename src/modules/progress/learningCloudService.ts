@@ -22,7 +22,8 @@ import {
   saveQuizAttempts,
   type QuizAttempt,
 } from '@/src/modules/quizzes';
-import type { SubjectId } from '@/src/shared/types';
+import { sanitizeAcademicYear } from '@/src/shared/academicYear';
+import { clampGradeLevel, type SubjectId } from '@/src/shared/types';
 import { BLUEPRINT_LIMITS, isValidFirestoreId, isValidSubjectId } from '@/src/shared/validation';
 import { listStudySessions, saveStudySessions } from './service';
 import type { StudySessionRecord } from './types';
@@ -114,8 +115,14 @@ export async function recordStudySession(
   session: StudySessionRecord,
   options: { parentUid: string | null; syncCloud: boolean },
 ): Promise<{ synced: boolean }> {
+  const safeGrade = session.grade !== undefined ? clampGradeLevel(session.grade, 6) : undefined;
+  const safeAcademicYear = sanitizeAcademicYear(session.academicYear, session.completedAt);
+  const safeLanguage = session.language === 'ru' ? 'ru' : session.language === 'ro' ? 'ro' : undefined;
   const safeSession: StudySessionRecord = {
     ...session,
+    ...(safeGrade !== undefined ? { grade: safeGrade } : {}),
+    academicYear: safeAcademicYear,
+    ...(safeLanguage ? { language: safeLanguage } : {}),
     topicTitle: clampText(session.topicTitle, BLUEPRINT_LIMITS.topicTitleMax, 'Lecție'),
     durationMinutes: Math.max(0, Math.min(600, Math.round(session.durationMinutes))),
   };
@@ -137,6 +144,9 @@ export async function recordStudySession(
           ownerUid: options.parentUid,
           studentId: safeSession.profileId,
           subjectId: safeSession.subjectId,
+          ...(safeGrade !== undefined ? { grade: safeGrade } : {}),
+          academicYear: safeAcademicYear,
+          ...(safeLanguage ? { language: safeLanguage } : {}),
           topicTitle: safeSession.topicTitle,
           durationMinutes: safeSession.durationMinutes,
           kind: safeSession.kind,
@@ -165,27 +175,66 @@ export async function recordQuizCompletion(
   },
   options: { parentUid: string | null; syncCloud: boolean },
 ): Promise<{ synced: boolean }> {
+  const safeTotalQuestions = Math.max(1, Math.min(200, Math.round(payload.attempt.totalQuestions)));
+  const safeCorrectCount = Math.max(
+    0,
+    Math.min(safeTotalQuestions, Math.round(payload.attempt.correctCount)),
+  );
+  const safePercentage =
+    typeof payload.attempt.percentage === 'number' && Number.isFinite(payload.attempt.percentage)
+      ? Math.max(0, Math.min(100, Math.round(payload.attempt.percentage)))
+      : Math.round((safeCorrectCount / safeTotalQuestions) * 100);
+  const safeAcademicYear = sanitizeAcademicYear(
+    payload.attempt.academicYear,
+    payload.attempt.completedAt,
+  );
+  const safeAttemptGrade =
+    payload.attempt.grade !== undefined ? clampGradeLevel(payload.attempt.grade, 6) : undefined;
+  const derivedWeakTopics = Array.from(
+    new Set(
+      [
+        ...(Array.isArray(payload.attempt.weakTopics) ? payload.attempt.weakTopics : []),
+        ...payload.errorRecords.map((err) => err.topicTitle),
+      ]
+        .map((t) => clampText(t, BLUEPRINT_LIMITS.topicTitleMax, '').trim())
+        .filter((t) => t.length > 0),
+    ),
+  ).slice(0, BLUEPRINT_LIMITS.weakTopicsMax);
+
   const safeAttempt: QuizAttempt = {
     ...payload.attempt,
+    ...(safeAttemptGrade !== undefined ? { grade: safeAttemptGrade } : {}),
+    academicYear: safeAcademicYear,
+    percentage: safePercentage,
+    weakTopics: derivedWeakTopics,
     topicTitle: clampText(payload.attempt.topicTitle, BLUEPRINT_LIMITS.topicTitleMax, 'Mini-test'),
-    totalQuestions: Math.max(1, Math.min(200, Math.round(payload.attempt.totalQuestions))),
-    correctCount: Math.max(
-      0,
-      Math.min(
-        Math.max(1, Math.min(200, Math.round(payload.attempt.totalQuestions))),
-        Math.round(payload.attempt.correctCount),
-      ),
-    ),
+    totalQuestions: safeTotalQuestions,
+    correctCount: safeCorrectCount,
   };
 
+  const safeSessionGrade =
+    payload.session.grade !== undefined ? clampGradeLevel(payload.session.grade, 6) : safeAttemptGrade;
+  const safeSessionLang =
+    payload.session.language === 'ru'
+      ? 'ru'
+      : payload.session.language === 'ro'
+        ? 'ro'
+        : undefined;
   const safeSession: StudySessionRecord = {
     ...payload.session,
+    ...(safeSessionGrade !== undefined ? { grade: safeSessionGrade } : {}),
+    academicYear: sanitizeAcademicYear(payload.session.academicYear, payload.session.completedAt),
+    ...(safeSessionLang ? { language: safeSessionLang } : {}),
     topicTitle: clampText(payload.session.topicTitle, BLUEPRINT_LIMITS.topicTitleMax, 'Mini-test'),
     durationMinutes: Math.max(0, Math.min(600, Math.round(payload.session.durationMinutes))),
   };
 
   const safeErrors: ErrorRecord[] = payload.errorRecords.map((err) => ({
     ...err,
+    ...(err.grade !== undefined || safeAttemptGrade !== undefined
+      ? { grade: clampGradeLevel(err.grade ?? safeAttemptGrade, 6) }
+      : {}),
+    academicYear: sanitizeAcademicYear(err.academicYear ?? safeAcademicYear, err.createdAt),
     topicTitle: clampText(err.topicTitle, BLUEPRINT_LIMITS.topicTitleMax, 'Temă'),
     questionSummary: clampText(err.questionSummary, BLUEPRINT_LIMITS.questionSummaryMax, 'Întrebare'),
     noteRo: err.noteRo.trim().slice(0, BLUEPRINT_LIMITS.errorNoteMax),
@@ -223,6 +272,10 @@ export async function recordQuizCompletion(
           studentId: safeAttempt.profileId,
           quizId: safeAttempt.quizId,
           subjectId: safeAttempt.subjectId,
+          ...(safeAttemptGrade !== undefined ? { grade: safeAttemptGrade } : {}),
+          academicYear: safeAcademicYear,
+          percentage: safePercentage,
+          weakTopics: derivedWeakTopics,
           topicTitle: safeAttempt.topicTitle,
           correctCount: safeAttempt.correctCount,
           totalQuestions: safeAttempt.totalQuestions,
@@ -245,6 +298,9 @@ export async function recordQuizCompletion(
             ownerUid: options.parentUid,
             studentId: safeSession.profileId,
             subjectId: safeSession.subjectId,
+            ...(safeSessionGrade !== undefined ? { grade: safeSessionGrade } : {}),
+            academicYear: safeSession.academicYear ?? safeAcademicYear,
+            ...(safeSessionLang ? { language: safeSessionLang } : {}),
             topicTitle: safeSession.topicTitle,
             durationMinutes: safeSession.durationMinutes,
             kind: safeSession.kind,
@@ -261,6 +317,8 @@ export async function recordQuizCompletion(
             ownerUid: options.parentUid,
             studentId: err.profileId,
             subjectId: err.subjectId,
+            ...(err.grade !== undefined ? { grade: err.grade } : {}),
+            academicYear: err.academicYear ?? safeAcademicYear,
             topicTitle: err.topicTitle,
             questionSummary: err.questionSummary,
             category: err.category,
@@ -365,44 +423,66 @@ export async function syncStudentLearningFromCloud(
 
     const cloudSessions: StudySessionRecord[] = sessionsSnap.docs.map((docSnap) => {
       const data = docSnap.data();
+      const completedAt = timestampToIso(data.completedAt);
+      const rawLang = data.language === 'ru' ? 'ru' : data.language === 'ro' ? 'ro' : undefined;
       return {
         id: docSnap.id,
         profileId: String(data.studentId ?? studentId),
         subjectId: asSubjectId(data.subjectId),
+        ...(data.grade !== undefined ? { grade: clampGradeLevel(data.grade, 6) } : {}),
+        academicYear: sanitizeAcademicYear(data.academicYear, completedAt),
+        ...(rawLang ? { language: rawLang } : {}),
         topicTitle: String(data.topicTitle ?? ''),
         durationMinutes: Number(data.durationMinutes ?? 0),
         kind: asSessionKind(data.kind),
-        completedAt: timestampToIso(data.completedAt),
+        completedAt,
       };
     });
 
     const cloudAttempts: QuizAttempt[] = attemptsSnap.docs.map((docSnap) => {
       const data = docSnap.data();
+      const completedAt = timestampToIso(data.completedAt);
+      const correctCount = Number(data.correctCount ?? 0);
+      const totalQuestions = Math.max(1, Number(data.totalQuestions ?? 1));
+      const percentage =
+        typeof data.percentage === 'number' && Number.isFinite(data.percentage)
+          ? Math.max(0, Math.min(100, Math.round(data.percentage)))
+          : Math.round((correctCount / totalQuestions) * 100);
+      const weakTopics = Array.isArray(data.weakTopics)
+        ? data.weakTopics.filter((item): item is string => typeof item === 'string' && item.trim().length > 0).slice(0, 20)
+        : [];
       return {
         id: docSnap.id,
         profileId: String(data.studentId ?? studentId),
         quizId: String(data.quizId ?? ''),
         subjectId: asSubjectId(data.subjectId),
+        ...(data.grade !== undefined ? { grade: clampGradeLevel(data.grade, 6) } : {}),
+        academicYear: sanitizeAcademicYear(data.academicYear, completedAt),
+        percentage,
+        weakTopics,
         topicTitle: String(data.topicTitle ?? ''),
-        correctCount: Number(data.correctCount ?? 0),
-        totalQuestions: Number(data.totalQuestions ?? 1),
-        completedAt: timestampToIso(data.completedAt),
+        correctCount,
+        totalQuestions,
+        completedAt,
       };
     });
 
     const cloudErrors: ErrorRecord[] = errorsSnap.docs.map((docSnap) => {
       const data = docSnap.data();
+      const createdAt = timestampToIso(data.createdAt);
       return {
         id: docSnap.id,
         profileId: String(data.studentId ?? studentId),
         subjectId: asSubjectId(data.subjectId),
+        ...(data.grade !== undefined ? { grade: clampGradeLevel(data.grade, 6) } : {}),
+        academicYear: sanitizeAcademicYear(data.academicYear, createdAt),
         topicTitle: String(data.topicTitle ?? ''),
         questionSummary: String(data.questionSummary ?? ''),
         category: asErrorCategory(data.category),
         noteRo: String(data.noteRo ?? ''),
         noteRu: String(data.noteRu ?? ''),
         resolved: Boolean(data.resolved),
-        createdAt: timestampToIso(data.createdAt),
+        createdAt,
       };
     });
 

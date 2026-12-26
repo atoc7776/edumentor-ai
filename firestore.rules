@@ -171,6 +171,21 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidAcademicYear(val) {
+      return val is string
+        && val.size() >= 4
+        && val.size() <= 16
+        && val.matches('^[0-9\\-]+$');
+    }
+
+    function hasValidOptionalWeakTopics(data) {
+      return !('weakTopics' in data) || (
+        data.weakTopics is list
+        && data.weakTopics.size() <= 20
+        && (data.weakTopics.size() == 0 || (data.weakTopics[0] is string && data.weakTopics[0].size() <= 160))
+      );
+    }
+
     function isValidStudySession(data, parentUid, studentId) {
       return data.keys().hasAll([
           'ownerUid',
@@ -185,6 +200,9 @@ service cloud.firestore {
           'ownerUid',
           'studentId',
           'subjectId',
+          'grade',
+          'academicYear',
+          'language',
           'topicTitle',
           'durationMinutes',
           'kind',
@@ -193,6 +211,9 @@ service cloud.firestore {
         && isValidId(data.ownerUid) && data.ownerUid == parentUid && data.ownerUid == request.auth.uid
         && isValidId(data.studentId) && data.studentId == studentId
         && isValidSubjectId(data.subjectId)
+        && (!('grade' in data) || (data.grade is int && data.grade >= 5 && data.grade <= 12))
+        && (!('academicYear' in data) || isValidAcademicYear(data.academicYear))
+        && (!('language' in data) || (data.language is string && data.language in ['ru', 'ro']))
         && data.topicTitle is string && data.topicTitle.size() >= 1 && data.topicTitle.size() <= 160
         && data.durationMinutes is int && data.durationMinutes >= 0 && data.durationMinutes <= 600
         && data.kind is string && data.kind in ['lesson', 'task', 'quiz', 'review']
@@ -215,6 +236,10 @@ service cloud.firestore {
           'studentId',
           'quizId',
           'subjectId',
+          'grade',
+          'academicYear',
+          'percentage',
+          'weakTopics',
           'topicTitle',
           'correctCount',
           'totalQuestions',
@@ -224,6 +249,10 @@ service cloud.firestore {
         && isValidId(data.studentId) && data.studentId == studentId
         && isValidId(data.quizId)
         && isValidSubjectId(data.subjectId)
+        && (!('grade' in data) || (data.grade is int && data.grade >= 5 && data.grade <= 12))
+        && (!('academicYear' in data) || isValidAcademicYear(data.academicYear))
+        && (!('percentage' in data) || (data.percentage is int && data.percentage >= 0 && data.percentage <= 100))
+        && hasValidOptionalWeakTopics(data)
         && data.topicTitle is string && data.topicTitle.size() >= 1 && data.topicTitle.size() <= 160
         && data.correctCount is int && data.correctCount >= 0
         && data.totalQuestions is int && data.totalQuestions >= 1 && data.totalQuestions <= 200
@@ -249,6 +278,8 @@ service cloud.firestore {
           'ownerUid',
           'studentId',
           'subjectId',
+          'grade',
+          'academicYear',
           'topicTitle',
           'questionSummary',
           'category',
@@ -261,6 +292,8 @@ service cloud.firestore {
         && isValidId(data.ownerUid) && data.ownerUid == parentUid && data.ownerUid == request.auth.uid
         && isValidId(data.studentId) && data.studentId == studentId
         && isValidSubjectId(data.subjectId)
+        && (!('grade' in data) || (data.grade is int && data.grade >= 5 && data.grade <= 12))
+        && (!('academicYear' in data) || isValidAcademicYear(data.academicYear))
         && data.topicTitle is string && data.topicTitle.size() >= 1 && data.topicTitle.size() <= 160
         && data.questionSummary is string && data.questionSummary.size() >= 1 && data.questionSummary.size() <= 300
         && data.category is string && data.category in ['chronology', 'terminology', 'comprehension', 'carelessness', 'other']
@@ -286,6 +319,8 @@ service cloud.firestore {
         ])
         && data.keys().hasOnly([
           'parentUid',
+          'studentId',
+          'archived',
           'subjectId',
           'title',
           'authors',
@@ -297,6 +332,8 @@ service cloud.firestore {
           'updatedAt'
         ])
         && isValidId(data.parentUid) && data.parentUid == request.auth.uid
+        && (!('studentId' in data) || isValidId(data.studentId))
+        && (!('archived' in data) || data.archived is bool)
         && isValidSubjectId(data.subjectId)
         && data.title is string && data.title.size() >= 1 && data.title.size() <= 200
         && data.authors is string && data.authors.size() <= 200
@@ -572,7 +609,8 @@ service cloud.firestore {
         && isValidId(textbookId)
         && isValidTextbook(incoming())
         && incoming().createdAt == request.time
-        && incoming().updatedAt == request.time;
+        && incoming().updatedAt == request.time
+        && (!('studentId' in incoming()) || studentExists(request.auth.uid, incoming().studentId));
 
       allow update: if isVerified()
         && isValidId(textbookId)
@@ -582,15 +620,31 @@ service cloud.firestore {
         && incoming().subjectId == existing().subjectId
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
-        && incoming().diff(existing()).affectedKeys().hasOnly([
-          'title',
-          'authors',
-          'publisher',
-          'year',
-          'grade',
-          'language',
-          'updatedAt'
-        ]);
+        && (
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'title',
+            'authors',
+            'publisher',
+            'year',
+            'grade',
+            'language',
+            'updatedAt'
+          ])
+          || incoming().diff(existing()).affectedKeys().hasOnly([
+            'archived',
+            'updatedAt'
+          ])
+          || (
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'studentId',
+              'grade',
+              'language',
+              'archived',
+              'updatedAt'
+            ])
+            && (!('studentId' in incoming()) || studentExists(request.auth.uid, incoming().studentId))
+          )
+        );
 
       allow delete: if isVerified()
         && isValidId(textbookId)

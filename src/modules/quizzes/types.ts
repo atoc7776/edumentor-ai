@@ -22,6 +22,9 @@ export interface QuizQuestion {
 
 export interface QuizDefinition {
   id: string;
+  studentId?: string;
+  textbookId?: string;
+  language?: 'ru' | 'ro';
   subjectId: SubjectId;
   grade?: GradeLevel;
   title: string;
@@ -41,6 +44,9 @@ export interface QuizAttempt {
   quizId: string;
   subjectId: SubjectId;
   grade?: GradeLevel;
+  academicYear?: string;
+  percentage?: number;
+  weakTopics?: string[];
   topicTitle: string;
   correctCount: number;
   totalQuestions: number;
