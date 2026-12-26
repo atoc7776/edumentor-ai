@@ -14,20 +14,19 @@ import {
   Trash2,
   Type,
   Upload,
-  Wand2,
   X,
 } from 'lucide-react';
 import { UI_TEXT, formatGradeLabel, interpolate } from '@/src/shared/i18n';
 import type { GradeLevel, StudentLanguage, UiLanguage } from '@/src/shared/types';
 import { BLUEPRINT_LIMITS } from '@/src/shared/validation';
-import { cleanChunkTextWithFallback, runWithConcurrency } from '../cleanApi';
+import { cleanChunkTextLocally } from '../cleanApi';
 import {
   analyzeChunkQuality,
   buildTextbookChunksFromRawText,
   countWords,
-  hasEncodingArtifacts,
 } from '../chunker';
 import { countBrokenGlyphs, extractTextFromPdfFile, normalizeExtractedText } from '../pdfExtractor';
+import type { AddBatchResult } from '../repository';
 import { buildTopicAwareChunksFromPages, countUniqueTopicLabels } from '../topicGrouper';
 import type { ChunkDraft, TextbookChunkRecord, TextbookRecord } from '../types';
 
@@ -47,8 +46,9 @@ interface ChunkImportFormProps {
     commitOptions?: {
       onProgress?: (savedCount: number, totalCount: number) => void;
       skipTabSwitch?: boolean;
+      silentFeedback?: boolean;
     },
-  ) => Promise<{ saved: TextbookChunkRecord[]; synced: boolean } | null>;
+  ) => Promise<AddBatchResult | null>;
   onUpdateChunksBatch?: (
     updates: Array<{
       chunk: TextbookChunkRecord;
@@ -80,15 +80,16 @@ interface QuickImportSummary {
   pagesRead: number;
   totalPages: number;
   savedCount: number;
+  cloudCommittedCount: number;
+  unsyncedDraftCount: number;
   topicsDetected: number;
   synced: boolean;
   multiColPages: number;
   skippedPages: number;
-  problemChunks: TextbookChunkRecord[];
-  aiStatusMessage?: string | null;
+  flaggedCount: number;
 }
 
-const AI_CONCURRENCY = 4;
+const SAVE_WAVE_SIZE = 25;
 
 function createPreviewItems(drafts: ChunkDraft[]): PreviewDraftItem[] {
   const stamp = Date.now();
@@ -141,7 +142,6 @@ export function ChunkImportForm({
   const [quickDragging, setQuickDragging] = useState(false);
   const [pipelineProgress, setPipelineProgress] = useState<PipelineProgress | null>(null);
   const [quickSummary, setQuickSummary] = useState<QuickImportSummary | null>(null);
-  const [quickAiProgress, setQuickAiProgress] = useState<{ current: number; total: number } | null>(null);
 
   // Расширенный импорт (свёрнут по умолчанию)
   const [advancedOpen, setAdvancedOpen] = useState(false);
@@ -179,19 +179,25 @@ export function ChunkImportForm({
 
   const isRunningQuick = pipelineProgress !== null;
 
+  // Защита от случайного закрытия вкладки во время сохранения учебника
+  useEffect(() => {
+    if (!isRunningQuick) return;
+    const handleBeforeUnload = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+      event.returnValue = '';
+    };
+    window.addEventListener('beforeunload', handleBeforeUnload);
+    return () => {
+      window.removeEventListener('beforeunload', handleBeforeUnload);
+    };
+  }, [isRunningQuick]);
+
   const selectedCount = useMemo(
     () => previewItems.filter((item) => item.selected).length,
     [previewItems],
   );
   const flaggedCount = useMemo(
     () => previewItems.filter((item) => Boolean(item.draft.needsReview) && !item.reviewed).length,
-    [previewItems],
-  );
-  const artifactDraftCount = useMemo(
-    () =>
-      previewItems.filter((item) =>
-        hasEncodingArtifacts(item.draft.text, { needsReview: item.draft.needsReview }),
-      ).length,
     [previewItems],
   );
   const blockedUnselectedCount = useMemo(
@@ -296,151 +302,97 @@ export function ChunkImportForm({
               : `Fragmente pregătite: ${drafts.length}`,
         });
 
-        // Шаг 3: Пакетное сохранение в Firestore (writeBatch по 40 документов)
+        // Шаг 3: Инкрементальное пакетное сохранение в Firestore (writeBatch волнами по 25 частей)
+        // + обязательное локальное сохранение черновика при любом сбое сети
+        let totalSaved = 0;
+        let totalCloudCommitted = 0;
+        let totalUnsynced = 0;
+        let flaggedTotal = 0;
+        let anyPartialError = false;
+        let hasCreatedTextbook = Boolean(textbook);
+
         setPipelineProgress({
           stage: 'saving',
           percent: 5,
           detail:
             uiLang === 'ru'
-              ? `Подготовка к записи (${drafts.length} фрагм.)…`
-              : `Pregătire pentru salvare (${drafts.length} fragm.)…`,
+              ? `Сохранение пакета 1 (всего частей: ${drafts.length})…`
+              : `Salvare lot 1 (total părți: ${drafts.length})…`,
         });
 
-        const commitResult = await onCommitChunks(
-          drafts,
-          textbook ? undefined : { title: resolvedTitle, year: resolvedYear },
-          {
-            skipTabSwitch: true,
-            onProgress: (savedCount, totalCount) => {
-              const pct = Math.min(100, Math.round((savedCount / Math.max(1, totalCount)) * 100));
-              setPipelineProgress({
-                stage: 'saving',
-                percent: pct,
-                detail:
-                  uiLang === 'ru'
-                    ? `Сохранено ${savedCount} из ${totalCount} фрагм.`
-                    : `Salvate ${savedCount} din ${totalCount} fragm.`,
-              });
-            },
-          },
-        );
+        for (let offset = 0; offset < drafts.length; offset += SAVE_WAVE_SIZE) {
+          const wave = drafts.slice(offset, offset + SAVE_WAVE_SIZE);
+          flaggedTotal += wave.filter((d) => Boolean(d.needsReview)).length;
 
-        if (!commitResult) {
-          return;
+          const waveResult = await onCommitChunks(
+            wave,
+            hasCreatedTextbook ? undefined : { title: resolvedTitle, year: resolvedYear },
+            {
+              skipTabSwitch: true,
+              silentFeedback: true,
+              onProgress: (savedInWave) => {
+                const done = Math.min(drafts.length, offset + savedInWave);
+                const pct = Math.min(100, Math.round((done / Math.max(1, drafts.length)) * 100));
+                setPipelineProgress({
+                  stage: 'saving',
+                  percent: pct,
+                  detail:
+                    uiLang === 'ru'
+                      ? `Сохранено ${done} из ${drafts.length} частей…`
+                      : `Salvate ${done} din ${drafts.length} părți…`,
+                });
+              },
+            },
+          );
+
+          if (!waveResult) {
+            anyPartialError = true;
+            break;
+          }
+
+          hasCreatedTextbook = true;
+          totalSaved += waveResult.saved.length;
+          totalCloudCommitted += waveResult.cloudCommittedCount;
+          totalUnsynced += waveResult.unsyncedIds.length;
+          if (waveResult.partialError) {
+            anyPartialError = true;
+          }
+
+          const done = Math.min(drafts.length, offset + wave.length);
+          const pct = Math.min(100, Math.round((done / Math.max(1, drafts.length)) * 100));
+          setPipelineProgress({
+            stage: 'saving',
+            percent: pct,
+            detail:
+              uiLang === 'ru'
+                ? `Сохранено ${done} из ${drafts.length} частей…`
+                : `Salvate ${done} din ${drafts.length} părți…`,
+          });
         }
 
         const multiColPages = result.extractedPages.filter((p) => p.multiColumnDetected).length;
-        // Точечный отбор: предлагаем AI-улучшение ТОЛЬКО для фрагментов с реальными артефактами кодировки
-        const problemChunks = commitResult.saved.filter((chunk) =>
-          hasEncodingArtifacts(chunk.text, { needsReview: chunk.needsReview }),
-        );
-
         const topicStats = countUniqueTopicLabels(drafts);
+
         setQuickSummary({
           fileName: file.name,
           textbookTitle: resolvedTitle,
           pagesRead: result.extractedPages.length,
           totalPages: result.totalPages,
-          savedCount: commitResult.saved.length,
+          savedCount: totalSaved,
+          cloudCommittedCount: totalCloudCommitted,
+          unsyncedDraftCount: totalUnsynced,
           topicsDetected: topicStats.namedTopics,
-          synced: commitResult.synced,
+          synced: canSyncCloud && !anyPartialError && totalUnsynced === 0,
           multiColPages,
           skippedPages: result.emptyPageNumbers.length,
-          problemChunks,
-          aiStatusMessage: null,
+          flaggedCount: flaggedTotal,
         });
       } finally {
         setPipelineProgress(null);
       }
     },
-    [grade, onCommitChunks, subjectTitleRo, textbook, uiLang],
+    [canSyncCloud, grade, onCommitChunks, subjectTitleRo, textbook, uiLang],
   );
-
-  // Точечная параллельная очистка ТОЛЬКО проблемных фрагментов через Gemini (concurrency 4)
-  const handleImproveQuickProblemsWithAi = async () => {
-    if (!quickSummary || !onUpdateChunksBatch || quickAiProgress) return;
-    const targets = quickSummary.problemChunks;
-    if (targets.length === 0) return;
-
-    setError(null);
-    const controller = new AbortController();
-    bulkAbortRef.current = controller;
-    setQuickAiProgress({ current: 0, total: targets.length });
-
-    const effectiveLang: StudentLanguage = textbook?.language ?? textbookLanguage;
-    const updates: Array<{
-      chunk: TextbookChunkRecord;
-      patch: { text: string; needsReview: boolean };
-    }> = [];
-    const stillProblematic: TextbookChunkRecord[] = [];
-    let aiUsedCount = 0;
-
-    try {
-      const outcome = await runWithConcurrency(
-        targets,
-        AI_CONCURRENCY,
-        async (chunk) => {
-          const cleaned = await cleanChunkTextWithFallback(chunk.text, {
-            language: effectiveLang,
-            uiLang,
-            signal: controller.signal,
-          });
-          if (controller.signal.aborted) return;
-          if (cleaned.usedAi) aiUsedCount += 1;
-          const remainingArtifact = hasEncodingArtifacts(cleaned.text);
-          const updatedRecord: TextbookChunkRecord = {
-            ...chunk,
-            text: cleaned.text,
-            wordCount: countWords(cleaned.text),
-            needsReview: remainingArtifact,
-          };
-          updates.push({
-            chunk,
-            patch: {
-              text: cleaned.text,
-              needsReview: remainingArtifact,
-            },
-          });
-          if (remainingArtifact) {
-            stillProblematic.push(updatedRecord);
-          }
-        },
-        {
-          signal: controller.signal,
-          onItemComplete: (done, total) => {
-            if (!controller.signal.aborted) {
-              setQuickAiProgress({ current: done, total });
-            }
-          },
-        },
-      );
-
-      if (updates.length > 0) {
-        await onUpdateChunksBatch(updates);
-      }
-
-      setQuickSummary((prev) =>
-        prev
-          ? {
-              ...prev,
-              problemChunks: outcome.cancelled ? prev.problemChunks : stillProblematic,
-              aiStatusMessage: outcome.cancelled
-                ? uiLang === 'ru'
-                  ? `Улучшение отменено. Обновлено фрагментов: ${updates.length} из ${targets.length}.`
-                  : `Îmbunătățirea a fost oprită. Actualizate: ${updates.length} din ${targets.length}.`
-                : uiLang === 'ru'
-                  ? `Проверено проблемных фрагментов: ${updates.length} (через ИИ: ${aiUsedCount}). Осталось с артефактами: ${stillProblematic.length}.`
-                  : `Fragmente verificate: ${updates.length} (cu AI: ${aiUsedCount}). Rămase cu artefacte: ${stillProblematic.length}.`,
-            }
-          : null,
-      );
-    } finally {
-      if (bulkAbortRef.current === controller) {
-        bulkAbortRef.current = null;
-      }
-      setQuickAiProgress(null);
-    }
-  };
 
   // Обработка PDF, переданного с карточки учебника или верхней кнопки «Загрузить PDF»
   useEffect(() => {
@@ -456,94 +408,47 @@ export function ChunkImportForm({
   const runBulkFixQueue = useCallback(
     async (queue: PreviewDraftItem[]) => {
       if (queue.length === 0) return;
-      if (bulkAbortRef.current) {
-        bulkAbortRef.current.abort();
-      }
       const total = queue.length;
-      const controller = new AbortController();
-      bulkAbortRef.current = controller;
       setEditingPreviewId(null);
       setBulkFixProgress({ current: 0, total, activeId: null });
 
-      let processed = 0;
-      let aiCount = 0;
-      let localCount = 0;
-      let cancelled = false;
-      const effectiveLang: StudentLanguage = textbook?.language ?? textbookLanguage;
-
+      const targetIds = new Set(queue.map((q) => q.id));
       try {
-        const outcome = await runWithConcurrency(
-          queue,
-          AI_CONCURRENCY,
-          async (target) => {
-            const result = await cleanChunkTextWithFallback(target.draft.text, {
-              language: effectiveLang,
-              uiLang,
-              signal: controller.signal,
-            });
-            if (controller.signal.aborted) return;
-            if (result.usedAi) aiCount += 1;
-            else localCount += 1;
-
-            const cleanedText = result.text.slice(0, BLUEPRINT_LIMITS.chunkTextMax);
+        setPreviewItems((prev) =>
+          prev.map((item) => {
+            if (!targetIds.has(item.id)) return item;
+            const cleanedText = cleanChunkTextLocally(item.draft.text);
             const remainingBroken = countBrokenGlyphs(cleanedText);
             const report = analyzeChunkQuality(cleanedText, {
-              multiColumnDetected: target.draft.multiColumnDetected,
+              multiColumnDetected: item.draft.multiColumnDetected,
             });
             const resolvedOk = remainingBroken === 0 && !report.tooShort && !report.lowTextRatio;
-
-            setPreviewItems((prev) =>
-              prev.map((item) => {
-                if (item.id !== target.id) return item;
-                return {
-                  ...item,
-                  draft: {
-                    ...item.draft,
-                    text: cleanedText,
-                    wordCount: countWords(cleanedText),
-                    brokenGlyphCount: remainingBroken,
-                    needsReview: !resolvedOk,
-                    reviewReasons: resolvedOk ? [] : report.reasons,
-                  },
-                  reviewed: resolvedOk,
-                  selected: resolvedOk ? true : item.selected,
-                };
-              }),
-            );
-            processed += 1;
-          },
-          {
-            signal: controller.signal,
-            onItemComplete: (done, count) => {
-              if (!controller.signal.aborted) {
-                setBulkFixProgress({ current: done, total: count, activeId: null });
-              }
-            },
-          },
-        );
-        cancelled = outcome.cancelled;
-      } finally {
-        if (bulkAbortRef.current === controller) {
-          bulkAbortRef.current = null;
-          setBulkFixProgress(null);
-        }
-      }
-
-      if (cancelled) {
-        setInfo(interpolate(bText.doneCancelled, { done: processed, total }));
-      } else if (localCount > 0) {
-        setInfo(
-          interpolate(bText.doneWithFallback, {
-            count: processed,
-            ai: aiCount,
-            local: localCount,
+            return {
+              ...item,
+              draft: {
+                ...item.draft,
+                text: cleanedText,
+                wordCount: countWords(cleanedText),
+                brokenGlyphCount: remainingBroken,
+                needsReview: !resolvedOk,
+                reviewReasons: resolvedOk ? [] : report.reasons,
+              },
+              reviewed: resolvedOk,
+              selected: resolvedOk ? true : item.selected,
+            };
           }),
         );
-      } else {
-        setInfo(interpolate(bText.doneAll, { count: processed }));
+      } finally {
+        setBulkFixProgress(null);
       }
+
+      setInfo(
+        uiLang === 'ru'
+          ? `Локальная очистка выполнена для ${total} фрагм. (0 запросов к Gemini API).`
+          : `Curățare locală efectuată pentru ${total} fragm. (0 cereri Gemini API).`,
+      );
     },
-    [bText.doneAll, bText.doneCancelled, bText.doneWithFallback, textbook?.language, textbookLanguage, uiLang],
+    [uiLang],
   );
 
   const applyPdfMetadataDefaults = useCallback(
@@ -620,9 +525,6 @@ export function ChunkImportForm({
         }
 
         const items = createPreviewItems(drafts);
-        const artifacts = items.filter((item) =>
-          hasEncodingArtifacts(item.draft.text, { needsReview: item.draft.needsReview }),
-        ).length;
         const multiColPages = result.extractedPages.filter((p) => p.multiColumnDetected).length;
         setPreviewItems(items);
         setEditingPreviewId(null);
@@ -633,11 +535,6 @@ export function ChunkImportForm({
             : '';
         const multiColNote =
           multiColPages > 0 ? ` Многоколоночных стр.: ${multiColPages}.` : '';
-        const artifactNote =
-          artifacts > 0
-            ? ` С артефактами кодировки (можно улучшить ИИ): ${artifacts}.`
-            : ' Артефактов кодировки не найдено — готово к сохранению.';
-
         const topicStats = countUniqueTopicLabels(drafts);
         const topicNote =
           topicStats.namedTopics > 0
@@ -645,7 +542,7 @@ export function ChunkImportForm({
             : ' Заголовки не распознаны — разделы сгруппированы по страницам (можно переименовать).';
 
         setInfo(
-          `Извлечено локально: ${result.extractedPages.length} из ${result.totalPages} стр., ~${result.totalWords} слов.${topicNote}${multiColNote}${skippedNote}${artifactNote}`,
+          `Извлечено локально (0 запросов к Gemini): ${result.extractedPages.length} из ${result.totalPages} стр., ~${result.totalWords} слов.${topicNote}${multiColNote}${skippedNote}`,
         );
       } finally {
         setParsing(false);
@@ -898,19 +795,10 @@ export function ChunkImportForm({
     setError(null);
     setInfo(null);
 
-    // Точечно отправляем в Gemini ТОЛЬКО фрагменты с реальными артефактами кодировки
-    const artifactTargets = previewItems.filter((item) =>
-      hasEncodingArtifacts(item.draft.text, { needsReview: item.draft.needsReview }),
-    );
     const flaggedTargets = previewItems.filter(
       (item) => Boolean(item.draft.needsReview) && !item.reviewed,
     );
-    const queue =
-      artifactTargets.length > 0
-        ? artifactTargets
-        : flaggedTargets.length > 0
-          ? flaggedTargets
-          : previewItems;
+    const queue = flaggedTargets.length > 0 ? flaggedTargets : previewItems;
     await runBulkFixQueue(queue);
   };
 
@@ -1092,8 +980,8 @@ export function ChunkImportForm({
               </p>
               <p className="text-xs text-[#6E7C8E]">
                 {uiLang === 'ru'
-                  ? 'Файл не загружается в Storage — в базу сохраняется только очищенный текст. ИИ подключается только для проблемных фрагментов.'
-                  : 'Fișierul nu este încărcat în Storage — se salvează doar textul curățat. AI se folosește doar pentru fragmentele problematice.'}
+                  ? 'Файл обрабатывается полностью локально в браузере (0 запросов к Gemini API) и сохраняется в базу пакетами.'
+                  : 'Fișierul se procesează complet local în browser (0 cereri Gemini API) și se salvează în bază pe loturi.'}
               </p>
             </div>
 
@@ -1157,11 +1045,16 @@ export function ChunkImportForm({
                   style={{ width: `${Math.max(3, Math.min(100, pipelineProgress.percent))}%` }}
                 />
               </div>
+              <p className="pt-1 text-xs font-medium text-[#8F4F0E]">
+                {uiLang === 'ru'
+                  ? 'Идёт сохранение, не закрывайте вкладку — прогресс записывается пакетами.'
+                  : 'Se salvează, nu închideți fila — datele se scriu pe loturi.'}
+              </p>
             </div>
           </div>
         )}
 
-        {/* Итог быстрой загрузки + точечная кнопка «Улучшить распознавание ИИ» */}
+        {/* Итог быстрой локальной загрузки учебника */}
         {quickSummary && (
           <div className="rounded-xl border border-[#C6DFD2] bg-[#F2F9F5] p-4 space-y-3">
             <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
@@ -1179,19 +1072,42 @@ export function ChunkImportForm({
                           quickSummary.topicsDetected > 0
                             ? `Распознано тем: ${quickSummary.topicsDetected}`
                             : 'Разделы сгруппированы по страницам (можно переименовать)'
-                        } · Сохранено частей: ${quickSummary.savedCount} (${quickSummary.synced ? 'Firestore' : 'локально'}).`
+                        } · Сохранено частей: ${quickSummary.savedCount} (${
+                          quickSummary.synced
+                            ? 'Firestore'
+                            : quickSummary.cloudCommittedCount > 0
+                              ? `в облаке: ${quickSummary.cloudCommittedCount}, в черновике: ${quickSummary.unsyncedDraftCount}`
+                              : 'локально'
+                        }).`
                       : `Citite ${quickSummary.pagesRead} din ${quickSummary.totalPages} pag. · ${
                           quickSummary.topicsDetected > 0
                             ? `Teme identificate: ${quickSummary.topicsDetected}`
                             : 'Secțiuni grupate pe pagini (pot fi redenumite)'
-                        } · Părți salvate: ${quickSummary.savedCount} (${quickSummary.synced ? 'Firestore' : 'local'}).`}
+                        } · Părți salvate: ${quickSummary.savedCount} (${
+                          quickSummary.synced
+                            ? 'Firestore'
+                            : quickSummary.cloudCommittedCount > 0
+                              ? `în cloud: ${quickSummary.cloudCommittedCount}, în ciornă: ${quickSummary.unsyncedDraftCount}`
+                              : 'local'
+                        }).`}
                     {quickSummary.skippedPages > 0 &&
                       (uiLang === 'ru'
                         ? ` Пустых стр. пропущено: ${quickSummary.skippedPages}.`
                         : ` Pagini goale sărite: ${quickSummary.skippedPages}.`)}
                   </p>
-                  {quickSummary.aiStatusMessage && (
-                    <p className="font-medium text-[#1E4E68]">{quickSummary.aiStatusMessage}</p>
+                  {quickSummary.unsyncedDraftCount > 0 && canSyncCloud && (
+                    <p className="font-medium text-[#8F4F0E]">
+                      {uiLang === 'ru'
+                        ? `Часть учебника (${quickSummary.unsyncedDraftCount}) сохранена как локальный черновик. Нажмите «Догрузить в Firestore» выше, чтобы завершить синхронизацию.`
+                        : `O parte din manual (${quickSummary.unsyncedDraftCount}) este păstrată ca ciornă locală. Apasă „Încarcă în Firestore” mai sus pentru a finaliza.`}
+                    </p>
+                  )}
+                  {quickSummary.flaggedCount > 0 && (
+                    <p className="text-[#5C3409]">
+                      {uiLang === 'ru'
+                        ? `Обработано без Gemini API (0 запросов). Частей, которые можно проверить вручную: ${quickSummary.flaggedCount}.`
+                        : `Procesat fără Gemini API (0 cereri). Părți de verificat manual: ${quickSummary.flaggedCount}.`}
+                    </p>
                   )}
                 </div>
               </div>
@@ -1206,46 +1122,6 @@ export function ChunkImportForm({
                 </button>
               )}
             </div>
-
-            {quickSummary.problemChunks.length > 0 && onUpdateChunksBatch && (
-              <div className="flex flex-col gap-2.5 rounded-xl border border-[#E5C9A8] bg-[#FDF7F0] p-3.5 sm:flex-row sm:items-center sm:justify-between">
-                <p className="text-xs leading-relaxed text-[#5C3409]">
-                  {uiLang === 'ru'
-                    ? `Обнаружены артефакты кодировки в ${quickSummary.problemChunks.length} фрагм. Остальные уже готовы к работе.`
-                    : `Au fost găsite artefacte de codare în ${quickSummary.problemChunks.length} fragm. Restul sunt deja gata de utilizare.`}
-                </p>
-                {quickAiProgress ? (
-                  <div className="flex items-center gap-2 shrink-0">
-                    <span className="inline-flex items-center gap-1.5 text-xs font-medium text-[#1E4E68] tabular-nums whitespace-nowrap">
-                      <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
-                      {quickAiProgress.current} / {quickAiProgress.total}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={handleCancelBulkFix}
-                      className="inline-flex min-h-[36px] items-center gap-1 rounded-lg border border-[#E8C6C6] bg-white px-3 text-xs font-semibold text-[#9F2B2B] hover:bg-[#FDF2F2] whitespace-nowrap shrink-0"
-                    >
-                      <X className="h-3.5 w-3.5" aria-hidden="true" />
-                      <span>{bText.cancelFix}</span>
-                    </button>
-                  </div>
-                ) : (
-                  <button
-                    type="button"
-                    disabled={busy}
-                    onClick={() => void handleImproveQuickProblemsWithAi()}
-                    className="inline-flex min-h-[38px] items-center justify-center gap-1.5 rounded-xl bg-[#1E4E68] px-4 text-xs font-semibold text-white hover:bg-[#173E53] disabled:opacity-50 whitespace-nowrap shrink-0 tabular-nums"
-                  >
-                    <Wand2 className="h-3.5 w-3.5" aria-hidden="true" />
-                    <span>
-                      {uiLang === 'ru'
-                        ? `Улучшить распознавание ИИ (${quickSummary.problemChunks.length})`
-                        : `Îmbunătățește cu AI (${quickSummary.problemChunks.length})`}
-                    </span>
-                  </button>
-                )}
-              </div>
-            )}
           </div>
         )}
 
@@ -1599,15 +1475,15 @@ export function ChunkImportForm({
                           onClick={() => void handleBulkFixProblems()}
                           className="inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-xl border border-[#1E4E68] bg-white px-4 py-2 text-xs font-semibold text-[#1E4E68] transition-colors hover:bg-[#E9F0F4] disabled:opacity-50 whitespace-nowrap shrink-0 tabular-nums"
                         >
-                          <Wand2 className="h-3.5 w-3.5" aria-hidden="true" />
+                          <Scissors className="h-3.5 w-3.5" aria-hidden="true" />
                           <span>
-                            {artifactDraftCount > 0
-                              ? uiLang === 'ru'
-                                ? `Улучшить ИИ (${artifactDraftCount})`
-                                : `Îmbunătățește AI (${artifactDraftCount})`
+                            {uiLang === 'ru'
+                              ? flaggedCount > 0
+                                ? `Очистить локально (${flaggedCount})`
+                                : 'Очистить локально'
                               : flaggedCount > 0
-                                ? interpolate(bText.fixFlagged, { count: flaggedCount })
-                                : bText.fixAll}
+                                ? `Curăță local (${flaggedCount})`
+                                : 'Curăță local'}
                           </span>
                         </button>
                       )}
@@ -1680,9 +1556,9 @@ export function ChunkImportForm({
                   >
                     <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-[#8F4F0E]" aria-hidden="true" />
                     <span>
-                      Подозрительные фрагменты ({blockedUnselectedCount}) сняты с автосохранения.
-                      Нажмите «Улучшить ИИ» для параллельной очистки проблемных мест или отметьте
-                      галочку вручную.
+                      {uiLang === 'ru'
+                        ? `Подозрительные части (${blockedUnselectedCount}) сняты с автосохранения. Нажмите «Очистить локально» (без запросов к Gemini) или отметьте галочку вручную.`
+                        : `Părțile suspecte (${blockedUnselectedCount}) nu sunt bifate automat. Apasă „Curăță local” (fără cereri Gemini) sau bifează manual.`}
                     </span>
                   </div>
                 )}
@@ -1792,8 +1668,8 @@ export function ChunkImportForm({
                                   onClick={() => handleCleanSingleDraft(item.id)}
                                   className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-[#CBD2DC] bg-white px-3 text-xs font-medium text-[#526071] hover:bg-[#F6F7F9] whitespace-nowrap shrink-0"
                                 >
-                                  <Wand2 className="h-3.5 w-3.5" aria-hidden="true" />
-                                  <span>Дочистить</span>
+                                  <CheckCheck className="h-3.5 w-3.5" aria-hidden="true" />
+                                  <span>{uiLang === 'ru' ? 'Очистить' : 'Curăță'}</span>
                                 </button>
                                 <button
                                   type="button"

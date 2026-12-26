@@ -17,8 +17,8 @@ import { EmptyState } from '@/src/components/EmptyState';
 import { UI_TEXT, interpolate } from '@/src/shared/i18n';
 import type { StudentLanguage, UiLanguage } from '@/src/shared/types';
 import { BLUEPRINT_LIMITS } from '@/src/shared/validation';
-import { cleanChunkTextWithFallback, runWithConcurrency } from '../cleanApi';
-import { countWords, hasEncodingArtifacts, isBrokenChunkRecord } from '../chunker';
+import { cleanChunkTextLocally } from '../cleanApi';
+import { countWords, isBrokenChunkRecord } from '../chunker';
 import { countBrokenGlyphs } from '../pdfExtractor';
 import { searchTextbookChunks } from '../search';
 import { groupChunksByTopic, type TopicGroup } from '../topicGrouper';
@@ -255,60 +255,31 @@ export function TextbookChunksList({
 
   const handleBulkFixSaved = async () => {
     if (bulkFixProgress || busy || !onUpdateChunksBatch) return;
-    const rawTargets = getBulkTargets();
-    if (rawTargets.length === 0) return;
-
-    const artifactTargets =
-      activeSelectedIds.length > 0
-        ? rawTargets
-        : rawTargets.filter((c) => hasEncodingArtifacts(c.text, { needsReview: c.needsReview }));
-    const targets = artifactTargets.length > 0 ? artifactTargets : rawTargets;
+    const targets = getBulkTargets();
+    if (targets.length === 0) return;
 
     setBulkStatusMessage(null);
-    const controller = new AbortController();
-    bulkAbortRef.current = controller;
     const updates: Array<{
       chunk: TextbookChunkRecord;
       patch: { text: string; needsReview: boolean };
     }> = [];
-    let aiCount = 0;
-    let localCount = 0;
-    let cancelled = false;
 
     setBulkFixProgress({ current: 0, total: targets.length });
-
     try {
-      const outcome = await runWithConcurrency(
-        targets,
-        4,
-        async (chunk) => {
-          const result = await cleanChunkTextWithFallback(chunk.text, {
-            language: textbookLanguage,
-            uiLang,
-            signal: controller.signal,
-          });
-          if (controller.signal.aborted) return;
-          if (result.usedAi) aiCount += 1;
-          else localCount += 1;
-          const remainingBroken = countBrokenGlyphs(result.text);
+      for (let i = 0; i < targets.length; i += 1) {
+        const chunk = targets[i];
+        const cleanedText = cleanChunkTextLocally(chunk.text);
+        if (cleanedText) {
           updates.push({
             chunk,
             patch: {
-              text: result.text,
-              needsReview: remainingBroken > 0,
+              text: cleanedText,
+              needsReview: countBrokenGlyphs(cleanedText) > 0,
             },
           });
-        },
-        {
-          signal: controller.signal,
-          onItemComplete: (done, total) => {
-            if (!controller.signal.aborted) {
-              setBulkFixProgress({ current: done, total });
-            }
-          },
-        },
-      );
-      cancelled = outcome.cancelled;
+        }
+        setBulkFixProgress({ current: i + 1, total: targets.length });
+      }
     } finally {
       bulkAbortRef.current = null;
       setBulkFixProgress(null);
@@ -318,21 +289,11 @@ export function TextbookChunksList({
       await onUpdateChunksBatch(updates);
     }
 
-    if (cancelled) {
-      setBulkStatusMessage(
-        interpolate(bText.doneCancelled, { done: updates.length, total: targets.length }),
-      );
-    } else if (localCount > 0) {
-      setBulkStatusMessage(
-        interpolate(bText.doneWithFallback, {
-          count: updates.length,
-          ai: aiCount,
-          local: localCount,
-        }),
-      );
-    } else {
-      setBulkStatusMessage(interpolate(bText.updatedCount, { count: updates.length }));
-    }
+    setBulkStatusMessage(
+      uiLang === 'ru'
+        ? `Локальная очистка завершена для ${updates.length} частей (без запросов к Gemini API).`
+        : `Curățarea locală s-a finalizat pentru ${updates.length} părți (fără cereri Gemini API).`,
+    );
   };
 
   const handleBulkAcceptSaved = async () => {

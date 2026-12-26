@@ -256,18 +256,55 @@ export async function saveTextbookMetadata(
   return { record, synced: false };
 }
 
+export interface PendingImportDraft {
+  textbookId: string;
+  parentUid: string;
+  pendingChunkIds: string[];
+  savedAt: string;
+}
+
+export function getPendingImportDraft(parentUid: string | null): PendingImportDraft | null {
+  if (!parentUid) return null;
+  const draft = readStorage<PendingImportDraft | null>(STORAGE_KEYS.pendingImportDraft, null);
+  if (!draft || draft.parentUid !== parentUid || !Array.isArray(draft.pendingChunkIds) || draft.pendingChunkIds.length === 0) {
+    return null;
+  }
+  return draft;
+}
+
+export function savePendingImportDraft(draft: PendingImportDraft | null): void {
+  if (!draft || draft.pendingChunkIds.length === 0) {
+    writeStorage(STORAGE_KEYS.pendingImportDraft, null);
+    return;
+  }
+  writeStorage(STORAGE_KEYS.pendingImportDraft, draft);
+}
+
+export interface AddBatchResult {
+  saved: TextbookChunkRecord[];
+  synced: boolean;
+  cloudCommittedCount: number;
+  unsyncedIds: string[];
+  partialError?: boolean;
+}
+
 export async function addTextbookChunksBatch(
   textbookId: string,
   drafts: ChunkDraft[],
   options: {
     parentUid: string | null;
     syncCloud: boolean;
+    startingChunkIndex?: number;
     onProgress?: (savedCount: number, totalCount: number) => void;
+    onBatchCommitted?: (batchRecords: TextbookChunkRecord[], committedTotal: number, totalCount: number) => void;
   },
-): Promise<{ saved: TextbookChunkRecord[]; synced: boolean }> {
+): Promise<AddBatchResult> {
   const ownerId = options.parentUid ?? 'local';
   const existingChunks = listLocalTextbookChunks();
-  const textbookExistingCount = existingChunks.filter((c) => c.textbookId === textbookId).length;
+  const baseIndex =
+    typeof options.startingChunkIndex === 'number'
+      ? options.startingChunkIndex
+      : existingChunks.filter((c) => c.textbookId === textbookId).length;
   const now = new Date().toISOString();
 
   const records: TextbookChunkRecord[] = drafts
@@ -283,7 +320,7 @@ export async function addTextbookChunksBatch(
         page: clampPage(draft.page),
         text: safeText,
         wordCount,
-        chunkIndex: textbookExistingCount + idx,
+        chunkIndex: baseIndex + idx,
         needsReview: Boolean(draft.needsReview),
         createdAt: now,
         updatedAt: now,
@@ -291,19 +328,20 @@ export async function addTextbookChunksBatch(
     })
     .filter((item) => item.text.length > 0);
 
-  if (records.length === 0) return { saved: [], synced: false };
+  if (records.length === 0) {
+    return { saved: [], synced: false, cloudCommittedCount: 0, unsyncedIds: [] };
+  }
 
+  // Сначала всегда сохраняем черновик локально — ничего не потеряется при обрыве связи или закрытии вкладки
   saveLocalTextbookChunks([...existingChunks, ...records]);
 
   if (options.syncCloud && db && options.parentUid && isValidFirestoreId(options.parentUid)) {
-    const path = 'textbookChunks';
-    try {
-      // Firestore batch limit = 500 writes; отправляем пакетами по 40 документов.
-      const batchSize = 40;
-      let committedCount = 0;
-      for (let offset = 0; offset < records.length; offset += batchSize) {
+    const batchSize = 30;
+    let committedCount = 0;
+    for (let offset = 0; offset < records.length; offset += batchSize) {
+      const slice = records.slice(offset, offset + batchSize);
+      try {
         const batch = writeBatch(db);
-        const slice = records.slice(offset, offset + batchSize);
         for (const item of slice) {
           const ref = doc(db, 'textbookChunks', item.id);
           batch.set(ref, {
@@ -322,16 +360,112 @@ export async function addTextbookChunksBatch(
         }
         await batch.commit();
         committedCount += slice.length;
+        options.onBatchCommitted?.(slice, committedCount, records.length);
         options.onProgress?.(committedCount, records.length);
+      } catch {
+        // Не теряем уже записанные и оставшиеся части: сохраняем список несинхронизированных ID в черновик
+        const unsyncedIds = records.slice(committedCount).map((item) => item.id);
+        const existingDraft = getPendingImportDraft(options.parentUid);
+        const mergedIds = Array.from(
+          new Set([
+            ...(existingDraft && existingDraft.textbookId === textbookId
+              ? existingDraft.pendingChunkIds
+              : []),
+            ...unsyncedIds,
+          ]),
+        );
+        savePendingImportDraft({
+          textbookId,
+          parentUid: options.parentUid,
+          pendingChunkIds: mergedIds,
+          savedAt: new Date().toISOString(),
+        });
+        return {
+          saved: records,
+          synced: false,
+          cloudCommittedCount: committedCount,
+          unsyncedIds,
+          partialError: true,
+        };
       }
-      return { saved: records, synced: true };
-    } catch (error) {
-      handleFirestoreError(error, OperationType.WRITE, path);
     }
+    return {
+      saved: records,
+      synced: true,
+      cloudCommittedCount: committedCount,
+      unsyncedIds: [],
+    };
   }
 
   options.onProgress?.(records.length, records.length);
-  return { saved: records, synced: false };
+  return {
+    saved: records,
+    synced: false,
+    cloudCommittedCount: 0,
+    unsyncedIds: records.map((item) => item.id),
+  };
+}
+
+export async function syncPendingDraftChunksToCloud(
+  parentUid: string,
+  options?: {
+    onProgress?: (syncedCount: number, totalCount: number) => void;
+  },
+): Promise<{ syncedCount: number; remainingCount: number }> {
+  const draft = getPendingImportDraft(parentUid);
+  if (!draft || !db || !isValidFirestoreId(parentUid)) {
+    return { syncedCount: 0, remainingCount: draft?.pendingChunkIds.length ?? 0 };
+  }
+
+  const pendingSet = new Set(draft.pendingChunkIds);
+  const localRecords = listLocalTextbookChunks(draft.textbookId).filter(
+    (item) => item.parentUid === parentUid && pendingSet.has(item.id),
+  );
+
+  if (localRecords.length === 0) {
+    savePendingImportDraft(null);
+    return { syncedCount: 0, remainingCount: 0 };
+  }
+
+  const batchSize = 30;
+  let syncedCount = 0;
+  for (let offset = 0; offset < localRecords.length; offset += batchSize) {
+    const slice = localRecords.slice(offset, offset + batchSize);
+    try {
+      const batch = writeBatch(db);
+      for (const item of slice) {
+        const ref = doc(db, 'textbookChunks', item.id);
+        batch.set(ref, {
+          parentUid,
+          textbookId: item.textbookId,
+          chapter: item.chapter,
+          topic: item.topic,
+          page: item.page,
+          text: item.text,
+          wordCount: item.wordCount,
+          chunkIndex: item.chunkIndex,
+          needsReview: Boolean(item.needsReview),
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      }
+      await batch.commit();
+      syncedCount += slice.length;
+      options?.onProgress?.(syncedCount, localRecords.length);
+    } catch {
+      const remainingIds = localRecords.slice(syncedCount).map((item) => item.id);
+      savePendingImportDraft({
+        textbookId: draft.textbookId,
+        parentUid,
+        pendingChunkIds: remainingIds,
+        savedAt: new Date().toISOString(),
+      });
+      return { syncedCount, remainingCount: remainingIds.length };
+    }
+  }
+
+  savePendingImportDraft(null);
+  return { syncedCount, remainingCount: 0 };
 }
 
 export async function updateTextbookChunk(

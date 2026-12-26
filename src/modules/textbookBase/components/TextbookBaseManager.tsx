@@ -18,6 +18,7 @@ import {
   addTextbookChunksBatch,
   fetchCloudTextbookChunks,
   fetchCloudTextbooks,
+  getPendingImportDraft,
   listLocalTextbookChunks,
   listLocalTextbooks,
   removeTextbookChunk,
@@ -25,8 +26,11 @@ import {
   saveLocalTextbookChunks,
   saveLocalTextbooks,
   saveTextbookMetadata,
+  syncPendingDraftChunksToCloud,
   updateTextbookChunk,
   updateTextbookChunksBatch,
+  type AddBatchResult,
+  type PendingImportDraft,
 } from '../repository';
 import {
   addCustomSubject,
@@ -99,6 +103,9 @@ export function TextbookBaseManager({
   const [incomingPdf, setIncomingPdf] = useState<{ subjectId: SubjectId; file: File } | null>(null);
   const [dragSubjectId, setDragSubjectId] = useState<SubjectId | null>(null);
   const [busy, setBusy] = useState(false);
+  const [pendingDraft, setPendingDraft] = useState<PendingImportDraft | null>(() =>
+    isDemoMode ? null : getPendingImportDraft(ownerUid),
+  );
   const [feedback, setFeedback] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -115,6 +122,7 @@ export function TextbookBaseManager({
     }
     setTextbooks(listLocalTextbooks().filter((item) => item.parentUid === ownerUid));
     setChunks(listLocalTextbookChunks().filter((item) => item.parentUid === ownerUid));
+    setPendingDraft(getPendingImportDraft(ownerUid));
   }, [isDemoMode, ownerUid]);
 
   useEffect(() => {
@@ -254,18 +262,45 @@ export function TextbookBaseManager({
     }
   };
 
+  const handleSyncPendingDraft = async () => {
+    if (isDemoMode || !parentUser || !canSyncCloud || busy) return;
+    setBusy(true);
+    setError(null);
+    setFeedback(null);
+    try {
+      const { syncedCount, remainingCount } = await syncPendingDraftChunksToCloud(parentUser.uid);
+      reloadOwnerCache();
+      if (remainingCount === 0) {
+        setFeedback(
+          uiLang === 'ru'
+            ? `Черновик полностью догружен в Firestore: ${syncedCount} частей.`
+            : `Ciorna a fost sincronizată complet în Firestore: ${syncedCount} părți.`,
+        );
+      } else {
+        setError(
+          uiLang === 'ru'
+            ? `Догружено в Firestore: ${syncedCount}. Осталось локально: ${remainingCount}. Проверьте интернет и повторите.`
+            : `Sincronizate în Firestore: ${syncedCount}. Rămase local: ${remainingCount}. Verifică rețeaua și încearcă din nou.`,
+        );
+      }
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const handleCommitChunks = async (
     drafts: ChunkDraft[],
     quickTextbookMeta?: { title: string; year: number },
     commitOptions?: {
       onProgress?: (savedCount: number, totalCount: number) => void;
       skipTabSwitch?: boolean;
+      silentFeedback?: boolean;
     },
-  ): Promise<{ saved: TextbookChunkRecord[]; synced: boolean } | null> => {
+  ): Promise<AddBatchResult | null> => {
     if (isDemoMode || !parentUser) return null;
     setBusy(true);
     setError(null);
-    setFeedback(null);
+    if (!commitOptions?.silentFeedback) setFeedback(null);
     try {
       let targetTextbook = selectedTextbook;
       if (!targetTextbook) {
@@ -297,25 +332,34 @@ export function TextbookBaseManager({
         reloadOwnerCache();
       }
 
-      const { saved, synced } = await addTextbookChunksBatch(targetTextbook.id, drafts, {
+      const result = await addTextbookChunksBatch(targetTextbook.id, drafts, {
         parentUid: parentUser?.uid ?? null,
         syncCloud: canSyncCloud,
         onProgress: commitOptions?.onProgress,
       });
       reloadOwnerCache();
-      setFeedback(
-        synced
-          ? uiLang === 'ru'
-            ? `Сохранено фрагментов: ${saved.length} в Firestore (textbookChunks).`
-            : `Fragmente salvate: ${saved.length} în Firestore (textbookChunks).`
-          : uiLang === 'ru'
-            ? `Сохранено локально: ${saved.length} фрагментов.`
-            : `Fragmente salvate local: ${saved.length}.`,
-      );
-      if (!commitOptions?.skipTabSwitch) {
+
+      if (result.partialError) {
+        setError(
+          uiLang === 'ru'
+            ? `Связь с Firestore прервалась: в облаке сохранено ${result.cloudCommittedCount} из ${result.saved.length}. Оставшиеся ${result.unsyncedIds.length} сохранены как локальный черновик (не потеряны).`
+            : `Conexiunea cu Firestore s-a întrerupt: în cloud s-au salvat ${result.cloudCommittedCount} din ${result.saved.length}. Restul de ${result.unsyncedIds.length} sunt păstrate local ca ciornă.`,
+        );
+      } else if (!commitOptions?.silentFeedback) {
+        setFeedback(
+          result.synced
+            ? uiLang === 'ru'
+              ? `Сохранено в Firestore: ${result.saved.length} частей.`
+              : `Salvate în Firestore: ${result.saved.length} părți.`
+            : uiLang === 'ru'
+              ? `Сохранено локально: ${result.saved.length} частей.`
+              : `Salvate local: ${result.saved.length} părți.`,
+        );
+      }
+      if (!commitOptions?.skipTabSwitch && !result.partialError) {
         setTab('chunks');
       }
-      return { saved, synced };
+      return result;
     } catch {
       const offline = typeof navigator !== 'undefined' && navigator.onLine === false;
       setError(
@@ -761,6 +805,32 @@ export function TextbookBaseManager({
           );
         })}
       </div>
+
+      {pendingDraft && !isDemoMode && canSyncCloud && (
+        <div className="flex flex-col gap-3 rounded-2xl border border-[#E5C9A8] bg-[#FDF7F0] px-5 py-4 sm:flex-row sm:items-center sm:justify-between">
+          <div className="space-y-0.5 text-sm text-[#5C3409]">
+            <p className="font-semibold">
+              {uiLang === 'ru'
+                ? `Есть локальный черновик учебника (${pendingDraft.pendingChunkIds.length} несинхронизированных частей)`
+                : `Există o ciornă locală (${pendingDraft.pendingChunkIds.length} părți nesincronizate)`}
+            </p>
+            <p className="text-xs leading-relaxed">
+              {uiLang === 'ru'
+                ? 'Текст надёжно сохранён в браузере. Нажмите кнопку справа, чтобы догрузить его в Firestore.'
+                : 'Textul este păstrat în siguranță în browser. Apasă butonul pentru a-l trimite în Firestore.'}
+            </p>
+          </div>
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => void handleSyncPendingDraft()}
+            className="inline-flex min-h-[40px] items-center justify-center gap-2 rounded-xl bg-[#1E4E68] px-4 text-xs font-semibold text-white hover:bg-[#173E53] disabled:opacity-50 whitespace-nowrap shrink-0"
+          >
+            <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>{uiLang === 'ru' ? 'Догрузить в Firestore' : 'Încarcă în Firestore'}</span>
+          </button>
+        </div>
+      )}
 
       {feedback && (
         <p className="rounded-xl bg-[#E9F0F4] px-4 py-3 text-sm text-[#1E4E68]">{feedback}</p>

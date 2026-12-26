@@ -1,4 +1,5 @@
 import type { TextbookChunkRecord } from '@/src/modules/textbookBase';
+import { fetchWithAiRateLimit } from '@/src/shared/aiRateLimit';
 import type { GradeLevel, SubjectId, UiLanguage } from '@/src/shared/types';
 import type { QuizQuestion } from './types';
 
@@ -72,29 +73,32 @@ export async function generateQuizApi(params: {
 
   let response: Response;
   try {
-    response = await fetch('/api/quiz/generate', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      signal: controller.signal,
-      body: JSON.stringify({
-        subjectId: params.subjectId,
-        subjectName: params.uiLang === 'ru' ? params.subjectNameRu : params.subjectNameRo,
-        subjectNameRu: params.subjectNameRu,
-        subjectNameRo: params.subjectNameRo,
-        grade: params.grade,
-        uiLang: params.uiLang,
-        questionCount: params.questionCount,
-        topicTitle: params.topicTitle,
-        chunks: params.chunks.map((chunk) => ({
-          id: chunk.id,
-          chapter: chunk.chapter,
-          topic: chunk.topic,
-          page: chunk.page,
-          text: chunk.text,
-          needsReview: Boolean(chunk.needsReview),
-        })),
-      }),
-    });
+    response = await fetchWithAiRateLimit(
+      '/api/quiz/generate',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          subjectId: params.subjectId,
+          subjectName: params.uiLang === 'ru' ? params.subjectNameRu : params.subjectNameRo,
+          subjectNameRu: params.subjectNameRu,
+          subjectNameRo: params.subjectNameRo,
+          grade: params.grade,
+          uiLang: params.uiLang,
+          questionCount: params.questionCount,
+          topicTitle: params.topicTitle,
+          chunks: params.chunks.map((chunk) => ({
+            id: chunk.id,
+            chapter: chunk.chapter,
+            topic: chunk.topic,
+            page: chunk.page,
+            text: chunk.text,
+            needsReview: Boolean(chunk.needsReview),
+          })),
+        }),
+      },
+      { signal: controller.signal },
+    );
   } catch (error) {
     if (error instanceof DOMException && error.name === 'AbortError') {
       throw new Error(

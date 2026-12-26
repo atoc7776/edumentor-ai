@@ -44,6 +44,58 @@ const MAX_QUESTION_LENGTH = 600;
 const MAX_BODY_BYTES = 1_500_000;
 const BROKEN_GLYPH_RE = /[\uFFFD\u25A0-\u25FF\uE000-\uF8FF]/g;
 const QUESTION_GARBAGE_RE = /\?(?:\s*\?){2,}/;
+const MIN_GEMINI_GAP_MS = 650;
+const MAX_GEMINI_RETRIES = 2;
+
+let lastGeminiCallMs = 0;
+let geminiQueue: Promise<void> = Promise.resolve();
+
+function delayMs(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function isRateLimitError(error: unknown): boolean {
+  const errObj = error as { status?: number; code?: string | number; message?: string } | null;
+  const rawMessage = errObj?.message ?? '';
+  const lowerMessage = rawMessage.toLowerCase();
+  const statusCandidate = Number(errObj?.status ?? errObj?.code);
+  return (
+    statusCandidate === 429 ||
+    lowerMessage.includes('quota') ||
+    lowerMessage.includes('resource_exhausted') ||
+    rawMessage.includes('429')
+  );
+}
+
+async function callGeminiWithBackoff<T>(fn: () => Promise<T>): Promise<T> {
+  const runTask = async (): Promise<T> => {
+    const elapsed = Date.now() - lastGeminiCallMs;
+    if (elapsed < MIN_GEMINI_GAP_MS) {
+      await delayMs(MIN_GEMINI_GAP_MS - elapsed);
+    }
+    let attempt = 0;
+    while (true) {
+      lastGeminiCallMs = Date.now();
+      try {
+        return await fn();
+      } catch (error) {
+        if (!isRateLimitError(error) || attempt >= MAX_GEMINI_RETRIES) {
+          throw error;
+        }
+        const waitMs = 2_500 * Math.pow(2, attempt) + Math.floor(Math.random() * 400);
+        attempt += 1;
+        await delayMs(waitMs);
+      }
+    }
+  };
+
+  const resultPromise = geminiQueue.then(runTask, runTask);
+  geminiQueue = resultPromise.then(
+    () => undefined,
+    () => undefined,
+  );
+  return resultPromise;
+}
 
 const ROMAN_GRADE: Record<GradeLevel, string> = {
   5: 'V',
@@ -853,51 +905,53 @@ export async function handleTutorAsk(req: HttpRequestLike, res: HttpResponseLike
   const subjectLabel = formatSubjectLabel(subjectId, grade, uiLang, customNameRu, customNameRo);
 
   try {
-    const interaction = await ai.interactions.create({
-      model: GEMINI_MODEL,
-      system_instruction: buildTutorSystemInstruction(
-        subjectId,
-        grade,
-        uiLang,
-        customNameRu,
-        customNameRo,
-      ),
-      input: [
-        `Materie / Предмет: ${subjectLabel}`,
-        `Clasa / Класс: ${grade}`,
-        `Limba răspunsului / Язык ответа: ${uiLang === 'ru' ? 'Русский (с сохранением оригинальных терминов/цитат)' : 'Română'}`,
-        `Întrebarea elevului / Вопрос ученика: ${question}`,
-        '',
-        'Fragmente curate din manual (singura sursă permisă):',
-        contextBlock,
-      ].join('\n'),
-      response_format: {
-        type: 'text',
-        mime_type: 'application/json',
-        schema: {
-          type: 'object',
-          properties: {
-            answer: { type: 'string' },
-            notInBase: { type: 'boolean' },
-            sources: {
-              type: 'array',
-              items: {
-                type: 'object',
-                properties: {
-                  chapter: { type: 'string' },
-                  topic: { type: 'string' },
-                  page: { type: 'integer' },
+    const interaction = await callGeminiWithBackoff(() =>
+      ai.interactions.create({
+        model: GEMINI_MODEL,
+        system_instruction: buildTutorSystemInstruction(
+          subjectId,
+          grade,
+          uiLang,
+          customNameRu,
+          customNameRo,
+        ),
+        input: [
+          `Materie / Предмет: ${subjectLabel}`,
+          `Clasa / Класс: ${grade}`,
+          `Limba răspunsului / Язык ответа: ${uiLang === 'ru' ? 'Русский (с сохранением оригинальных терминов/цитат)' : 'Română'}`,
+          `Întrebarea elevului / Вопрос ученика: ${question}`,
+          '',
+          'Fragmente curate din manual (singura sursă permisă):',
+          contextBlock,
+        ].join('\n'),
+        response_format: {
+          type: 'text',
+          mime_type: 'application/json',
+          schema: {
+            type: 'object',
+            properties: {
+              answer: { type: 'string' },
+              notInBase: { type: 'boolean' },
+              sources: {
+                type: 'array',
+                items: {
+                  type: 'object',
+                  properties: {
+                    chapter: { type: 'string' },
+                    topic: { type: 'string' },
+                    page: { type: 'integer' },
+                  },
+                  required: ['chapter', 'topic', 'page'],
                 },
-                required: ['chapter', 'topic', 'page'],
               },
+              noteRu: { type: 'string' },
             },
-            noteRu: { type: 'string' },
+            required: ['answer', 'notInBase', 'sources', 'noteRu'],
           },
-          required: ['answer', 'notInBase', 'sources', 'noteRu'],
         },
-      },
-      store: false,
-    });
+        store: false,
+      }),
+    );
 
     const parsed = parseJsonSafe(interaction.output_text);
     if (!parsed) {
@@ -960,6 +1014,9 @@ export async function handleTutorAsk(req: HttpRequestLike, res: HttpResponseLike
     });
   } catch (error) {
     const mapped = extractHttpStatusAndMessage(error, uiLang);
+    if (mapped.status === 429 && typeof res.setHeader === 'function') {
+      res.setHeader('Retry-After', '5');
+    }
     sendJson(res, mapped.status, { error: mapped.message, code: mapped.code });
   }
 }
@@ -1031,84 +1088,86 @@ export async function handleQuizGenerate(
   const contextBlock = formatChunksForPrompt(cleanChunks);
 
   try {
-    const interaction = await ai.interactions.create({
-      model: GEMINI_MODEL,
-      system_instruction: buildQuizSystemInstruction(
-        subjectId,
-        grade,
-        uiLang,
-        questionCount,
-        customNameRu,
-        customNameRo,
-      ),
-      input: [
-        `Materie / Предмет: ${subjectLabel}`,
-        `Clasa / Класс: ${grade}`,
-        `Limba testului / Язык теста: ${uiLang === 'ru' ? 'Русский (с сохранением оригинальных терминов/цитат)' : 'Română'}`,
-        `Tema principală: ${fallbackTopic}`,
-        `Număr dorit de întrebări: ${questionCount}`,
-        '',
-        'Fragmente curate din manual (singura sursă permisă):',
-        contextBlock,
-      ].join('\n'),
-      response_format: {
-        type: 'text',
-        mime_type: 'application/json',
-        schema: {
-          type: 'object',
-          properties: {
-            title: { type: 'string' },
-            insufficientMaterial: { type: 'boolean' },
-            materialNoteRo: { type: 'string' },
-            materialNoteRu: { type: 'string' },
-            questions: {
-              type: 'array',
-              items: {
-                type: 'object',
-                properties: {
-                  type: {
-                    type: 'string',
-                    enum: ['multiple_choice', 'true_false', 'short_answer'],
+    const interaction = await callGeminiWithBackoff(() =>
+      ai.interactions.create({
+        model: GEMINI_MODEL,
+        system_instruction: buildQuizSystemInstruction(
+          subjectId,
+          grade,
+          uiLang,
+          questionCount,
+          customNameRu,
+          customNameRo,
+        ),
+        input: [
+          `Materie / Предмет: ${subjectLabel}`,
+          `Clasa / Класс: ${grade}`,
+          `Limba testului / Язык теста: ${uiLang === 'ru' ? 'Русский (с сохранением оригинальных терминов/цитат)' : 'Română'}`,
+          `Tema principală: ${fallbackTopic}`,
+          `Număr dorit de întrebări: ${questionCount}`,
+          '',
+          'Fragmente curate din manual (singura sursă permisă):',
+          contextBlock,
+        ].join('\n'),
+        response_format: {
+          type: 'text',
+          mime_type: 'application/json',
+          schema: {
+            type: 'object',
+            properties: {
+              title: { type: 'string' },
+              insufficientMaterial: { type: 'boolean' },
+              materialNoteRo: { type: 'string' },
+              materialNoteRu: { type: 'string' },
+              questions: {
+                type: 'array',
+                items: {
+                  type: 'object',
+                  properties: {
+                    type: {
+                      type: 'string',
+                      enum: ['multiple_choice', 'true_false', 'short_answer'],
+                    },
+                    prompt: { type: 'string' },
+                    options: {
+                      type: 'array',
+                      items: { type: 'string' },
+                    },
+                    correctOptionIndex: { type: 'integer' },
+                    correctBoolean: { type: 'boolean' },
+                    expectedAnswer: { type: 'string' },
+                    acceptedKeywords: {
+                      type: 'array',
+                      items: { type: 'string' },
+                    },
+                    minKeywordsRequired: { type: 'integer' },
+                    explanationRo: { type: 'string' },
+                    explanationRu: { type: 'string' },
+                    category: {
+                      type: 'string',
+                      enum: ['chronology', 'terminology', 'comprehension', 'carelessness', 'other'],
+                    },
+                    topicTitle: { type: 'string' },
+                    sourcePage: { type: 'integer' },
                   },
-                  prompt: { type: 'string' },
-                  options: {
-                    type: 'array',
-                    items: { type: 'string' },
-                  },
-                  correctOptionIndex: { type: 'integer' },
-                  correctBoolean: { type: 'boolean' },
-                  expectedAnswer: { type: 'string' },
-                  acceptedKeywords: {
-                    type: 'array',
-                    items: { type: 'string' },
-                  },
-                  minKeywordsRequired: { type: 'integer' },
-                  explanationRo: { type: 'string' },
-                  explanationRu: { type: 'string' },
-                  category: {
-                    type: 'string',
-                    enum: ['chronology', 'terminology', 'comprehension', 'carelessness', 'other'],
-                  },
-                  topicTitle: { type: 'string' },
-                  sourcePage: { type: 'integer' },
+                  required: [
+                    'type',
+                    'prompt',
+                    'explanationRo',
+                    'explanationRu',
+                    'category',
+                    'topicTitle',
+                    'sourcePage',
+                  ],
                 },
-                required: [
-                  'type',
-                  'prompt',
-                  'explanationRo',
-                  'explanationRu',
-                  'category',
-                  'topicTitle',
-                  'sourcePage',
-                ],
               },
             },
+            required: ['title', 'insufficientMaterial', 'materialNoteRo', 'materialNoteRu', 'questions'],
           },
-          required: ['title', 'insufficientMaterial', 'materialNoteRo', 'materialNoteRu', 'questions'],
         },
-      },
-      store: false,
-    });
+        store: false,
+      }),
+    );
 
     const parsed = parseJsonSafe(interaction.output_text);
     if (!parsed) {
@@ -1164,6 +1223,9 @@ export async function handleQuizGenerate(
     });
   } catch (error) {
     const mapped = extractHttpStatusAndMessage(error, uiLang);
+    if (mapped.status === 429 && typeof res.setHeader === 'function') {
+      res.setHeader('Retry-After', '5');
+    }
     sendJson(res, mapped.status, { error: mapped.message, code: mapped.code });
   }
 }
@@ -1184,7 +1246,6 @@ export async function handleChunksClean(
   }
 
   const uiLang = normalizeUiLang(body.uiLang);
-  const language: 'ru' | 'ro' = body.language === 'ru' ? 'ru' : 'ro';
   const rawText = typeof body.text === 'string' ? body.text.trim() : '';
 
   if (!rawText) {
@@ -1199,56 +1260,9 @@ export async function handleChunksClean(
   }
 
   const clippedInput = rawText.slice(0, MAX_CHUNK_TEXT_LENGTH);
-  const ai = getAiClient();
-  if (!ai) {
-    sendJson(res, 200, {
-      text: sanitizeOutputText(clippedInput, MAX_CHUNK_TEXT_LENGTH),
-      usedAi: false,
-    });
-    return;
-  }
-
-  try {
-    const langInstruction =
-      language === 'ro'
-        ? 'The text is primarily in Romanian (possibly with short Russian notes). Restore authentic Romanian diacritics (ă, â, î, ș, ț and uppercase Ă, Â, Î, Ș, Ț) wherever they are clearly missing or corrupted by PDF encoding. Never use legacy cedilla forms (ş/ţ).'
-        : 'The text is primarily in Russian (possibly with Romanian textbook terms/quotes). Preserve Russian Cyrillic exactly and restore authentic Romanian diacritics (ă, â, î, ș, ț) only inside Romanian words/names/quotes.';
-
-    const systemPrompt = [
-      'You are a strict PDF textbook text-cleanup editor for EduMentor AI.',
-      'Fix ONLY technical PDF import artifacts:',
-      '1. Remove stray broken glyphs, replacement symbols, squares (■, □), and encoding garbage.',
-      '2. Fix broken/hyphenated words split across lines and separate accidentally glued words.',
-      '3. Normalize spacing, punctuation, quotes, and paragraph breaks.',
-      `4. ${langInstruction}`,
-      'Strict rules:',
-      '- Do NOT summarize, shorten, translate, rewrite, or add explanations.',
-      '- Do NOT invent missing facts, dates, or names. Keep exact meaning and facts.',
-      '- Return ONLY the cleaned plain text without markdown fences, headers, or commentary.',
-    ].join('\n');
-
-    const interaction = await ai.interactions.create({
-      model: GEMINI_MODEL,
-      system_instruction: systemPrompt,
-      input: clippedInput,
-      store: false,
-    });
-
-    const cleaned = sanitizeOutputText(interaction.output_text, MAX_CHUNK_TEXT_LENGTH);
-    if (!cleaned || cleaned.length < Math.min(20, Math.floor(clippedInput.length * 0.45))) {
-      sendJson(res, 200, {
-        text: sanitizeOutputText(clippedInput, MAX_CHUNK_TEXT_LENGTH),
-        usedAi: false,
-      });
-      return;
-    }
-
-    sendJson(res, 200, {
-      text: cleaned,
-      usedAi: true,
-    });
-  } catch (error) {
-    const mapped = extractHttpStatusAndMessage(error, uiLang);
-    sendJson(res, mapped.status, { error: mapped.message, code: mapped.code });
-  }
+  // Импорт и очистка фрагментов учебника больше не вызывают Gemini API (0 запросов к модели).
+  sendJson(res, 200, {
+    text: sanitizeOutputText(clippedInput, MAX_CHUNK_TEXT_LENGTH),
+    usedAi: false,
+  });
 }
