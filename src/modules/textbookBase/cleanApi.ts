@@ -72,3 +72,52 @@ export async function cleanChunkTextWithFallback(
     options.signal?.removeEventListener('abort', onParentAbort);
   }
 }
+
+/**
+ * Запускает асинхронную обработку списка элементов небольшими параллельными пакетами (concurrency 3–5).
+ * Уважает AbortSignal и вызывает onItemComplete по мере завершения каждого элемента.
+ */
+export async function runWithConcurrency<T>(
+  items: readonly T[],
+  concurrency: number,
+  worker: (item: T, index: number) => Promise<void>,
+  options?: {
+    signal?: AbortSignal;
+    onItemComplete?: (completed: number, total: number) => void;
+  },
+): Promise<{ completed: number; cancelled: boolean }> {
+  const total = items.length;
+  if (total === 0) return { completed: 0, cancelled: false };
+
+  const workerCount = Math.max(1, Math.min(Math.floor(concurrency) || 1, total));
+  let nextIndex = 0;
+  let completed = 0;
+  let cancelled = false;
+
+  const runWorker = async () => {
+    while (true) {
+      if (options?.signal?.aborted) {
+        cancelled = true;
+        return;
+      }
+      const currentIdx = nextIndex;
+      if (currentIdx >= total) return;
+      nextIndex += 1;
+      try {
+        await worker(items[currentIdx], currentIdx);
+        completed += 1;
+        options?.onItemComplete?.(completed, total);
+      } catch {
+        if (options?.signal?.aborted) {
+          cancelled = true;
+          return;
+        }
+        completed += 1;
+        options?.onItemComplete?.(completed, total);
+      }
+    }
+  };
+
+  await Promise.all(Array.from({ length: workerCount }, () => runWorker()));
+  return { completed, cancelled: cancelled || Boolean(options?.signal?.aborted) };
+}

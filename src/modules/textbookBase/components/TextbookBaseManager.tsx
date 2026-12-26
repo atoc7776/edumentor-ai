@@ -256,8 +256,12 @@ export function TextbookBaseManager({
   const handleCommitChunks = async (
     drafts: ChunkDraft[],
     quickTextbookMeta?: { title: string; year: number },
-  ) => {
-    if (isDemoMode || !parentUser) return;
+    commitOptions?: {
+      onProgress?: (savedCount: number, totalCount: number) => void;
+      skipTabSwitch?: boolean;
+    },
+  ): Promise<{ saved: TextbookChunkRecord[]; synced: boolean } | null> => {
+    if (isDemoMode || !parentUser) return null;
     setBusy(true);
     setError(null);
     setFeedback(null);
@@ -270,7 +274,7 @@ export function TextbookBaseManager({
               ? 'Сначала сохраните метаданные учебника.'
               : 'Salvează mai întâi metadatele manualului.',
           );
-          return;
+          return null;
         }
         const { record } = await saveTextbookMetadata(
           {
@@ -295,6 +299,7 @@ export function TextbookBaseManager({
       const { saved, synced } = await addTextbookChunksBatch(targetTextbook.id, drafts, {
         parentUid: parentUser?.uid ?? null,
         syncCloud: canSyncCloud,
+        onProgress: commitOptions?.onProgress,
       });
       reloadOwnerCache();
       setFeedback(
@@ -306,7 +311,10 @@ export function TextbookBaseManager({
             ? `Сохранено локально: ${saved.length} фрагментов.`
             : `Fragmente salvate local: ${saved.length}.`,
       );
-      setTab('chunks');
+      if (!commitOptions?.skipTabSwitch) {
+        setTab('chunks');
+      }
+      return { saved, synced };
     } catch {
       const offline = typeof navigator !== 'undefined' && navigator.onLine === false;
       setError(
@@ -318,6 +326,7 @@ export function TextbookBaseManager({
             ? 'Ошибка записи фрагментов в Firestore. Проверьте подтверждение email и квоту Spark.'
             : 'Eroare la scrierea fragmentelor în Firestore. Verifică emailul și cota Spark.',
       );
+      return null;
     } finally {
       setBusy(false);
     }
@@ -815,6 +824,8 @@ export function TextbookBaseManager({
               canSyncCloud={canSyncCloud}
               busy={busy}
               onCommitChunks={handleCommitChunks}
+              onUpdateChunksBatch={handleUpdateChunksBatch}
+              onOpenChunksTab={() => setTab('chunks')}
             />
           )
         )}

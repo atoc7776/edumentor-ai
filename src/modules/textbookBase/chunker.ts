@@ -173,6 +173,25 @@ export function isBrokenChunkRecord(
   return false;
 }
 
+const GARBAGE_CONTROL_OR_MOJIBAKE_RE = /[\uFFFD\u0000-\u0008\u000E-\u001F\u007F]|\?\?|\u00C3[\u0080-\u00BF]|\u00C2[\u0080-\u00BF]|\u00E2[\u20AC-\u2122]/;
+
+/**
+ * Определяет, содержит ли текст реальные артефакты кодировки/распознавания,
+ * из-за которых его действительно стоит отправлять в Gemini API.
+ * Обычные чистые фрагменты пропускаются, чтобы не тратить время и квоту API.
+ */
+export function hasEncodingArtifacts(
+  text: string,
+  meta?: { sourceReplacementGlyphCount?: number; needsReview?: boolean },
+): boolean {
+  if (!text || !text.trim()) return false;
+  if (countBrokenGlyphs(text) > 0) return true;
+  if (GARBAGE_CONTROL_OR_MOJIBAKE_RE.test(text)) return true;
+  if (STRICT_QUESTION_GARBAGE_RE.test(text)) return true;
+  if ((meta?.sourceReplacementGlyphCount ?? 0) >= 2) return true;
+  return false;
+}
+
 function cleanChunkSurface(text: string): string {
   return text
     .replace(/[ \t]+\n/g, '\n')

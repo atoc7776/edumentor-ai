@@ -36,7 +36,8 @@ interface CleanSourceRef {
   page: number;
 }
 
-const MODEL_NAME = 'gemini-helium';
+export const DEFAULT_GEMINI_MODEL = 'gemini-3.5-flash-lite';
+export const GEMINI_MODEL = process.env.GEMINI_MODEL?.trim() || DEFAULT_GEMINI_MODEL;
 const MAX_CHUNKS_PER_REQUEST = 6;
 const MAX_CHUNK_TEXT_LENGTH = 9000;
 const MAX_QUESTION_LENGTH = 600;
@@ -401,8 +402,8 @@ function extractHttpStatusAndMessage(
       code: 'AI_MODEL_NOT_FOUND',
       message:
         uiLang === 'ru'
-          ? `Выбранная модель AI (${MODEL_NAME}) не найдена на стороне сервиса.`
-          : `Modelul AI selectat (${MODEL_NAME}) nu a fost găsit pe serverul AI.`,
+          ? `Выбранная модель AI (${GEMINI_MODEL}) не найдена на стороне сервиса.`
+          : `Modelul AI selectat (${GEMINI_MODEL}) nu a fost găsit pe serverul AI.`,
     };
   }
   return {
@@ -853,7 +854,7 @@ export async function handleTutorAsk(req: HttpRequestLike, res: HttpResponseLike
 
   try {
     const interaction = await ai.interactions.create({
-      model: MODEL_NAME,
+      model: GEMINI_MODEL,
       system_instruction: buildTutorSystemInstruction(
         subjectId,
         grade,
@@ -870,9 +871,6 @@ export async function handleTutorAsk(req: HttpRequestLike, res: HttpResponseLike
         'Fragmente curate din manual (singura sursă permisă):',
         contextBlock,
       ].join('\n'),
-      generation_config: {
-        thinking_level: 'low',
-      },
       response_format: {
         type: 'text',
         mime_type: 'application/json',
@@ -1034,7 +1032,7 @@ export async function handleQuizGenerate(
 
   try {
     const interaction = await ai.interactions.create({
-      model: MODEL_NAME,
+      model: GEMINI_MODEL,
       system_instruction: buildQuizSystemInstruction(
         subjectId,
         grade,
@@ -1053,9 +1051,6 @@ export async function handleQuizGenerate(
         'Fragmente curate din manual (singura sursă permisă):',
         contextBlock,
       ].join('\n'),
-      generation_config: {
-        thinking_level: 'low',
-      },
       response_format: {
         type: 'text',
         mime_type: 'application/json',
@@ -1233,13 +1228,10 @@ export async function handleChunksClean(
     ].join('\n');
 
     const interaction = await ai.interactions.create({
-      model: MODEL_NAME,
+      model: GEMINI_MODEL,
       system_instruction: systemPrompt,
       input: clippedInput,
       store: false,
-      generation_config: {
-        thinking_level: 'low',
-      },
     });
 
     const cleaned = sanitizeOutputText(interaction.output_text, MAX_CHUNK_TEXT_LENGTH);

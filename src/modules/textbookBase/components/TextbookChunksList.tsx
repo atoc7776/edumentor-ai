@@ -14,8 +14,8 @@ import { EmptyState } from '@/src/components/EmptyState';
 import { UI_TEXT, interpolate } from '@/src/shared/i18n';
 import type { StudentLanguage, UiLanguage } from '@/src/shared/types';
 import { BLUEPRINT_LIMITS } from '@/src/shared/validation';
-import { cleanChunkTextWithFallback } from '../cleanApi';
-import { countWords, isBrokenChunkRecord } from '../chunker';
+import { cleanChunkTextWithFallback, runWithConcurrency } from '../cleanApi';
+import { countWords, hasEncodingArtifacts, isBrokenChunkRecord } from '../chunker';
 import { countBrokenGlyphs } from '../pdfExtractor';
 import { searchTextbookChunks } from '../search';
 import type { TextbookChunkRecord } from '../types';
@@ -166,8 +166,15 @@ export function TextbookChunksList({
 
   const handleBulkFixSaved = async () => {
     if (bulkFixProgress || busy || !onUpdateChunksBatch) return;
-    const targets = getBulkTargets();
-    if (targets.length === 0) return;
+    const rawTargets = getBulkTargets();
+    if (rawTargets.length === 0) return;
+
+    // Если родитель не выделял фрагменты вручную — отправляем в Gemini только реальные артефакты кодировки
+    const artifactTargets =
+      activeSelectedIds.length > 0
+        ? rawTargets
+        : rawTargets.filter((c) => hasEncodingArtifacts(c.text, { needsReview: c.needsReview }));
+    const targets = artifactTargets.length > 0 ? artifactTargets : rawTargets;
 
     setBulkStatusMessage(null);
     const controller = new AbortController();
@@ -180,24 +187,19 @@ export function TextbookChunksList({
     let localCount = 0;
     let cancelled = false;
 
+    setBulkFixProgress({ current: 0, total: targets.length });
+
     try {
-      for (let i = 0; i < targets.length; i += 1) {
-        if (controller.signal.aborted) {
-          cancelled = true;
-          break;
-        }
-        const chunk = targets[i];
-        setBulkFixProgress({ current: i + 1, total: targets.length });
-        try {
+      const outcome = await runWithConcurrency(
+        targets,
+        4,
+        async (chunk) => {
           const result = await cleanChunkTextWithFallback(chunk.text, {
             language: textbookLanguage,
             uiLang,
             signal: controller.signal,
           });
-          if (controller.signal.aborted) {
-            cancelled = true;
-            break;
-          }
+          if (controller.signal.aborted) return;
           if (result.usedAi) aiCount += 1;
           else localCount += 1;
           const remainingBroken = countBrokenGlyphs(result.text);
@@ -208,11 +210,17 @@ export function TextbookChunksList({
               needsReview: remainingBroken > 0,
             },
           });
-        } catch {
-          cancelled = true;
-          break;
-        }
-      }
+        },
+        {
+          signal: controller.signal,
+          onItemComplete: (done, total) => {
+            if (!controller.signal.aborted) {
+              setBulkFixProgress({ current: done, total });
+            }
+          },
+        },
+      );
+      cancelled = outcome.cancelled;
     } finally {
       bulkAbortRef.current = null;
       setBulkFixProgress(null);

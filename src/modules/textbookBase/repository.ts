@@ -126,8 +126,8 @@ export async function fetchCloudTextbookChunks(
   const path = 'textbookChunks';
   try {
     const constraints = textbookId && isValidFirestoreId(textbookId)
-      ? [where('parentUid', '==', parentUid), where('textbookId', '==', textbookId), limit(300)]
-      : [where('parentUid', '==', parentUid), limit(300)];
+      ? [where('parentUid', '==', parentUid), where('textbookId', '==', textbookId), limit(500)]
+      : [where('parentUid', '==', parentUid), limit(500)];
     const q = query(collection(db, 'textbookChunks'), ...constraints);
     const snapshot = await getDocs(q);
     return snapshot.docs
@@ -262,6 +262,7 @@ export async function addTextbookChunksBatch(
   options: {
     parentUid: string | null;
     syncCloud: boolean;
+    onProgress?: (savedCount: number, totalCount: number) => void;
   },
 ): Promise<{ saved: TextbookChunkRecord[]; synced: boolean }> {
   const ownerId = options.parentUid ?? 'local';
@@ -297,8 +298,9 @@ export async function addTextbookChunksBatch(
   if (options.syncCloud && db && options.parentUid && isValidFirestoreId(options.parentUid)) {
     const path = 'textbookChunks';
     try {
-      // Firestore batch limit = 500 writes; отправляем пачками по 100.
-      const batchSize = 100;
+      // Firestore batch limit = 500 writes; отправляем пакетами по 40 документов.
+      const batchSize = 40;
+      let committedCount = 0;
       for (let offset = 0; offset < records.length; offset += batchSize) {
         const batch = writeBatch(db);
         const slice = records.slice(offset, offset + batchSize);
@@ -319,6 +321,8 @@ export async function addTextbookChunksBatch(
           });
         }
         await batch.commit();
+        committedCount += slice.length;
+        options.onProgress?.(committedCount, records.length);
       }
       return { saved: records, synced: true };
     } catch (error) {
@@ -326,6 +330,7 @@ export async function addTextbookChunksBatch(
     }
   }
 
+  options.onProgress?.(records.length, records.length);
   return { saved: records, synced: false };
 }
 
@@ -413,7 +418,7 @@ export async function updateTextbookChunksBatch(
   if (options.syncCloud && db && options.parentUid && isValidFirestoreId(options.parentUid)) {
     const path = 'textbookChunks';
     try {
-      const batchSize = 100;
+      const batchSize = 40;
       for (let offset = 0; offset < updatedRecords.length; offset += batchSize) {
         const batch = writeBatch(db);
         const slice = updatedRecords.slice(offset, offset + batchSize);
@@ -475,7 +480,7 @@ export async function removeTextbookChunksBatch(
   if (options.syncCloud && db && options.parentUid && isValidFirestoreId(options.parentUid)) {
     const path = 'textbookChunks';
     try {
-      const batchSize = 100;
+      const batchSize = 40;
       for (let offset = 0; offset < chunkIds.length; offset += batchSize) {
         const batch = writeBatch(db);
         const slice = chunkIds.slice(offset, offset + batchSize);

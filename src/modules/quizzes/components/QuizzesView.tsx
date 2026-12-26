@@ -381,8 +381,8 @@ export function QuizzesView({
 
       <InspectionNote enabled={testMode} title={uiLang === 'ru' ? 'Модуль тестов (5–12 кл.)' : 'Modul teste (clasele V–XII)'}>
         {uiLang === 'ru'
-          ? `Вопросы генерируются через gemini-helium строго по выбранным фрагментам для «${gradeLabel}». Язык: ${uiLang.toUpperCase()}. Проверка выполняется в коде (grader.ts).`
-          : `Întrebările sunt generate prin gemini-helium strict din fragmentele pentru ${gradeLabel}. Limbă: ${uiLang.toUpperCase()}. Verificarea este deterministă în cod (grader.ts).`}
+          ? `Вопросы генерируются через Gemini Flash-Lite строго по выбранным фрагментам для «${gradeLabel}». Язык: ${uiLang.toUpperCase()}. Проверка выполняется в коде (grader.ts).`
+          : `Întrebările sunt generate prin Gemini Flash-Lite strict din fragmentele pentru ${gradeLabel}. Limbă: ${uiLang.toUpperCase()}. Verificarea este deterministă în cod (grader.ts).`}
       </InspectionNote>
 
       {baseInfo.cleanChunks.length === 0 ? (

@@ -394,7 +394,11 @@ function isPageMeaningful(text: string): boolean {
 
 export async function extractTextFromPdfFile(
   file: File,
-  options?: { fromPage?: number; toPage?: number },
+  options?: {
+    fromPage?: number;
+    toPage?: number;
+    onProgress?: (current: number, total: number) => void;
+  },
 ): Promise<PdfExtractionResult> {
   if (!file.name.toLowerCase().endsWith('.pdf') && file.type !== 'application/pdf') {
     return {
@@ -420,6 +424,7 @@ export async function extractTextFromPdfFile(
 
     const start = Math.max(1, Math.min(options?.fromPage ?? 1, totalPages));
     const end = Math.max(start, Math.min(options?.toPage ?? totalPages, totalPages));
+    const pagesToRead = Math.max(1, end - start + 1);
 
     const extractedPages: ExtractedPdfPage[] = [];
     const emptyPageNumbers: number[] = [];
@@ -447,6 +452,7 @@ export async function extractTextFromPdfFile(
         totalWords += countWords(text);
       }
       page.cleanup();
+      options?.onProgress?.(pageNumber - start + 1, pagesToRead);
     }
 
     await loadingTask.destroy();
