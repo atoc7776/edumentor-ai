@@ -23,12 +23,12 @@ import { BLUEPRINT_LIMITS } from '@/src/shared/validation';
 import { cleanChunkTextWithFallback, runWithConcurrency } from '../cleanApi';
 import {
   analyzeChunkQuality,
-  buildTextbookChunksFromPages,
   buildTextbookChunksFromRawText,
   countWords,
   hasEncodingArtifacts,
 } from '../chunker';
 import { countBrokenGlyphs, extractTextFromPdfFile, normalizeExtractedText } from '../pdfExtractor';
+import { buildTopicAwareChunksFromPages, countUniqueTopicLabels } from '../topicGrouper';
 import type { ChunkDraft, TextbookChunkRecord, TextbookRecord } from '../types';
 
 interface ChunkImportFormProps {
@@ -80,6 +80,7 @@ interface QuickImportSummary {
   pagesRead: number;
   totalPages: number;
   savedCount: number;
+  topicsDetected: number;
   synced: boolean;
   multiColPages: number;
   skippedPages: number;
@@ -268,9 +269,8 @@ export function ChunkImportForm({
         // Даём браузеру отрисовать смену этапа перед синхронной нарезкой
         await new Promise((resolve) => window.setTimeout(resolve, 16));
 
-        const drafts = buildTextbookChunksFromPages(result.extractedPages, {
-          chapter: '',
-          topic: '',
+        const drafts = buildTopicAwareChunksFromPages(result.extractedPages, {
+          outlineEntries: result.outlineEntries,
           targetWords: 420,
           minWords: 350,
           maxWords: 500,
@@ -335,12 +335,14 @@ export function ChunkImportForm({
           hasEncodingArtifacts(chunk.text, { needsReview: chunk.needsReview }),
         );
 
+        const topicStats = countUniqueTopicLabels(drafts);
         setQuickSummary({
           fileName: file.name,
           textbookTitle: resolvedTitle,
           pagesRead: result.extractedPages.length,
           totalPages: result.totalPages,
           savedCount: commitResult.saved.length,
+          topicsDetected: topicStats.namedTopics,
           synced: commitResult.synced,
           multiColPages,
           skippedPages: result.emptyPageNumbers.length,
@@ -598,9 +600,10 @@ export function ChunkImportForm({
           return;
         }
 
-        const drafts = buildTextbookChunksFromPages(result.extractedPages, {
-          chapter,
-          topic,
+        const drafts = buildTopicAwareChunksFromPages(result.extractedPages, {
+          outlineEntries: result.outlineEntries,
+          chapterOverride: chapter,
+          topicOverride: topic,
           targetWords,
           minWords: 350,
           maxWords: 500,
@@ -635,8 +638,14 @@ export function ChunkImportForm({
             ? ` С артефактами кодировки (можно улучшить ИИ): ${artifacts}.`
             : ' Артефактов кодировки не найдено — готово к сохранению.';
 
+        const topicStats = countUniqueTopicLabels(drafts);
+        const topicNote =
+          topicStats.namedTopics > 0
+            ? ` Распознано тем: ${topicStats.namedTopics}.`
+            : ' Заголовки не распознаны — разделы сгруппированы по страницам (можно переименовать).';
+
         setInfo(
-          `Извлечено локально: ${result.extractedPages.length} из ${result.totalPages} стр., ~${result.totalWords} слов. Фрагментов: ${drafts.length}.${multiColNote}${skippedNote}${artifactNote}`,
+          `Извлечено локально: ${result.extractedPages.length} из ${result.totalPages} стр., ~${result.totalWords} слов.${topicNote}${multiColNote}${skippedNote}${artifactNote}`,
         );
       } finally {
         setParsing(false);
@@ -1166,8 +1175,16 @@ export function ChunkImportForm({
                   </p>
                   <p className="tabular-nums">
                     {uiLang === 'ru'
-                      ? `Прочитано ${quickSummary.pagesRead} из ${quickSummary.totalPages} стр. · Сохранено фрагментов: ${quickSummary.savedCount} (${quickSummary.synced ? 'Firestore' : 'локально'}).`
-                      : `Citite ${quickSummary.pagesRead} din ${quickSummary.totalPages} pag. · Fragmente salvate: ${quickSummary.savedCount} (${quickSummary.synced ? 'Firestore' : 'local'}).`}
+                      ? `Прочитано ${quickSummary.pagesRead} из ${quickSummary.totalPages} стр. · ${
+                          quickSummary.topicsDetected > 0
+                            ? `Распознано тем: ${quickSummary.topicsDetected}`
+                            : 'Разделы сгруппированы по страницам (можно переименовать)'
+                        } · Сохранено частей: ${quickSummary.savedCount} (${quickSummary.synced ? 'Firestore' : 'локально'}).`
+                      : `Citite ${quickSummary.pagesRead} din ${quickSummary.totalPages} pag. · ${
+                          quickSummary.topicsDetected > 0
+                            ? `Teme identificate: ${quickSummary.topicsDetected}`
+                            : 'Secțiuni grupate pe pagini (pot fi redenumite)'
+                        } · Părți salvate: ${quickSummary.savedCount} (${quickSummary.synced ? 'Firestore' : 'local'}).`}
                     {quickSummary.skippedPages > 0 &&
                       (uiLang === 'ru'
                         ? ` Пустых стр. пропущено: ${quickSummary.skippedPages}.`
@@ -1185,7 +1202,7 @@ export function ChunkImportForm({
                   onClick={onOpenChunksTab}
                   className="inline-flex min-h-[38px] items-center justify-center rounded-xl border border-[#1E6B52]/30 bg-white px-4 text-xs font-medium text-[#184E3A] hover:bg-[#E7F3EC] whitespace-nowrap shrink-0 self-start"
                 >
-                  {uiLang === 'ru' ? 'Открыть фрагменты' : 'Vezi fragmentele'}
+                  {uiLang === 'ru' ? 'Открыть темы' : 'Vezi temele'}
                 </button>
               )}
             </div>

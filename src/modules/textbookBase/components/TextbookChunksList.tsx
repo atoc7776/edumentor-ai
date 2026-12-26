@@ -1,7 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
+  Check,
   CheckCheck,
+  ChevronDown,
+  ChevronRight,
   Filter,
   Loader2,
   Pencil,
@@ -18,6 +21,7 @@ import { cleanChunkTextWithFallback, runWithConcurrency } from '../cleanApi';
 import { countWords, hasEncodingArtifacts, isBrokenChunkRecord } from '../chunker';
 import { countBrokenGlyphs } from '../pdfExtractor';
 import { searchTextbookChunks } from '../search';
+import { groupChunksByTopic, type TopicGroup } from '../topicGrouper';
 import type { TextbookChunkRecord } from '../types';
 
 interface TextbookChunksListProps {
@@ -32,7 +36,7 @@ interface TextbookChunksListProps {
   onUpdateChunksBatch?: (
     updates: Array<{
       chunk: TextbookChunkRecord;
-      patch: { text: string; needsReview: boolean };
+      patch: { chapter?: string; topic?: string; page?: number; text?: string; needsReview?: boolean };
     }>,
   ) => Promise<void>;
   onDeleteChunk: (chunkId: string) => Promise<void>;
@@ -54,12 +58,20 @@ export function TextbookChunksList({
   const [query, setQuery] = useState('');
   const [onlyDefective, setOnlyDefective] = useState(false);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
+  const [expandedGroupKeys, setExpandedGroupKeys] = useState<Set<string>>(() => new Set());
+
+  // Быстрое переименование темы в одном поле
+  const [renamingGroupKey, setRenamingGroupKey] = useState<string | null>(null);
+  const [renameDraft, setRenameDraft] = useState('');
+
+  // Редактирование отдельной части
   const [editingId, setEditingId] = useState<string | null>(null);
   const [draftChapter, setDraftChapter] = useState('');
   const [draftTopic, setDraftTopic] = useState('');
   const [draftPage, setDraftPage] = useState('1');
   const [draftText, setDraftText] = useState('');
   const [draftNeedsReview, setDraftNeedsReview] = useState(false);
+
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [confirmCleanBroken, setConfirmCleanBroken] = useState(false);
   const [confirmDeleteSelected, setConfirmDeleteSelected] = useState(false);
@@ -88,6 +100,39 @@ export function TextbookChunksList({
     [defectiveIdSet, onlyDefective, rawHits],
   );
 
+  const matchedTermsById = useMemo(() => {
+    const map = new Map<string, string[]>();
+    for (const hit of visibleHits) {
+      map.set(hit.chunk.id, hit.matchedTerms);
+    }
+    return map;
+  }, [visibleHits]);
+
+  const visibleChunks = useMemo(
+    () => visibleHits.map((hit) => hit.chunk),
+    [visibleHits],
+  );
+
+  const topicGroups = useMemo(
+    () => groupChunksByTopic(visibleChunks, uiLang),
+    [visibleChunks, uiLang],
+  );
+
+  const shouldAutoExpandAll =
+    query.trim().length > 0 || onlyDefective || topicGroups.length <= 4;
+
+  const isGroupExpanded = (groupKey: string) =>
+    shouldAutoExpandAll || expandedGroupKeys.has(groupKey);
+
+  const toggleGroupExpanded = (groupKey: string) => {
+    setExpandedGroupKeys((prev) => {
+      const next = new Set(prev);
+      if (next.has(groupKey)) next.delete(groupKey);
+      else next.add(groupKey);
+      return next;
+    });
+  };
+
   // Оставляем только реально существующие ID в текущем выборе
   const activeSelectedIds = useMemo(() => {
     const existing = new Set(chunks.map((c) => c.id));
@@ -101,10 +146,22 @@ export function TextbookChunksList({
     setConfirmDeleteSelected(false);
     setSelectedIds((prev) => {
       const next = new Set(prev);
-      if (next.has(chunkId)) {
-        next.delete(chunkId);
+      if (next.has(chunkId)) next.delete(chunkId);
+      else next.add(chunkId);
+      return next;
+    });
+  };
+
+  const toggleGroupSelected = (group: TopicGroup) => {
+    setConfirmDeleteSelected(false);
+    const groupIds = group.chunks.map((c) => c.id);
+    const allInGroupSelected = groupIds.every((id) => selectedIds.has(id));
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (allInGroupSelected) {
+        for (const id of groupIds) next.delete(id);
       } else {
-        next.add(chunkId);
+        for (const id of groupIds) next.add(id);
       }
       return next;
     });
@@ -121,6 +178,38 @@ export function TextbookChunksList({
       }
       return next;
     });
+  };
+
+  const startRenameGroup = (group: TopicGroup) => {
+    setRenamingGroupKey(group.key);
+    setRenameDraft(group.isFallbackTitle ? '' : group.title);
+    setEditingId(null);
+  };
+
+  const handleSaveGroupRename = async (group: TopicGroup) => {
+    const nextTopic = renameDraft.trim().slice(0, BLUEPRINT_LIMITS.chunkTopicMax);
+    if (!nextTopic || busy) return;
+
+    if (onUpdateChunksBatch) {
+      await onUpdateChunksBatch(
+        group.chunks.map((chunk) => ({
+          chunk,
+          patch: { topic: nextTopic },
+        })),
+      );
+    } else {
+      for (const chunk of group.chunks) {
+        await onUpdateChunk(chunk, {
+          chapter: chunk.chapter,
+          topic: nextTopic,
+          page: chunk.page,
+          text: chunk.text,
+          needsReview: chunk.needsReview,
+        });
+      }
+    }
+    setRenamingGroupKey(null);
+    setRenameDraft('');
   };
 
   const handleConfirmDeleteSelected = async () => {
@@ -169,7 +258,6 @@ export function TextbookChunksList({
     const rawTargets = getBulkTargets();
     if (rawTargets.length === 0) return;
 
-    // Если родитель не выделял фрагменты вручную — отправляем в Gemini только реальные артефакты кодировки
     const artifactTargets =
       activeSelectedIds.length > 0
         ? rawTargets
@@ -279,6 +367,7 @@ export function TextbookChunksList({
 
   const startEdit = (chunk: TextbookChunkRecord) => {
     setEditingId(chunk.id);
+    setRenamingGroupKey(null);
     setDraftChapter(chunk.chapter);
     setDraftTopic(chunk.topic);
     setDraftPage(String(chunk.page));
@@ -305,16 +394,20 @@ export function TextbookChunksList({
     return (
       <EmptyState
         icon={Search}
-        meta="0 фрагментов в базе"
-        title="Фрагменты ещё не добавлены"
-        description="Перейдите во вкладку «Импорт PDF / текста», чтобы извлечь текст из PDF или вставить скопированный параграф."
+        meta={uiLang === 'ru' ? '0 тем в базе' : '0 teme în bază'}
+        title={uiLang === 'ru' ? 'Темы ещё не добавлены' : 'Nicio temă adăugată încă'}
+        description={
+          uiLang === 'ru'
+            ? 'Перейдите во вкладку «Импорт PDF / текста», чтобы загрузить учебник — темы определятся автоматически.'
+            : 'Mergi la fila „Import PDF / text” pentru a încărca manualul — temele se vor grupa automat.'
+        }
       />
     );
   }
 
   return (
     <div className="space-y-4">
-      {/* Поиск, фильтр брака и массовое удаление */}
+      {/* Поиск, фильтр и массовые действия */}
       <div className="rounded-2xl border border-[#E2E6EC] bg-white p-4 sm:p-5 space-y-3">
         <div className="relative flex items-center">
           <Search
@@ -325,14 +418,18 @@ export function TextbookChunksList({
             type="search"
             value={query}
             onChange={(event) => setQuery(event.target.value)}
-            placeholder="Поиск по ключевым словам (текст, тема или глава)..."
+            placeholder={
+              uiLang === 'ru'
+                ? 'Поиск по темам, главам или тексту учебника...'
+                : 'Căutare după teme, capitole sau text...'
+            }
             className="min-h-[44px] w-full rounded-xl border border-[#CBD2DC] bg-[#F6F7F9] pl-10 pr-10 text-sm text-[#141923] placeholder:text-[#6E7C8E] focus:bg-white"
           />
           {query && (
             <button
               type="button"
               onClick={() => setQuery('')}
-              aria-label="Очистить поиск"
+              aria-label={uiLang === 'ru' ? 'Очистить поиск' : 'Șterge căutarea'}
               className="absolute right-2 flex h-8 w-8 items-center justify-center rounded-lg text-[#6E7C8E] hover:bg-[#E2E6EC] hover:text-[#141923]"
             >
               <X className="h-4 w-4" aria-hidden="true" />
@@ -343,21 +440,24 @@ export function TextbookChunksList({
         <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
           <div className="space-y-1">
             <p className="text-xs text-[#6E7C8E] tabular-nums">
-              {query.trim() || onlyDefective
-                ? `Показано: ${visibleHits.length} из ${chunks.length}`
-                : `Всего фрагментов: ${chunks.length}`}
+              {uiLang === 'ru'
+                ? `Тем / разделов: ${topicGroups.length} (частей: ${visibleChunks.length})`
+                : `Teme / secțiuni: ${topicGroups.length} (părți: ${visibleChunks.length})`}
               {defectiveChunkIds.length > 0 && (
                 <>
                   <span aria-hidden="true"> · </span>
                   <span className="font-medium text-[#8F4F0E]">
-                    с браком / к проверке: {defectiveChunkIds.length}
+                    {uiLang === 'ru'
+                      ? `к проверке: ${defectiveChunkIds.length}`
+                      : `de verificat: ${defectiveChunkIds.length}`}
                   </span>
                 </>
               )}
             </p>
             <p className="text-[11px] text-[#6E7C8E]">
-              При переоткрытии страницы повторный парсинг не выполняется — текст и румынские
-              диакритики (ă, â, î, ș, ț) выводятся как в базе.
+              {uiLang === 'ru'
+                ? 'Темы сгруппированы с диапазонами страниц. Нажмите на карандаш рядом с названием, чтобы быстро переименовать раздел.'
+                : 'Temele sunt grupate cu intervale de pagini. Apasă creionul de lângă titlu pentru a redenumi rapid secțiunea.'}
             </p>
           </div>
 
@@ -427,8 +527,12 @@ export function TextbookChunksList({
                 <Filter className="h-3.5 w-3.5" aria-hidden="true" />
                 <span>
                   {onlyDefective
-                    ? `Показать все (${chunks.length})`
-                    : `Показать только фрагменты с браком (${defectiveChunkIds.length})`}
+                    ? uiLang === 'ru'
+                      ? `Показать все (${chunks.length})`
+                      : `Arată toate (${chunks.length})`
+                    : uiLang === 'ru'
+                      ? `Только к проверке (${defectiveChunkIds.length})`
+                      : `Doar de verificat (${defectiveChunkIds.length})`}
                 </span>
               </button>
             )}
@@ -443,7 +547,11 @@ export function TextbookChunksList({
                     className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg bg-[#9F2B2B] px-3.5 text-xs font-medium text-white hover:bg-[#822121] disabled:opacity-50 whitespace-nowrap shrink-0 tabular-nums"
                   >
                     <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-                    <span>Подтвердить удаление ({activeSelectedIds.length})</span>
+                    <span>
+                      {uiLang === 'ru'
+                        ? `Подтвердить (${activeSelectedIds.length})`
+                        : `Confirmă (${activeSelectedIds.length})`}
+                    </span>
                   </button>
                   <button
                     type="button"
@@ -451,7 +559,7 @@ export function TextbookChunksList({
                     onClick={() => setConfirmDeleteSelected(false)}
                     className="min-h-[38px] rounded-lg border border-[#E2E6EC] bg-white px-3 text-xs font-medium text-[#526071] hover:bg-[#F6F7F9] whitespace-nowrap shrink-0"
                   >
-                    Отмена
+                    {uiLang === 'ru' ? 'Отмена' : 'Anulează'}
                   </button>
                 </>
               ) : (
@@ -465,7 +573,11 @@ export function TextbookChunksList({
                   className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border border-[#E8C6C6] bg-[#FDF2F2] px-3.5 text-xs font-medium text-[#9F2B2B] hover:bg-[#F9E4E4] disabled:opacity-50 whitespace-nowrap shrink-0 tabular-nums"
                 >
                   <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>Удалить выбранные ({activeSelectedIds.length})</span>
+                  <span>
+                    {uiLang === 'ru'
+                      ? `Удалить выбранные (${activeSelectedIds.length})`
+                      : `Șterge selectate (${activeSelectedIds.length})`}
+                  </span>
                 </button>
               ))}
 
@@ -479,7 +591,11 @@ export function TextbookChunksList({
                     className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg bg-[#9F2B2B] px-3.5 text-xs font-medium text-white hover:bg-[#822121] disabled:opacity-50 whitespace-nowrap shrink-0 tabular-nums"
                   >
                     <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-                    <span>Удалить битые ({defectiveChunkIds.length})</span>
+                    <span>
+                      {uiLang === 'ru'
+                        ? `Удалить битые (${defectiveChunkIds.length})`
+                        : `Șterge defecte (${defectiveChunkIds.length})`}
+                    </span>
                   </button>
                   <button
                     type="button"
@@ -487,7 +603,7 @@ export function TextbookChunksList({
                     onClick={() => setConfirmCleanBroken(false)}
                     className="min-h-[38px] rounded-lg border border-[#E2E6EC] bg-white px-3 text-xs font-medium text-[#526071] hover:bg-[#F6F7F9] whitespace-nowrap shrink-0"
                   >
-                    Отмена
+                    {uiLang === 'ru' ? 'Отмена' : 'Anulează'}
                   </button>
                 </>
               ) : (
@@ -498,7 +614,11 @@ export function TextbookChunksList({
                   className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border border-[#E5C9A8] bg-[#FDF7F0] px-3.5 text-xs font-medium text-[#8F4F0E] hover:bg-[#F9EDDE] disabled:opacity-50 whitespace-nowrap shrink-0 tabular-nums"
                 >
                   <AlertTriangle className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>Очистить битые фрагменты ({defectiveChunkIds.length})</span>
+                  <span>
+                    {uiLang === 'ru'
+                      ? `Очистить битые (${defectiveChunkIds.length})`
+                      : `Curăță defecte (${defectiveChunkIds.length})`}
+                  </span>
                 </button>
               ))}
           </div>
@@ -537,14 +657,6 @@ export function TextbookChunksList({
           </p>
         )}
 
-        {confirmCleanBroken && defectiveChunkIds.length > 0 && (
-          <p className="text-xs leading-relaxed text-[#8F4F0E]">
-            Будут удалены только фрагменты с браком (помеченные <code>needsReview</code>, с
-            символами ■, □, символами подмены, повторяющимися «?» или короче 50 символов). Остальной
-            учебник не изменится.
-          </p>
-        )}
-
         {visibleHits.length > 0 && (
           <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[#E2E6EC] pt-2.5 text-xs text-[#526071]">
             <label className="inline-flex min-h-[32px] cursor-pointer items-center gap-2">
@@ -554,7 +666,11 @@ export function TextbookChunksList({
                 onChange={toggleSelectAllVisible}
                 className="h-4 w-4 rounded border-[#CBD2DC] accent-[#1E4E68]"
               />
-              <span className="tabular-nums">Выбрать все показанные ({visibleHits.length})</span>
+              <span className="tabular-nums">
+                {uiLang === 'ru'
+                  ? `Выбрать все темы (${topicGroups.length})`
+                  : `Selectează toate temele (${topicGroups.length})`}
+              </span>
             </label>
             {activeSelectedIds.length > 0 && (
               <button
@@ -565,214 +681,377 @@ export function TextbookChunksList({
                 }}
                 className="text-xs font-medium text-[#1E4E68] hover:underline"
               >
-                Снять выбор
+                {uiLang === 'ru' ? 'Снять выбор' : 'Deselectează'}
               </button>
             )}
           </div>
         )}
       </div>
 
-      {visibleHits.length === 0 ? (
+      {topicGroups.length === 0 ? (
         <EmptyState
           icon={Search}
-          meta={onlyDefective ? 'Фильтр: фрагменты с браком' : `Запрос: «${query.trim()}»`}
-          title={onlyDefective ? 'Фрагменты с браком не найдены' : 'Совпадений не найдено'}
+          meta={onlyDefective ? (uiLang === 'ru' ? 'Фильтр: к проверке' : 'Filtru: de verificat') : `«${query.trim()}»`}
+          title={
+            onlyDefective
+              ? uiLang === 'ru'
+                ? 'Проблемные разделы не найдены'
+                : 'Nicio secțiune problematică'
+              : uiLang === 'ru'
+                ? 'Совпадений не найдено'
+                : 'Nu s-au găsit rezultate'
+          }
           description={
             onlyDefective
-              ? 'Все сохранённые фрагменты прошли проверку и не помечены как проблемные.'
-              : 'Попробуйте другое ключевое слово или более короткую основу слова.'
+              ? uiLang === 'ru'
+                ? 'Все сохранённые темы прошли проверку.'
+                : 'Toate temele salvate au trecut verificarea.'
+              : uiLang === 'ru'
+                ? 'Попробуйте другое ключевое слово или более короткую основу слова.'
+                : 'Încearcă alt cuvânt cheie.'
           }
         />
       ) : (
-        <div className="divide-y divide-[#E2E6EC] rounded-2xl border border-[#E2E6EC] bg-white">
-          {visibleHits.map(({ chunk, matchedTerms }) => {
-            const isEditing = editingId === chunk.id;
-            const isConfirmDelete = confirmDeleteId === chunk.id;
-            const isDefective = defectiveIdSet.has(chunk.id);
-            const isSelected = selectedIds.has(chunk.id);
-            const brokenChars = countBrokenGlyphs(chunk.text);
+        <div className="space-y-3">
+          {topicGroups.map((group) => {
+            const expanded = isGroupExpanded(group.key);
+            const isRenaming = renamingGroupKey === group.key;
+            const groupIds = group.chunks.map((c) => c.id);
+            const selectedInGroup = groupIds.filter((id) => selectedIds.has(id)).length;
+            const allInGroupSelected = groupIds.length > 0 && selectedInGroup === groupIds.length;
+            const partsLabel =
+              group.parts.length > 1
+                ? uiLang === 'ru'
+                  ? `${group.parts.length} ${group.parts.length <= 4 ? 'части' : 'частей'}`
+                  : `${group.parts.length} părți`
+                : null;
 
             return (
               <div
-                key={chunk.id}
-                className={`p-5 sm:p-6 space-y-3 ${isDefective ? 'bg-[#FDF9F3]' : ''}`}
+                key={group.key}
+                className={`overflow-hidden rounded-2xl border bg-white ${
+                  group.needsReviewCount > 0 ? 'border-[#E5C9A8]' : 'border-[#E2E6EC]'
+                }`}
               >
-                {isEditing ? (
-                  <div className="space-y-4">
-                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-                      <input
-                        type="text"
-                        maxLength={BLUEPRINT_LIMITS.chunkChapterMax}
-                        value={draftChapter}
-                        onChange={(event) => setDraftChapter(event.target.value)}
-                        placeholder="Глава"
-                        className="min-h-[40px] rounded-lg border border-[#CBD2DC] px-3 text-sm"
-                      />
-                      <input
-                        type="text"
-                        maxLength={BLUEPRINT_LIMITS.chunkTopicMax}
-                        value={draftTopic}
-                        onChange={(event) => setDraftTopic(event.target.value)}
-                        placeholder="Тема"
-                        className="min-h-[40px] rounded-lg border border-[#CBD2DC] px-3 text-sm"
-                      />
-                      <input
-                        type="number"
-                        inputMode="numeric"
-                        min={1}
-                        max={BLUEPRINT_LIMITS.chunkPageMax}
-                        value={draftPage}
-                        onChange={(event) => setDraftPage(event.target.value)}
-                        placeholder="Стр."
-                        className="min-h-[40px] rounded-lg border border-[#CBD2DC] px-3 text-sm tabular-nums"
-                      />
-                    </div>
-                    <textarea
-                      rows={8}
-                      maxLength={BLUEPRINT_LIMITS.chunkTextMax}
-                      value={draftText}
-                      onChange={(event) => setDraftText(event.target.value)}
-                      className="w-full rounded-xl border border-[#CBD2DC] bg-white p-3.5 text-sm leading-relaxed text-[#141923]"
+                {/* Заголовок темы */}
+                <div className="flex flex-col gap-3 p-4 sm:flex-row sm:items-center sm:justify-between sm:p-5">
+                  <div className="flex min-w-0 flex-1 items-start gap-3">
+                    <input
+                      type="checkbox"
+                      checked={allInGroupSelected}
+                      onChange={() => toggleGroupSelected(group)}
+                      aria-label={group.title}
+                      className="mt-1 h-4 w-4 shrink-0 rounded border-[#CBD2DC] accent-[#1E4E68]"
                     />
-                    <div className="flex flex-wrap items-center justify-between gap-3">
-                      <div className="flex flex-wrap items-center gap-3 text-xs text-[#6E7C8E] tabular-nums">
-                        <span>
-                          Слов: {countWords(draftText)} · Символов: {draftText.length} /{' '}
-                          {BLUEPRINT_LIMITS.chunkTextMax}
-                        </span>
-                        <label className="inline-flex cursor-pointer items-center gap-1.5 text-[#526071]">
-                          <input
-                            type="checkbox"
-                            checked={draftNeedsReview}
-                            onChange={(event) => setDraftNeedsReview(event.target.checked)}
-                            className="h-3.5 w-3.5 rounded border-[#CBD2DC] accent-[#8F4F0E]"
-                          />
-                          <span>Оставить флаг проверки</span>
-                        </label>
-                      </div>
-                      <div className="flex items-center gap-2">
+
+                    {isRenaming ? (
+                      <form
+                        onSubmit={(e) => {
+                          e.preventDefault();
+                          void handleSaveGroupRename(group);
+                        }}
+                        className="flex min-w-0 flex-1 flex-wrap items-center gap-2"
+                      >
+                        <input
+                          type="text"
+                          autoFocus
+                          maxLength={BLUEPRINT_LIMITS.chunkTopicMax}
+                          value={renameDraft}
+                          onChange={(e) => setRenameDraft(e.target.value)}
+                          placeholder={
+                            uiLang === 'ru'
+                              ? `Название темы (${group.pageRangeLabel})`
+                              : `Titlul temei (${group.pageRangeLabel})`
+                          }
+                          className="min-h-[38px] min-w-[200px] flex-1 rounded-lg border border-[#1E4E68] bg-white px-3 text-sm text-[#141923]"
+                        />
                         <button
-                          type="button"
-                          disabled={busy || !draftText.trim()}
-                          onClick={() => void handleSave(chunk)}
-                          className="min-h-[40px] rounded-lg bg-[#1E4E68] px-4 text-xs font-medium text-white hover:bg-[#173E53] disabled:opacity-50 whitespace-nowrap shrink-0"
+                          type="submit"
+                          disabled={busy || !renameDraft.trim()}
+                          className="inline-flex min-h-[38px] items-center gap-1 rounded-lg bg-[#1E4E68] px-3.5 text-xs font-medium text-white hover:bg-[#173E53] disabled:opacity-50"
                         >
-                          Сохранить
+                          <Check className="h-3.5 w-3.5" aria-hidden="true" />
+                          <span>{uiLang === 'ru' ? 'Сохранить' : 'Salvează'}</span>
                         </button>
                         <button
                           type="button"
-                          onClick={() => setEditingId(null)}
-                          className="min-h-[40px] rounded-lg border border-[#E2E6EC] bg-white px-4 text-xs font-medium text-[#526071] hover:bg-[#F6F7F9] whitespace-nowrap shrink-0"
+                          onClick={() => setRenamingGroupKey(null)}
+                          className="min-h-[38px] rounded-lg border border-[#E2E6EC] bg-white px-3 text-xs font-medium text-[#526071] hover:bg-[#F6F7F9]"
                         >
-                          Отмена
+                          {uiLang === 'ru' ? 'Отмена' : 'Anulează'}
                         </button>
-                      </div>
-                    </div>
-                  </div>
-                ) : (
-                  <>
-                    <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-                      <div className="space-y-1">
-                        <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-[#6E7C8E] tabular-nums">
-                          <label className="inline-flex min-h-[28px] cursor-pointer items-center gap-2 pr-1">
-                            <input
-                              type="checkbox"
-                              checked={isSelected}
-                              onChange={() => toggleSelected(chunk.id)}
-                              aria-label={`Выбрать фрагмент со стр. ${chunk.page}`}
-                              className="h-4 w-4 rounded border-[#CBD2DC] accent-[#1E4E68]"
-                            />
-                            <span className="font-semibold text-[#141923]">Стр. {chunk.page}</span>
-                          </label>
-                          <span aria-hidden="true">·</span>
-                          <span>{chunk.wordCount} слов</span>
-                          {chunk.chapter && (
+                      </form>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => toggleGroupExpanded(group.key)}
+                        className="min-w-0 flex-1 space-y-1 text-left"
+                      >
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="font-editorial text-base font-semibold text-[#141923] sm:text-lg">
+                            {group.title}
+                          </span>
+                          {!group.isFallbackTitle && (
+                            <span className="text-xs font-medium text-[#526071] tabular-nums">
+                              ({group.pageRangeLabel})
+                            </span>
+                          )}
+                        </div>
+                        <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-[#6E7C8E] tabular-nums">
+                          {group.chapter && <span>{group.chapter}</span>}
+                          {group.chapter && <span aria-hidden="true">·</span>}
+                          <span>
+                            {group.totalWords} {uiLang === 'ru' ? 'слов' : 'cuvinte'}
+                          </span>
+                          {partsLabel && (
                             <>
                               <span aria-hidden="true">·</span>
-                              <span>{chunk.chapter}</span>
+                              <span>{partsLabel}</span>
                             </>
                           )}
-                          {chunk.topic && (
+                          {group.isFallbackTitle && (
                             <>
                               <span aria-hidden="true">·</span>
-                              <span>{chunk.topic}</span>
-                            </>
-                          )}
-                          {brokenChars > 0 && (
-                            <>
-                              <span aria-hidden="true">·</span>
-                              <span className="font-medium text-[#9F2B2B]">
-                                битых символов: {brokenChars}
+                              <span className="text-[#526071]">
+                                {uiLang === 'ru' ? 'без заголовка' : 'fără titlu'}
                               </span>
                             </>
                           )}
-                          {chunk.needsReview && (
+                          {group.needsReviewCount > 0 && (
                             <>
                               <span aria-hidden="true">·</span>
-                              <span className="font-medium text-[#8F4F0E]">Требует проверки</span>
-                            </>
-                          )}
-                          {!chunk.needsReview && isDefective && (
-                            <>
-                              <span aria-hidden="true">·</span>
-                              <span className="font-medium text-[#8F4F0E]">Битый фрагмент</span>
+                              <span className="font-medium text-[#8F4F0E]">
+                                {uiLang === 'ru'
+                                  ? `к проверке: ${group.needsReviewCount}`
+                                  : `de verificat: ${group.needsReviewCount}`}
+                              </span>
                             </>
                           )}
                         </div>
-                        {matchedTerms.length > 0 && (
-                          <p className="text-xs text-[#1E4E68]">
-                            Совпадения: {matchedTerms.join(', ')}
-                          </p>
-                        )}
-                      </div>
+                      </button>
+                    )}
+                  </div>
 
-                      <div className="flex flex-wrap items-center gap-1.5 shrink-0">
-                        <button
-                          type="button"
-                          onClick={() => startEdit(chunk)}
-                          className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-[#E2E6EC] bg-white px-3 text-xs font-medium text-[#141923] hover:bg-[#F6F7F9] whitespace-nowrap shrink-0"
-                        >
-                          <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
-                          <span>Править</span>
-                        </button>
-                        {isConfirmDelete ? (
-                          <>
-                            <button
-                              type="button"
-                              disabled={busy}
-                              onClick={() => {
-                                void onDeleteChunk(chunk.id);
-                                setConfirmDeleteId(null);
-                              }}
-                              className="min-h-[36px] rounded-lg bg-[#9F2B2B] px-3 text-xs font-medium text-white hover:bg-[#822121] whitespace-nowrap shrink-0"
-                            >
-                              Удалить
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => setConfirmDeleteId(null)}
-                              className="min-h-[36px] rounded-lg border border-[#E2E6EC] bg-white px-3 text-xs font-medium text-[#526071] whitespace-nowrap shrink-0"
-                            >
-                              Отмена
-                            </button>
-                          </>
+                  {!isRenaming && (
+                    <div className="flex items-center gap-1.5 pl-7 sm:pl-0 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => startRenameGroup(group)}
+                        className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-[#E2E6EC] bg-white px-3 text-xs font-medium text-[#141923] hover:bg-[#F6F7F9] whitespace-nowrap shrink-0"
+                        title={uiLang === 'ru' ? 'Переименовать тему' : 'Redenumește tema'}
+                      >
+                        <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
+                        <span>{uiLang === 'ru' ? 'Переименовать' : 'Redenumește'}</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => toggleGroupExpanded(group.key)}
+                        aria-expanded={expanded}
+                        className="inline-flex min-h-[36px] min-w-[36px] items-center justify-center rounded-lg border border-[#E2E6EC] bg-[#F6F7F9] text-[#526071] hover:text-[#141923]"
+                        aria-label={expanded ? 'Свернуть тему' : 'Развернуть тему'}
+                      >
+                        {expanded ? (
+                          <ChevronDown className="h-4 w-4" aria-hidden="true" />
                         ) : (
-                          <button
-                            type="button"
-                            onClick={() => setConfirmDeleteId(chunk.id)}
-                            aria-label="Удалить фрагмент"
-                            className="flex min-h-[36px] min-w-[36px] items-center justify-center rounded-lg border border-[#E2E6EC] bg-white text-[#9F2B2B] hover:bg-[#FDF2F2]"
-                          >
-                            <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-                          </button>
+                          <ChevronRight className="h-4 w-4" aria-hidden="true" />
                         )}
-                      </div>
+                      </button>
                     </div>
+                  )}
+                </div>
 
-                    <p className="whitespace-pre-wrap text-sm leading-relaxed text-[#2F3A4A]">
-                      {chunk.text}
-                    </p>
-                  </>
+                {/* Части внутри темы */}
+                {expanded && (
+                  <div className="divide-y divide-[#E2E6EC] border-t border-[#E2E6EC] bg-[#FAFBFC]">
+                    {group.parts.map((part) => {
+                      const chunk = part.chunk;
+                      const isEditing = editingId === chunk.id;
+                      const isConfirmDelete = confirmDeleteId === chunk.id;
+                      const isDefective = defectiveIdSet.has(chunk.id);
+                      const isSelected = selectedIds.has(chunk.id);
+                      const brokenChars = countBrokenGlyphs(chunk.text);
+                      const matchedTerms = matchedTermsById.get(chunk.id) ?? [];
+
+                      return (
+                        <div
+                          key={chunk.id}
+                          className={`p-4 sm:p-5 space-y-3 ${isDefective ? 'bg-[#FDF9F3]' : ''}`}
+                        >
+                          {isEditing ? (
+                            <div className="space-y-4">
+                              <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                                <input
+                                  type="text"
+                                  maxLength={BLUEPRINT_LIMITS.chunkChapterMax}
+                                  value={draftChapter}
+                                  onChange={(event) => setDraftChapter(event.target.value)}
+                                  placeholder={uiLang === 'ru' ? 'Глава' : 'Capitol'}
+                                  className="min-h-[40px] rounded-lg border border-[#CBD2DC] bg-white px-3 text-sm"
+                                />
+                                <input
+                                  type="text"
+                                  maxLength={BLUEPRINT_LIMITS.chunkTopicMax}
+                                  value={draftTopic}
+                                  onChange={(event) => setDraftTopic(event.target.value)}
+                                  placeholder={uiLang === 'ru' ? 'Тема' : 'Temă'}
+                                  className="min-h-[40px] rounded-lg border border-[#CBD2DC] bg-white px-3 text-sm"
+                                />
+                                <input
+                                  type="number"
+                                  inputMode="numeric"
+                                  min={1}
+                                  max={BLUEPRINT_LIMITS.chunkPageMax}
+                                  value={draftPage}
+                                  onChange={(event) => setDraftPage(event.target.value)}
+                                  placeholder={uiLang === 'ru' ? 'Стр.' : 'Pag.'}
+                                  className="min-h-[40px] rounded-lg border border-[#CBD2DC] bg-white px-3 text-sm tabular-nums"
+                                />
+                              </div>
+                              <textarea
+                                rows={7}
+                                maxLength={BLUEPRINT_LIMITS.chunkTextMax}
+                                value={draftText}
+                                onChange={(event) => setDraftText(event.target.value)}
+                                className="w-full rounded-xl border border-[#CBD2DC] bg-white p-3.5 text-sm leading-relaxed text-[#141923]"
+                              />
+                              <div className="flex flex-wrap items-center justify-between gap-3">
+                                <div className="flex flex-wrap items-center gap-3 text-xs text-[#6E7C8E] tabular-nums">
+                                  <span>
+                                    {uiLang === 'ru' ? 'Слов' : 'Cuvinte'}: {countWords(draftText)} · {draftText.length} /{' '}
+                                    {BLUEPRINT_LIMITS.chunkTextMax}
+                                  </span>
+                                  <label className="inline-flex cursor-pointer items-center gap-1.5 text-[#526071]">
+                                    <input
+                                      type="checkbox"
+                                      checked={draftNeedsReview}
+                                      onChange={(event) => setDraftNeedsReview(event.target.checked)}
+                                      className="h-3.5 w-3.5 rounded border-[#CBD2DC] accent-[#8F4F0E]"
+                                    />
+                                    <span>
+                                      {uiLang === 'ru' ? 'Оставить флаг проверки' : 'Păstrează verificarea'}
+                                    </span>
+                                  </label>
+                                </div>
+                                <div className="flex items-center gap-2">
+                                  <button
+                                    type="button"
+                                    disabled={busy || !draftText.trim()}
+                                    onClick={() => void handleSave(chunk)}
+                                    className="min-h-[38px] rounded-lg bg-[#1E4E68] px-4 text-xs font-medium text-white hover:bg-[#173E53] disabled:opacity-50 whitespace-nowrap shrink-0"
+                                  >
+                                    {uiLang === 'ru' ? 'Сохранить' : 'Salvează'}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => setEditingId(null)}
+                                    className="min-h-[38px] rounded-lg border border-[#E2E6EC] bg-white px-4 text-xs font-medium text-[#526071] hover:bg-[#F6F7F9] whitespace-nowrap shrink-0"
+                                  >
+                                    {uiLang === 'ru' ? 'Отмена' : 'Anulează'}
+                                  </button>
+                                </div>
+                              </div>
+                            </div>
+                          ) : (
+                            <>
+                              <div className="flex flex-col gap-2.5 sm:flex-row sm:items-start sm:justify-between">
+                                <div className="space-y-1">
+                                  <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-[#6E7C8E] tabular-nums">
+                                    <label className="inline-flex min-h-[26px] cursor-pointer items-center gap-2 pr-1">
+                                      <input
+                                        type="checkbox"
+                                        checked={isSelected}
+                                        onChange={() => toggleSelected(chunk.id)}
+                                        aria-label={part.displayTitle}
+                                        className="h-4 w-4 rounded border-[#CBD2DC] accent-[#1E4E68]"
+                                      />
+                                      <span className="font-semibold text-[#141923]">
+                                        {part.partCount > 1
+                                          ? `${part.partLabel} (${part.pageRangeLabel})`
+                                          : part.pageRangeLabel}
+                                      </span>
+                                    </label>
+                                    <span aria-hidden="true">·</span>
+                                    <span>
+                                      {chunk.wordCount} {uiLang === 'ru' ? 'слов' : 'cuv.'}
+                                    </span>
+                                    {brokenChars > 0 && (
+                                      <>
+                                        <span aria-hidden="true">·</span>
+                                        <span className="font-medium text-[#9F2B2B]">
+                                          {uiLang === 'ru'
+                                            ? `битых символов: ${brokenChars}`
+                                            : `caractere defecte: ${brokenChars}`}
+                                        </span>
+                                      </>
+                                    )}
+                                    {(chunk.needsReview || isDefective) && (
+                                      <>
+                                        <span aria-hidden="true">·</span>
+                                        <span className="font-medium text-[#8F4F0E]">
+                                          {uiLang === 'ru' ? 'Требует проверки' : 'De verificat'}
+                                        </span>
+                                      </>
+                                    )}
+                                  </div>
+                                  {matchedTerms.length > 0 && (
+                                    <p className="text-xs text-[#1E4E68]">
+                                      {uiLang === 'ru' ? 'Совпадения' : 'Potriviri'}: {matchedTerms.join(', ')}
+                                    </p>
+                                  )}
+                                </div>
+
+                                <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                                  <button
+                                    type="button"
+                                    onClick={() => startEdit(chunk)}
+                                    className="inline-flex min-h-[34px] items-center gap-1.5 rounded-lg border border-[#E2E6EC] bg-white px-2.5 text-xs font-medium text-[#141923] hover:bg-[#F6F7F9] whitespace-nowrap shrink-0"
+                                  >
+                                    <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
+                                    <span>{uiLang === 'ru' ? 'Править' : 'Editează'}</span>
+                                  </button>
+                                  {isConfirmDelete ? (
+                                    <>
+                                      <button
+                                        type="button"
+                                        disabled={busy}
+                                        onClick={() => {
+                                          void onDeleteChunk(chunk.id);
+                                          setConfirmDeleteId(null);
+                                        }}
+                                        className="min-h-[34px] rounded-lg bg-[#9F2B2B] px-2.5 text-xs font-medium text-white hover:bg-[#822121] whitespace-nowrap shrink-0"
+                                      >
+                                        {uiLang === 'ru' ? 'Удалить' : 'Șterge'}
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => setConfirmDeleteId(null)}
+                                        className="min-h-[34px] rounded-lg border border-[#E2E6EC] bg-white px-2.5 text-xs font-medium text-[#526071] whitespace-nowrap shrink-0"
+                                      >
+                                        {uiLang === 'ru' ? 'Отмена' : 'Anulează'}
+                                      </button>
+                                    </>
+                                  ) : (
+                                    <button
+                                      type="button"
+                                      onClick={() => setConfirmDeleteId(chunk.id)}
+                                      aria-label={uiLang === 'ru' ? 'Удалить часть' : 'Șterge partea'}
+                                      className="flex min-h-[34px] min-w-[34px] items-center justify-center rounded-lg border border-[#E2E6EC] bg-white text-[#9F2B2B] hover:bg-[#FDF2F2]"
+                                    >
+                                      <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                                    </button>
+                                  )}
+                                </div>
+                              </div>
+
+                              <p className="whitespace-pre-wrap text-sm leading-relaxed text-[#2F3A4A]">
+                                {chunk.text}
+                              </p>
+                            </>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
                 )}
               </div>
             );

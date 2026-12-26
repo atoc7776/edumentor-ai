@@ -33,6 +33,7 @@ import {
   listSubjects,
   resolveSubjectTitle,
 } from '../service';
+import { groupChunksByTopic } from '../topicGrouper';
 import type {
   ChunkDraft,
   TextbookChunkRecord,
@@ -369,7 +370,7 @@ export function TextbookBaseManager({
   const handleUpdateChunksBatch = async (
     updates: Array<{
       chunk: TextbookChunkRecord;
-      patch: { text: string; needsReview: boolean };
+      patch: { chapter?: string; topic?: string; page?: number; text?: string; needsReview?: boolean };
     }>,
   ) => {
     if (isDemoMode || !parentUser || updates.length === 0) return;
@@ -838,12 +839,23 @@ export function TextbookBaseManager({
                 <p className="text-sm text-[#526071]">{demoText.pdfBlockedDesc}</p>
               ) : (
                 <ul className="divide-y divide-[#E2E6EC]">
-                  {selectedChunks.map((chunk) => (
-                    <li key={chunk.id} className="space-y-1.5 py-4 first:pt-1 last:pb-1">
-                      <p className="text-xs font-medium text-[#6E7C8E] tabular-nums">
-                        {chunk.chapter} · {chunk.topic} · p. {chunk.page}
+                  {groupChunksByTopic(selectedChunks, uiLang).map((group) => (
+                    <li key={group.key} className="space-y-2 py-4 first:pt-1 last:pb-1">
+                      <div className="space-y-0.5">
+                        <p className="text-sm font-semibold text-[#141923]">
+                          {group.title}
+                        </p>
+                        <p className="text-xs font-medium text-[#6E7C8E] tabular-nums">
+                          {group.chapter ? `${group.chapter} · ` : ''}
+                          {group.pageRangeLabel}
+                          {group.parts.length > 1
+                            ? ` · ${group.parts.length} ${uiLang === 'ru' ? 'ч.' : 'p.'}`
+                            : ''}
+                        </p>
+                      </div>
+                      <p className="line-clamp-3 text-sm leading-relaxed text-[#526071]">
+                        {group.chunks[0]?.text}
                       </p>
-                      <p className="text-sm leading-relaxed text-[#141923]">{chunk.text}</p>
                     </li>
                   ))}
                 </ul>

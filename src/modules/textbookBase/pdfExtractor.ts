@@ -1,6 +1,11 @@
 import * as pdfjsLib from 'pdfjs-dist';
 import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
-import type { ExtractedPdfPage, PdfExtractionResult } from './types';
+import type {
+  ExtractedPdfPage,
+  PdfExtractionResult,
+  PdfHeadingCandidate,
+  PdfOutlineEntry,
+} from './types';
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
 
@@ -209,6 +214,7 @@ function reconstructPageText(items: unknown[]): {
   rawBrokenGlyphCount: number;
   rawReplacementGlyphCount: number;
   multiColumnDetected: boolean;
+  headingCandidates: PdfHeadingCandidate[];
 } {
   let rawCombined = '';
   const spans: PositionedSpan[] = [];
@@ -247,6 +253,7 @@ function reconstructPageText(items: unknown[]): {
       rawBrokenGlyphCount,
       rawReplacementGlyphCount,
       multiColumnDetected: false,
+      headingCandidates: [],
     };
   }
 
@@ -365,13 +372,113 @@ function reconstructPageText(items: unknown[]): {
     );
   }
 
+  // Определяем медианный кегль основного текста и собираем кандидатов в заголовки (крупнее на 16%+ или верхние строки)
+  const sortedFonts = orderedSegments.map((s) => s.fontSize).sort((a, b) => a - b);
+  const medianFontSize = sortedFonts[Math.floor(sortedFonts.length / 2)] ?? 11;
+  const largeFontThreshold = Math.max(medianFontSize + 1.4, medianFontSize * 1.15);
+
+  const headingCandidates: PdfHeadingCandidate[] = [];
+  const seenCandidates = new Set<string>();
+  for (let i = 0; i < orderedSegments.length; i += 1) {
+    const seg = orderedSegments[i];
+    const isLargeFont = seg.fontSize >= largeFontThreshold;
+    const isTopRegion = i < 4;
+    if (!isLargeFont && !isTopRegion) continue;
+    const normalizedLine = normalizeExtractedText(seg.text).replace(/\n+/g, ' ').trim();
+    if (normalizedLine.length < 4 || normalizedLine.length > 120) continue;
+    if (seenCandidates.has(normalizedLine)) continue;
+    seenCandidates.add(normalizedLine);
+    headingCandidates.push({
+      text: normalizedLine,
+      isLargeFont,
+      isTopRegion,
+    });
+    if (headingCandidates.length >= 10) break;
+  }
+
   const rawJoined = orderedSegments.map((seg) => seg.text).join('\n');
   return {
     text: normalizeExtractedText(rawJoined),
     rawBrokenGlyphCount,
     rawReplacementGlyphCount,
     multiColumnDetected,
+    headingCandidates,
   };
+}
+
+interface PdfOutlineItemLike {
+  title?: string;
+  dest?: string | unknown[] | null;
+  items?: PdfOutlineItemLike[];
+}
+
+async function resolveOutlinePageNumber(
+  pdfDoc: pdfjsLib.PDFDocumentProxy,
+  dest: string | unknown[] | null | undefined,
+): Promise<number | null> {
+  if (!dest) return null;
+  let explicitDest: unknown[] | null = null;
+  if (typeof dest === 'string') {
+    const resolved = await pdfDoc.getDestination(dest);
+    explicitDest = Array.isArray(resolved) ? resolved : null;
+  } else if (Array.isArray(dest)) {
+    explicitDest = dest;
+  }
+  if (!explicitDest || !explicitDest[0]) return null;
+  try {
+    const ref = explicitDest[0];
+    if (typeof ref === 'number') {
+      return ref + 1;
+    }
+    const pageIndex = await pdfDoc.getPageIndex(ref as Parameters<typeof pdfDoc.getPageIndex>[0]);
+    return Number.isFinite(pageIndex) ? pageIndex + 1 : null;
+  } catch {
+    return null;
+  }
+}
+
+async function extractOutlineEntries(
+  pdfDoc: pdfjsLib.PDFDocumentProxy,
+  startPage: number,
+  endPage: number,
+): Promise<PdfOutlineEntry[]> {
+  try {
+    const outline = (await pdfDoc.getOutline()) as PdfOutlineItemLike[] | null;
+    if (!Array.isArray(outline) || outline.length === 0) return [];
+
+    const results: PdfOutlineEntry[] = [];
+    const seen = new Set<string>();
+    const MAX_ENTRIES = 240;
+
+    const walk = async (nodes: PdfOutlineItemLike[]) => {
+      for (const node of nodes) {
+        if (results.length >= MAX_ENTRIES) return;
+        const rawTitle = typeof node.title === 'string' ? normalizeExtractedText(node.title).replace(/\n+/g, ' ').trim() : '';
+        if (rawTitle.length >= 3 && node.dest) {
+          const pageNumber = await resolveOutlinePageNumber(pdfDoc, node.dest);
+          if (
+            pageNumber !== null &&
+            pageNumber >= startPage &&
+            pageNumber <= endPage
+          ) {
+            const key = `${pageNumber}|${rawTitle.toLowerCase()}`;
+            if (!seen.has(key)) {
+              seen.add(key);
+              results.push({ title: rawTitle.slice(0, 160), pageNumber });
+            }
+          }
+        }
+        if (Array.isArray(node.items) && node.items.length > 0) {
+          await walk(node.items);
+        }
+      }
+    };
+
+    await walk(outline);
+    return results.sort((a, b) => a.pageNumber - b.pageNumber);
+  } catch {
+    return [];
+  }
 }
 
 function countMeaningfulChars(text: string): number {
@@ -434,8 +541,13 @@ export async function extractTextFromPdfFile(
     for (let pageNumber = start; pageNumber <= end; pageNumber += 1) {
       const page = await pdfDoc.getPage(pageNumber);
       const content = await page.getTextContent();
-      const { text, rawBrokenGlyphCount, rawReplacementGlyphCount, multiColumnDetected } =
-        reconstructPageText(content.items);
+      const {
+        text,
+        rawBrokenGlyphCount,
+        rawReplacementGlyphCount,
+        multiColumnDetected,
+        headingCandidates,
+      } = reconstructPageText(content.items);
       const meaningfulChars = countMeaningfulChars(text);
       meaningfulCharsTotal += meaningfulChars;
 
@@ -448,6 +560,7 @@ export async function extractTextFromPdfFile(
           rawBrokenGlyphCount,
           rawReplacementGlyphCount,
           multiColumnDetected,
+          headingCandidates,
         });
         totalWords += countWords(text);
       }
@@ -455,6 +568,7 @@ export async function extractTextFromPdfFile(
       options?.onProgress?.(pageNumber - start + 1, pagesToRead);
     }
 
+    const outlineEntries = await extractOutlineEntries(pdfDoc, start, end);
     await loadingTask.destroy();
 
     const inspectedCount = end - start + 1;
@@ -476,6 +590,7 @@ export async function extractTextFromPdfFile(
       extractedPages,
       totalWords,
       emptyPageNumbers,
+      outlineEntries,
     };
   } catch {
     return {

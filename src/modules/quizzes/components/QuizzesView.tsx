@@ -13,10 +13,12 @@ import { recordQuizCompletion } from '@/src/modules/progress';
 import {
   getChunksForOwnerAndSubject,
   getSubjectApiLabels,
+  groupChunksByTopic,
   listSubjects,
   resolveSubjectShortTitle,
   resolveSubjectTitle,
   type TextbookChunkRecord,
+  type TopicGroup,
 } from '@/src/modules/textbookBase';
 import {
   DEMO_QUIZ_ATTEMPTS,
@@ -99,6 +101,11 @@ export function QuizzesView({
         ? { cleanChunks: getDemoChunksForSubject(subjectId), excludedCount: 0, textbookTitle: null }
         : getChunksForOwnerAndSubject(parentUid, subjectId, grade),
     [isDemoMode, parentUid, subjectId, grade],
+  );
+
+  const topicGroups = useMemo(
+    () => groupChunksByTopic(baseInfo.cleanChunks, uiLang),
+    [baseInfo.cleanChunks, uiLang],
   );
 
   const [selectedChunkIds, setSelectedChunkIds] = useState<string[]>([]);
@@ -201,6 +208,21 @@ export function QuizzesView({
     });
   };
 
+  const toggleTopicSelection = (group: TopicGroup) => {
+    const groupIds = group.chunks.map((c) => c.id);
+    setSelectedChunkIds((prev) => {
+      const hasAnyFromGroup = groupIds.some((id) => prev.includes(id));
+      const allFromGroupSelected =
+        groupIds.length > 0 && groupIds.every((id) => prev.includes(id));
+      if (allFromGroupSelected || (groupIds.length > 5 && hasAnyFromGroup)) {
+        return prev.filter((id) => !groupIds.includes(id));
+      }
+      const nextWithoutGroup = prev.filter((id) => !groupIds.includes(id));
+      const merged = [...nextWithoutGroup, ...groupIds];
+      return merged.slice(-5);
+    });
+  };
+
   const handleGenerateQuiz = async () => {
     if (isDemoMode) return;
     const chosenChunks = baseInfo.cleanChunks.filter((chunk) =>
@@ -215,8 +237,20 @@ export function QuizzesView({
     setAnswers({});
 
     try {
+      const matchingGroups = topicGroups.filter((group) =>
+        group.chunks.some((c) => selectedChunkIds.includes(c.id)),
+      );
+      let resolvedTopicTitle = initialTopicTitle || '';
+      if (!resolvedTopicTitle && matchingGroups.length === 1) {
+        const onlyGroup = matchingGroups[0];
+        const selectedParts = onlyGroup.parts.filter((p) => selectedChunkIds.includes(p.id));
+        resolvedTopicTitle =
+          selectedParts.length === 1 && onlyGroup.parts.length > 1
+            ? `${onlyGroup.title} — ${selectedParts[0].partLabel}`
+            : onlyGroup.title;
+      }
       const topicTitle =
-        initialTopicTitle ||
+        resolvedTopicTitle ||
         chosenChunks[0].topic ||
         chosenChunks[0].chapter ||
         subjectTitle;
@@ -676,29 +710,74 @@ export function QuizzesView({
               </p>
             </div>
 
-            <div className="max-h-[320px] divide-y divide-[#E2E6EC] overflow-y-auto rounded-xl border border-[#E2E6EC]">
-              {baseInfo.cleanChunks.map((chunk) => {
-                const checked = selectedChunkIds.includes(chunk.id);
+            <div className="max-h-[380px] divide-y divide-[#E2E6EC] overflow-y-auto rounded-xl border border-[#E2E6EC]">
+              {topicGroups.map((group) => {
+                const groupIds = group.chunks.map((c) => c.id);
+                const selectedInGroup = groupIds.filter((id) => selectedChunkIds.includes(id)).length;
+                const allSelected = selectedInGroup === groupIds.length && groupIds.length > 0;
+                const partiallySelected = selectedInGroup > 0 && !allSelected;
+
                 return (
-                  <label
-                    key={chunk.id}
-                    className={`flex cursor-pointer items-start gap-3 px-4 py-3 text-sm transition-colors ${
-                      checked ? 'bg-[#E9F0F4]/60' : 'hover:bg-[#F6F7F9]'
+                  <div
+                    key={group.key}
+                    className={`px-4 py-3.5 transition-colors ${
+                      selectedInGroup > 0 ? 'bg-[#E9F0F4]/50' : 'hover:bg-[#F6F7F9]'
                     }`}
                   >
-                    <input
-                      type="checkbox"
-                      checked={checked}
-                      onChange={() => toggleChunkSelection(chunk.id)}
-                      className="mt-1 h-4 w-4 accent-[#1E4E68]"
-                    />
-                    <div className="min-w-0 flex-1">
-                      <p className="text-xs font-medium text-[#141923] tabular-nums">
-                        {chunk.topic || chunk.chapter || 'Fragment'} · p. {chunk.page}
-                      </p>
-                      <p className="mt-0.5 line-clamp-2 text-xs text-[#6E7C8E]">{chunk.text}</p>
-                    </div>
-                  </label>
+                    <label className="flex cursor-pointer items-start gap-3">
+                      <input
+                        type="checkbox"
+                        checked={allSelected}
+                        ref={(el) => {
+                          if (el) el.indeterminate = partiallySelected;
+                        }}
+                        onChange={() => toggleTopicSelection(group)}
+                        className="mt-1 h-4 w-4 shrink-0 accent-[#1E4E68]"
+                      />
+                      <div className="min-w-0 flex-1 space-y-0.5">
+                        <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+                          <span className="text-sm font-semibold text-[#141923]">
+                            {group.title}
+                          </span>
+                          {!group.isFallbackTitle && (
+                            <span className="text-xs font-medium text-[#526071] tabular-nums">
+                              ({group.pageRangeLabel})
+                            </span>
+                          )}
+                        </div>
+                        <p className="text-xs text-[#6E7C8E] tabular-nums">
+                          {group.chapter ? `${group.chapter} · ` : ''}
+                          {group.parts.length > 1
+                            ? uiLang === 'ru'
+                              ? `${group.parts.length} ${group.parts.length <= 4 ? 'части' : 'частей'}`
+                              : `${group.parts.length} părți`
+                            : `${group.totalWords} ${uiLang === 'ru' ? 'слов' : 'cuv.'}`}
+                        </p>
+                      </div>
+                    </label>
+
+                    {group.parts.length > 1 && (
+                      <div className="mt-2.5 flex flex-wrap gap-1.5 pl-7">
+                        {group.parts.map((part) => {
+                          const partChecked = selectedChunkIds.includes(part.id);
+                          return (
+                            <button
+                              key={part.id}
+                              type="button"
+                              onClick={() => toggleChunkSelection(part.id)}
+                              className={`inline-flex min-h-[30px] items-center rounded-lg border px-2.5 text-xs font-medium tabular-nums transition-colors ${
+                                partChecked
+                                  ? 'border-[#1E4E68] bg-[#1E4E68] text-white'
+                                  : 'border-[#CBD2DC] bg-white text-[#526071] hover:border-[#1E4E68] hover:text-[#141923]'
+                              }`}
+                            >
+                              {part.partLabel} ({part.pageRangeLabel})
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
                 );
               })}
             </div>

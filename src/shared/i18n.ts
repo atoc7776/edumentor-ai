@@ -418,7 +418,7 @@ export const UI_TEXT = {
       backToLessons: 'Назад к урокам',
       questionsOf: '{count} из {total} вопр.',
       questionsSimple: '{count} вопр.',
-      chooseOtherChunks: 'Выбрать другие фрагменты',
+      chooseOtherChunks: 'Выбрать другие темы',
       yourResult: 'Твой результат',
       savedSynced: 'Результат сохранён и синхронизирован.',
       savedLocal: 'Результат сохранён локально.',
@@ -434,7 +434,7 @@ export const UI_TEXT = {
       checkAnswers: 'Проверить ответы',
       createTitle: 'Создать тест из учебника',
       createDesc:
-        'Выбери 1–5 чистых фрагментов ({selected} выбрано) и число вопросов (выбор ответа, верно/неверно и 1–2 открытых вопроса).',
+        'Выбери тему или конкретную часть (выбрано частей: {selected} из 5) и число вопросов.',
       questionsLabel: 'Вопросов:',
       generating: 'Генерируется...',
       generateBtn: 'Создать тест ({count})',
@@ -629,7 +629,7 @@ export const UI_TEXT = {
       chunksCount: '{count} фрагментов',
       uploadPdf: 'Загрузить PDF',
       tabImport: 'Импорт PDF / текста',
-      tabChunks: 'Фрагменты и поиск ({count})',
+      tabChunks: 'Темы и поиск ({count})',
       tabMetadata: 'Метаданные',
     },
     textbookMeta: {
@@ -854,7 +854,7 @@ export const UI_TEXT = {
       backToLessons: 'Înapoi la lecții',
       questionsOf: '{count} din {total} întrebări',
       questionsSimple: '{count} întrebări',
-      chooseOtherChunks: 'Alege alte fragmente',
+      chooseOtherChunks: 'Alege alte teme',
       yourResult: 'Rezultatul tău',
       savedSynced: 'Rezultatul a fost salvat și sincronizat.',
       savedLocal: 'Rezultatul a fost salvat local.',
@@ -870,7 +870,7 @@ export const UI_TEXT = {
       checkAnswers: 'Verifică răspunsurile',
       createTitle: 'Creează un test din manual',
       createDesc:
-        'Alege 1–5 fragmente curate ({selected} selectate) și numărul de întrebări (alegere multiplă, adevărat/fals și 1–2 răspunsuri scurte).',
+        'Alege tema sau partea dorită (părți selectate: {selected} din 5) și numărul de întrebări.',
       questionsLabel: 'Întrebări:',
       generating: 'Se generează...',
       generateBtn: 'Generează test ({count})',
@@ -1065,7 +1065,7 @@ export const UI_TEXT = {
       chunksCount: '{count} fragmente',
       uploadPdf: 'Încarcă PDF',
       tabImport: 'Import PDF / text',
-      tabChunks: 'Fragmente și căutare ({count})',
+      tabChunks: 'Teme și căutare ({count})',
       tabMetadata: 'Metadate',
     },
     textbookMeta: {

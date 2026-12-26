@@ -96,10 +96,22 @@ export interface ChunkDraft {
   /** Сохраняется в Firestore как needsReview: boolean. */
   needsReview?: boolean;
   /** Служебные поля предпросмотра (не записываются в Firestore). */
+  pageEnd?: number;
   brokenGlyphCount?: number;
   sourceBrokenGlyphCount?: number;
   multiColumnDetected?: boolean;
   reviewReasons?: string[];
+}
+
+export interface PdfOutlineEntry {
+  title: string;
+  pageNumber: number;
+}
+
+export interface PdfHeadingCandidate {
+  text: string;
+  isLargeFont: boolean;
+  isTopRegion: boolean;
 }
 
 export interface ExtractedPdfPage {
@@ -111,6 +123,8 @@ export interface ExtractedPdfPage {
   rawReplacementGlyphCount?: number;
   /** Обнаружена многоколоночная вёрстка на странице. */
   multiColumnDetected?: boolean;
+  /** Локально найденные кандидаты в заголовки на странице (только для этапа импорта). */
+  headingCandidates?: PdfHeadingCandidate[];
 }
 
 export type PdfExtractionResult =
@@ -120,6 +134,8 @@ export type PdfExtractionResult =
       extractedPages: ExtractedPdfPage[];
       totalWords: number;
       emptyPageNumbers: number[];
+      /** Заголовки/закладки из оглавления самого PDF (если есть). */
+      outlineEntries?: PdfOutlineEntry[];
     }
   | {
       status: 'no_text_layer';

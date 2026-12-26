@@ -383,7 +383,7 @@ export async function updateTextbookChunk(
 export async function updateTextbookChunksBatch(
   updates: Array<{
     chunk: TextbookChunkRecord;
-    patch: { chapter?: string; topic?: string; page?: number; text: string; needsReview: boolean };
+    patch: { chapter?: string; topic?: string; page?: number; text?: string; needsReview?: boolean };
   }>,
   options: { parentUid: string | null; syncCloud: boolean },
 ): Promise<{ updatedRecords: TextbookChunkRecord[]; synced: boolean }> {
@@ -393,7 +393,7 @@ export async function updateTextbookChunksBatch(
   const updatedById = new Map<string, TextbookChunkRecord>();
 
   for (const { chunk, patch } of updates) {
-    const safeText = patch.text.trim().slice(0, BLUEPRINT_LIMITS.chunkTextMax);
+    const safeText = (patch.text ?? chunk.text).trim().slice(0, BLUEPRINT_LIMITS.chunkTextMax);
     if (!safeText) continue;
     const wordCount = Math.max(1, Math.min(countWords(safeText), 2500));
     const record: TextbookChunkRecord = {
@@ -403,7 +403,7 @@ export async function updateTextbookChunksBatch(
       page: clampPage(patch.page ?? chunk.page),
       text: safeText,
       wordCount,
-      needsReview: Boolean(patch.needsReview),
+      needsReview: typeof patch.needsReview === 'boolean' ? patch.needsReview : Boolean(chunk.needsReview),
       updatedAt: nowIso,
     };
     updatedById.set(record.id, record);
