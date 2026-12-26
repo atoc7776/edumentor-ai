@@ -30,6 +30,14 @@ export async function saveParentPin(pin: string): Promise<PinHashRecord> {
   return record;
 }
 
+export function setParentPinRecord(record: PinHashRecord | null): void {
+  if (record) {
+    writeStorage(STORAGE_KEYS.parentPin, record);
+  } else {
+    removeStorage(STORAGE_KEYS.parentPin);
+  }
+}
+
 export function clearParentPin(): void {
   removeStorage(STORAGE_KEYS.parentPin);
 }

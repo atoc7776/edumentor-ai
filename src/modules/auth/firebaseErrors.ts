@@ -78,6 +78,15 @@ export function mapFirebaseAuthError(error: unknown, lang: UiLanguage = 'ru'): s
         return 'Autentificarea cu Email/Password nu este activată în Firebase Console.';
       case 'auth/network-request-failed':
         return 'Eroare de rețea. Verifică conexiunea la internet.';
+      case 'auth/user-mismatch':
+        return 'Contul selectat nu coincide cu contul de părinte conectat acum.';
+      case 'auth/popup-closed-by-user':
+      case 'auth/cancelled-popup-request':
+        return 'Fereastra Google a fost închisă înainte de confirmare.';
+      case 'auth/popup-blocked':
+        return 'Browserul a blocat fereastra pop-up. Permite ferestrele pop-up pentru acest site.';
+      case 'auth/account-exists-with-different-credential':
+        return 'Acest cont folosește o altă metodă de autentificare.';
       default:
         return 'Nu s-a putut finaliza autentificarea. Verifică configurarea Firebase.';
     }
@@ -100,6 +109,15 @@ export function mapFirebaseAuthError(error: unknown, lang: UiLanguage = 'ru'): s
       return 'Вход по Email/Password не включён в Firebase Console.';
     case 'auth/network-request-failed':
       return 'Ошибка сети. Проверьте подключение к интернету.';
+    case 'auth/user-mismatch':
+      return 'Выбранный аккаунт не совпадает с текущим аккаунтом родителя.';
+    case 'auth/popup-closed-by-user':
+    case 'auth/cancelled-popup-request':
+      return 'Окно Google было закрыто до завершения подтверждения.';
+    case 'auth/popup-blocked':
+      return 'Браузер заблокировал всплывающее окно. Разрешите всплывающие окна для этого сайта.';
+    case 'auth/account-exists-with-different-credential':
+      return 'Для этого аккаунта используется другой способ входа.';
     default:
       return 'Не удалось выполнить операцию авторизации. Проверьте настройки Firebase.';
   }

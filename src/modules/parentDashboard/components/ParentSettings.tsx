@@ -23,6 +23,7 @@ import {
   refreshParentAuthUser,
   resendParentVerificationEmail,
   saveParentPin,
+  saveParentPinToCloud,
   type ParentAuthUser,
 } from '@/src/modules/auth';
 import {
@@ -79,8 +80,8 @@ interface ParentSettingsProps {
 }
 
 type PinDialogState =
-  | { kind: 'parent_setup' }
-  | { kind: 'student_setup'; profileId: string; profileName: string }
+  | { kind: 'parent_setup'; hasExistingPin: boolean }
+  | { kind: 'student_setup'; profileId: string; profileName: string; hasExistingPin: boolean }
   | null;
 
 export function ParentSettings({
@@ -434,18 +435,64 @@ export function ParentSettings({
     }
   };
 
+  const handleClearParentPin = async () => {
+    if (mutationsLocked) return;
+    clearParentPin();
+    onParentPinChanged();
+
+    if (canWriteCloud && parentUser) {
+      try {
+        await saveParentPinToCloud(parentUser, null, testMode);
+        setFeedback(
+          uiLang === 'ru'
+            ? 'PIN-код родителя отключён (локально и в Firestore).'
+            : 'Codul PIN al părintelui a fost dezactivat (local și în Firestore).',
+        );
+      } catch {
+        setFeedback(
+          uiLang === 'ru'
+            ? 'PIN-код родителя отключён локально (не удалось обновить Firestore).'
+            : 'Codul PIN al părintelui a fost dezactivat local (eroare Firestore).',
+        );
+      }
+    } else {
+      setFeedback(
+        uiLang === 'ru'
+          ? 'PIN-код родителя отключён локально.'
+          : 'Codul PIN al părintelui a fost dezactivat local.',
+      );
+    }
+  };
+
   const handlePinSubmit = async (pin: string) => {
     if (mutationsLocked || !pinDialog) return;
     setPinError(null);
     try {
       if (pinDialog.kind === 'parent_setup') {
-        await saveParentPin(pin);
+        const record = await saveParentPin(pin);
         onParentPinChanged();
-        setFeedback(
-          uiLang === 'ru'
-            ? 'Локальный PIN родителя сохранён (SHA-256).'
-            : 'PIN-ul local al părintelui a fost salvat (SHA-256).',
-        );
+        if (canWriteCloud && parentUser) {
+          try {
+            await saveParentPinToCloud(parentUser, record, testMode);
+            setFeedback(
+              uiLang === 'ru'
+                ? 'PIN-код родителя сохранён (SHA-256, локально и в Firestore).'
+                : 'PIN-ul părintelui a fost salvat (SHA-256, local și în Firestore).',
+            );
+          } catch {
+            setFeedback(
+              uiLang === 'ru'
+                ? 'PIN-код родителя сохранён локально (не удалось сохранить в Firestore).'
+                : 'PIN-ul părintelui a fost salvat local (eroare Firestore).',
+            );
+          }
+        } else {
+          setFeedback(
+            uiLang === 'ru'
+              ? 'PIN-код родителя сохранён локально (SHA-256).'
+              : 'PIN-ul părintelui a fost salvat local (SHA-256).',
+          );
+        }
       } else {
         const updated = await setStudentProfilePin(pinDialog.profileId, pin);
         onProfilesChanged(updated);
@@ -456,8 +503,8 @@ export function ParentSettings({
             await updateCloudStudentPinHash(parentUser.uid, saved.id, saved.pinHash);
             setFeedback(
               uiLang === 'ru'
-                ? `PIN для профиля «${pinDialog.profileName}» сохранён (SHA-256, локально и в Firestore).`
-                : `PIN-ul pentru „${pinDialog.profileName}” a fost salvat (SHA-256, local și Firestore).`,
+                ? `Новый PIN для «${pinDialog.profileName}» сохранён (SHA-256, локально и в Firestore).`
+                : `Noul PIN pentru „${pinDialog.profileName}” a fost salvat (SHA-256, local și Firestore).`,
             );
           } catch {
             setFeedback(
@@ -469,8 +516,8 @@ export function ParentSettings({
         } else {
           setFeedback(
             uiLang === 'ru'
-              ? `PIN для профиля «${pinDialog.profileName}» сохранён.`
-              : `PIN-ul pentru „${pinDialog.profileName}” a fost salvat.`,
+              ? `Новый PIN для «${pinDialog.profileName}» сохранён.`
+              : `Noul PIN pentru „${pinDialog.profileName}” a fost salvat.`,
           );
         }
       }
@@ -798,22 +845,13 @@ export function ParentSettings({
                               kind: 'student_setup',
                               profileId: profile.id,
                               profileName: profile.displayName,
+                              hasExistingPin: Boolean(profile.pinHash),
                             });
                           }}
                           className="min-h-[40px] rounded-lg border border-[#E2E6EC] bg-white px-3 text-xs font-medium text-[#141923] hover:bg-[#F6F7F9] disabled:cursor-not-allowed disabled:opacity-50 whitespace-nowrap shrink-0"
                         >
                           {profile.pinHash ? t.changePin : t.setPin}
                         </button>
-                        {profile.pinHash && (
-                          <button
-                            type="button"
-                            disabled={mutationsLocked}
-                            onClick={() => void handleClearStudentPin(profile)}
-                            className="min-h-[40px] rounded-lg border border-[#E2E6EC] bg-white px-3 text-xs font-medium text-[#526071] hover:bg-[#F6F7F9] disabled:cursor-not-allowed disabled:opacity-50 whitespace-nowrap shrink-0"
-                          >
-                            {t.removePin}
-                          </button>
-                        )}
                         <button
                           type="button"
                           disabled={mutationsLocked}
@@ -993,7 +1031,7 @@ export function ParentSettings({
               disabled={mutationsLocked}
               onClick={() => {
                 setPinError(null);
-                setPinDialog({ kind: 'parent_setup' });
+                setPinDialog({ kind: 'parent_setup', hasExistingPin: parentHasPin });
               }}
               className="inline-flex min-h-[44px] items-center justify-center rounded-xl bg-[#1E4E68] px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-[#173E53] disabled:cursor-not-allowed disabled:opacity-45 whitespace-nowrap shrink-0"
             >
@@ -1003,15 +1041,7 @@ export function ParentSettings({
               <button
                 type="button"
                 disabled={mutationsLocked}
-                onClick={() => {
-                  clearParentPin();
-                  onParentPinChanged();
-                  setFeedback(
-                    uiLang === 'ru'
-                      ? 'Локальный PIN родителя удалён.'
-                      : 'Codul PIN local al părintelui a fost șters.',
-                  );
-                }}
+                onClick={() => void handleClearParentPin()}
                 className="inline-flex min-h-[44px] items-center justify-center rounded-xl border border-[#E2E6EC] bg-white px-4 py-2 text-sm font-medium text-[#526071] hover:bg-[#F6F7F9] disabled:cursor-not-allowed disabled:opacity-45 whitespace-nowrap shrink-0"
               >
                 {t.parentPinDisable}
@@ -1140,7 +1170,9 @@ export function ParentSettings({
             ? pText.setupParentTitle
             : interpolate(pText.setupStudentTitle, { name: pinDialog?.profileName ?? '' })
         }
-        description={pText.setupDesc}
+        description={
+          pinDialog?.hasExistingPin ? pText.resetChildPinDesc : pText.setupDesc
+        }
         confirmLabel={pText.setupConfirm}
         cancelLabel={c.cancel}
         mismatchError={pText.mismatch}
@@ -1151,6 +1183,25 @@ export function ParentSettings({
           setPinError(null);
         }}
         onSubmit={handlePinSubmit}
+        dangerActionLabel={
+          pinDialog?.hasExistingPin ? pText.disablePinAction : undefined
+        }
+        onDangerAction={
+          pinDialog?.hasExistingPin
+            ? async () => {
+                if (pinDialog.kind === 'parent_setup') {
+                  await handleClearParentPin();
+                } else {
+                  const target = profiles.find((item) => item.id === pinDialog.profileId);
+                  if (target) {
+                    await handleClearStudentPin(target);
+                  }
+                }
+                setPinDialog(null);
+                setPinError(null);
+              }
+            : undefined
+        }
       />
     </div>
   );

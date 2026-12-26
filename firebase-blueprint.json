@@ -34,7 +34,7 @@
     },
     "ParentSettingsDoc": {
       "title": "ParentSettingsDoc",
-      "description": "Compact parent preferences document storing hidden verification mode state.",
+      "description": "Compact parent preferences document storing hidden verification mode state and optional salted SHA-256 parent PIN hash fields — never plaintext PIN.",
       "type": "object",
       "properties": {
         "ownerUid": {
@@ -45,6 +45,26 @@
         },
         "testMode": {
           "type": "boolean"
+        },
+        "pinAlgorithm": {
+          "type": "string",
+          "enum": ["SHA-256"]
+        },
+        "pinSaltHex": {
+          "type": "string",
+          "minLength": 32,
+          "maxLength": 64,
+          "pattern": "^[a-f0-9]+$"
+        },
+        "pinHashHex": {
+          "type": "string",
+          "minLength": 64,
+          "maxLength": 64,
+          "pattern": "^[a-f0-9]+$"
+        },
+        "pinUpdatedAt": {
+          "type": "string",
+          "format": "date-time"
         },
         "updatedAt": {
           "type": "string",

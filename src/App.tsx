@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { ErrorBoundary } from '@/src/components/ErrorBoundary';
+import { ForgotParentPinModal } from '@/src/components/ForgotParentPinModal';
 import { PinModal } from '@/src/components/PinModal';
 import { ParentShell } from '@/src/layouts/ParentShell';
 import { StudentShell } from '@/src/layouts/StudentShell';
@@ -9,8 +10,9 @@ import {
   getTestMode,
   hasParentPin,
   isFirebaseConfigured,
-  loadParentTestModeFromCloud,
+  loadParentSettingsFromCloud,
   saveParentTestModeToCloud,
+  setParentPinRecord,
   setTestMode as persistTestMode,
   signOutParent,
   subscribeParentAuth,
@@ -99,6 +101,8 @@ export default function App() {
   const [testMode, setTestModeState] = useState<boolean>(() => getTestMode());
   const [pinPrompt, setPinPrompt] = useState<PinPromptState>(null);
   const [pinError, setPinError] = useState<string | null>(null);
+  const [forgotParentPinOpen, setForgotParentPinOpen] = useState(false);
+  const [pinResetNotice, setPinResetNotice] = useState<string | null>(null);
   const [parentPinVersion, setParentPinVersion] = useState(0);
   const [parentUser, setParentUser] = useState<ParentAuthUser | null>(null);
   const [authReady, setAuthReady] = useState(false);
@@ -182,10 +186,14 @@ export default function App() {
       return saved[0]?.id ?? null;
     });
 
-    const cloudTestMode = await loadParentTestModeFromCloud(user);
-    if (cloudTestMode !== null) {
-      persistTestMode(cloudTestMode);
-      setTestModeState(cloudTestMode);
+    const cloudSettings = await loadParentSettingsFromCloud(user);
+    if (cloudSettings.testMode !== null) {
+      persistTestMode(cloudSettings.testMode);
+      setTestModeState(cloudSettings.testMode);
+    }
+    if (cloudSettings.hasPinFields && cloudSettings.pinHash) {
+      setParentPinRecord(cloudSettings.pinHash);
+      setParentPinVersion((v) => v + 1);
     }
 
     const [cloudTextbooks, cloudChunks] = await Promise.all([
@@ -683,7 +691,63 @@ export default function App() {
           setPinError(null);
         }}
         onSubmit={handlePinSubmit}
+        secondaryActionLabel={
+          pinPrompt?.kind === 'parent' && parentUser && isFirebaseConfigured
+            ? pText.forgotPin
+            : undefined
+        }
+        onSecondaryAction={
+          pinPrompt?.kind === 'parent' && parentUser && isFirebaseConfigured
+            ? () => {
+                setPinPrompt(null);
+                setPinError(null);
+                setForgotParentPinOpen(true);
+              }
+            : undefined
+        }
       />
+
+      <ForgotParentPinModal
+        open={forgotParentPinOpen}
+        parentUser={parentUser}
+        canSyncCloud={canSyncCloud}
+        testMode={testMode}
+        uiLang={uiLang}
+        onCancel={() => setForgotParentPinOpen(false)}
+        onResetComplete={({ mode, cloudSynced }) => {
+          setForgotParentPinOpen(false);
+          setParentPinVersion((v) => v + 1);
+          setParentSection('overview');
+          setRole('parent');
+          const msg =
+            mode === 'disabled'
+              ? uiLang === 'ru'
+                ? cloudSynced
+                  ? 'PIN-код родителя отключён локально и в Firestore.'
+                  : 'PIN-код родителя отключён локально.'
+                : cloudSynced
+                  ? 'Codul PIN al părintelui a fost dezactivat local și în Firestore.'
+                  : 'Codul PIN al părintelui a fost dezactivat local.'
+              : uiLang === 'ru'
+                ? cloudSynced
+                  ? 'Новый PIN-код родителя сохранён локально и в Firestore.'
+                  : 'Новый PIN-код родителя сохранён локально.'
+                : cloudSynced
+                  ? 'Noul cod PIN al părintelui a fost salvat local și în Firestore.'
+                  : 'Noul cod PIN al părintelui a fost salvat local.';
+          setPinResetNotice(msg);
+          window.setTimeout(() => setPinResetNotice(null), 6000);
+        }}
+      />
+
+      {pinResetNotice && (
+        <div
+          role="status"
+          className="fixed bottom-4 left-1/2 z-50 w-[min(92vw,32rem)] -translate-x-1/2 rounded-xl border border-[#1E4E68]/20 bg-[#1E4E68] px-4 py-3 text-center text-sm font-medium text-white shadow-lg"
+        >
+          {pinResetNotice}
+        </div>
+      )}
     </ErrorBoundary>
   );
 }

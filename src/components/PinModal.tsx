@@ -14,6 +14,10 @@ interface PinModalProps {
   errorMessage?: string | null;
   onCancel: () => void;
   onSubmit: (pin: string) => Promise<void> | void;
+  secondaryActionLabel?: string;
+  onSecondaryAction?: () => void;
+  dangerActionLabel?: string;
+  onDangerAction?: () => Promise<void> | void;
 }
 
 const KEYPAD = ['1', '2', '3', '4', '5', '6', '7', '8', '9'];
@@ -30,6 +34,10 @@ export function PinModal({
   errorMessage,
   onCancel,
   onSubmit,
+  secondaryActionLabel,
+  onSecondaryAction,
+  dangerActionLabel,
+  onDangerAction,
 }: PinModalProps) {
   const [step, setStep] = useState<'enter' | 'confirm'>('enter');
   const [pin, setPin] = useState('');
@@ -186,6 +194,34 @@ export function PinModal({
               <Delete className="h-5 w-5" aria-hidden="true" />
             </button>
           </div>
+
+          {(secondaryActionLabel && onSecondaryAction) || (dangerActionLabel && onDangerAction) ? (
+            <div className="mt-4 flex flex-col items-center gap-2 border-t border-[#F0F2F5] pt-3.5">
+              {secondaryActionLabel && onSecondaryAction && (
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={onSecondaryAction}
+                  className="min-h-[38px] rounded-lg px-3 text-sm font-medium text-[#1E4E68] transition-colors hover:bg-[#E9F0F4] disabled:opacity-50"
+                >
+                  {secondaryActionLabel}
+                </button>
+              )}
+              {dangerActionLabel && onDangerAction && (
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => {
+                    setBusy(true);
+                    Promise.resolve(onDangerAction()).finally(() => setBusy(false));
+                  }}
+                  className="min-h-[38px] rounded-lg px-3 text-xs font-medium text-[#9F2B2B] transition-colors hover:bg-[#FDF2F2] disabled:opacity-50"
+                >
+                  {dangerActionLabel}
+                </button>
+              )}
+            </div>
+          ) : null}
         </div>
       </div>
     </div>,

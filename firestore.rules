@@ -75,11 +75,20 @@ service cloud.firestore {
 
     function isValidParentSettings(data, parentUid) {
       return data.keys().hasAll(['ownerUid', 'testMode', 'updatedAt'])
-        && data.keys().hasOnly(['ownerUid', 'testMode', 'updatedAt'])
+        && data.keys().hasOnly([
+          'ownerUid',
+          'testMode',
+          'pinAlgorithm',
+          'pinSaltHex',
+          'pinHashHex',
+          'pinUpdatedAt',
+          'updatedAt'
+        ])
         && isValidId(data.ownerUid)
         && data.ownerUid == parentUid
         && data.ownerUid == request.auth.uid
         && data.testMode is bool
+        && hasValidOptionalPinFields(data)
         && data.updatedAt is timestamp;
     }
 
@@ -433,7 +442,24 @@ service cloud.firestore {
           && isValidParentSettings(incoming(), parentUid)
           && incoming().ownerUid == existing().ownerUid
           && incoming().updatedAt == request.time
-          && incoming().diff(existing()).affectedKeys().hasOnly(['testMode', 'updatedAt']);
+          && (
+            incoming().diff(existing()).affectedKeys().hasOnly(['testMode', 'updatedAt'])
+            || incoming().diff(existing()).affectedKeys().hasOnly([
+              'pinAlgorithm',
+              'pinSaltHex',
+              'pinHashHex',
+              'pinUpdatedAt',
+              'updatedAt'
+            ])
+            || incoming().diff(existing()).affectedKeys().hasOnly([
+              'testMode',
+              'pinAlgorithm',
+              'pinSaltHex',
+              'pinHashHex',
+              'pinUpdatedAt',
+              'updatedAt'
+            ])
+          );
 
         allow delete: if isVerifiedOwner(parentUid) && isValidId(parentUid) && isValidId(settingId);
       }
