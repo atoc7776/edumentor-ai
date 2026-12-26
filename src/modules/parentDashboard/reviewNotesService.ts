@@ -14,7 +14,7 @@ export interface ParentReviewNote {
 }
 
 function getReviewSubjectLabelRu(subject: ReviewNoteSubject, parentUid: string | null): string {
-  if (subject === 'general') return 'Общее';
+  if (subject === 'general') return 'Все предметы';
   return resolveSubjectTitle(subject, 'ru', parentUid);
 }
 
@@ -82,7 +82,7 @@ export function buildParentReviewReportText(params: {
   const lines: string[] = [];
   const today = new Date().toISOString().slice(0, 10);
 
-  lines.push(`EduMentor AI — отчёт проверки (${today})`);
+  lines.push(`EduMentor AI — сводка для репетитора (${today})`);
   lines.push(`Ученик: ${studentName}`);
   lines.push(
     `Сводка: занятий ${snapshot.overall.sessionsCount}, время ${snapshot.overall.totalMinutes} мин, тестов ${snapshot.overall.quizAttemptsCount}, средняя точность ${

@@ -75,7 +75,7 @@ export function mapFirebaseAuthError(error: unknown, lang: UiLanguage = 'ru'): s
       case 'auth/too-many-requests':
         return 'Prea multe încercări. Încearcă din nou mai târziu.';
       case 'auth/operation-not-allowed':
-        return 'Autentificarea cu Email/Password nu este activată în Firebase Console.';
+        return 'Autentificarea cu email și parolă nu este disponibilă momentan.';
       case 'auth/network-request-failed':
         return 'Eroare de rețea. Verifică conexiunea la internet.';
       case 'auth/user-mismatch':
@@ -88,7 +88,7 @@ export function mapFirebaseAuthError(error: unknown, lang: UiLanguage = 'ru'): s
       case 'auth/account-exists-with-different-credential':
         return 'Acest cont folosește o altă metodă de autentificare.';
       default:
-        return 'Nu s-a putut finaliza autentificarea. Verifică configurarea Firebase.';
+        return 'Nu s-a putut finaliza autentificarea. Încearcă din nou.';
     }
   }
 
@@ -106,7 +106,7 @@ export function mapFirebaseAuthError(error: unknown, lang: UiLanguage = 'ru'): s
     case 'auth/too-many-requests':
       return 'Слишком много попыток. Повторите позже.';
     case 'auth/operation-not-allowed':
-      return 'Вход по Email/Password не включён в Firebase Console.';
+      return 'Вход по электронной почте и паролю сейчас недоступен.';
     case 'auth/network-request-failed':
       return 'Ошибка сети. Проверьте подключение к интернету.';
     case 'auth/user-mismatch':
@@ -119,7 +119,7 @@ export function mapFirebaseAuthError(error: unknown, lang: UiLanguage = 'ru'): s
     case 'auth/account-exists-with-different-credential':
       return 'Для этого аккаунта используется другой способ входа.';
     default:
-      return 'Не удалось выполнить операцию авторизации. Проверьте настройки Firebase.';
+      return 'Не удалось выполнить вход. Попробуйте ещё раз.';
   }
 }
 

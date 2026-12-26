@@ -28,48 +28,50 @@ const KEYPAD = ['1', '2', '3', '4', '5', '6', '7', '8', '9'];
 
 const COPY = {
   ru: {
+    eyebrow: 'Подтверждение доступа',
     titleVerify: 'Сброс PIN-кода родителя',
-    descVerify:
-      'Чтобы сбросить забытый PIN, подтвердите, что это ваш аккаунт родителя через Firebase Auth.',
+    descVerify: 'Подтвердите вход в ваш аккаунт, чтобы задать новый PIN-код.',
     accountLabel: 'Текущий аккаунт:',
     passwordLabel: 'Пароль от аккаунта',
     passwordPlaceholder: 'Введите пароль',
     verifyPasswordBtn: 'Подтвердить и сбросить PIN',
     verifyGoogleBtn: 'Подтвердить через Google',
+    googleHint: 'Восстановление и вход выполняются через ваш аккаунт Google.',
     orDivider: 'или',
-    forgotPasswordBtn: 'Забыли пароль? Отправить письмо для сброса',
+    forgotPasswordBtn: 'Забыли пароль?',
     resetEmailSent:
-      'Письмо для сброса пароля отправлено на {email}. После смены пароля войдите снова.',
+      'Мы отправили ссылку для восстановления на вашу почту (проверьте папку Спам).',
     errEmptyPassword: 'Введите пароль от аккаунта родителя.',
-    errNoAccount: 'Аккаунт родителя не найден. Войдите через Firebase Auth.',
+    errNoAccount: 'Аккаунт родителя не найден. Войдите снова.',
     busy: 'Проверяем...',
     cancel: 'Отмена',
     titleNewPin: 'Задайте новый PIN-код',
-    descNewPin: 'Личность подтверждена. Введите 4 цифры для нового PIN-кода родителя.',
+    descNewPin: 'Вход подтверждён. Введите 4 цифры для нового PIN-кода родителя.',
     descConfirmPin: 'Повторите 4 цифры для подтверждения нового PIN-кода.',
     mismatch: 'PIN-коды не совпадают. Попробуйте снова.',
     disableAndEnter: 'Отключить PIN и войти в кабинет',
     saveError: 'Не удалось сохранить новый PIN-код.',
   },
   ro: {
+    eyebrow: 'Confirmarea accesului',
     titleVerify: 'Resetare cod PIN părinte',
-    descVerify:
-      'Pentru a reseta codul PIN uitat, confirmă identitatea prin contul tău Firebase Auth.',
+    descVerify: 'Confirmă autentificarea în contul tău pentru a seta un nou cod PIN.',
     accountLabel: 'Cont curent:',
     passwordLabel: 'Parola contului',
     passwordPlaceholder: 'Introdu parola',
     verifyPasswordBtn: 'Confirmă și resetează PIN',
     verifyGoogleBtn: 'Confirmă cu Google',
+    googleHint: 'Recuperarea și autentificarea se fac prin contul tău Google.',
     orDivider: 'sau',
-    forgotPasswordBtn: 'Ai uitat parola? Trimite link de resetare',
+    forgotPasswordBtn: 'Ai uitat parola?',
     resetEmailSent:
-      'Linkul de resetare a parolei a fost trimis la {email}. După schimbare, autentifică-te din nou.',
+      'Am trimis linkul de recuperare pe adresa ta de email (verifică folderul Spam).',
     errEmptyPassword: 'Introdu parola contului de părinte.',
-    errNoAccount: 'Contul de părinte nu a fost găsit. Autentifică-te prin Firebase Auth.',
+    errNoAccount: 'Contul de părinte nu a fost găsit. Autentifică-te din nou.',
     busy: 'Se verifică...',
     cancel: 'Anulează',
     titleNewPin: 'Setează un nou cod PIN',
-    descNewPin: 'Identitatea a fost confirmată. Introdu 4 cifre pentru noul cod PIN al părintelui.',
+    descNewPin: 'Autentificarea a fost confirmată. Introdu 4 cifre pentru noul cod PIN al părintelui.',
     descConfirmPin: 'Repetă cele 4 cifre pentru confirmarea noului cod PIN.',
     mismatch: 'Codurile PIN nu coincid. Încearcă din nou.',
     disableAndEnter: 'Dezactivează PIN și intră în cabinet',
@@ -255,7 +257,7 @@ export function ForgotParentPinModal({
           <div className="space-y-1">
             <div className="flex items-center gap-1.5 text-xs font-medium text-[#1E4E68]">
               <ShieldCheck className="h-4 w-4 shrink-0" aria-hidden="true" />
-              <span>Firebase Auth</span>
+              <span>{t.eyebrow}</span>
             </div>
             <h2
               id="forgot-pin-modal-title"
@@ -335,14 +337,17 @@ export function ForgotParentPinModal({
               )}
 
               {showGoogleBtn && (
-                <button
-                  type="button"
-                  disabled={busy}
-                  onClick={() => void handleVerifyGoogle()}
-                  className="inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl border border-[#CBD2DC] bg-white px-4 text-sm font-medium text-[#141923] transition-colors hover:bg-[#F6F7F9] disabled:opacity-50"
-                >
-                  <span>{busy ? t.busy : t.verifyGoogleBtn}</span>
-                </button>
+                <div className="space-y-2">
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => void handleVerifyGoogle()}
+                    className="inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl border border-[#CBD2DC] bg-white px-4 text-sm font-medium text-[#141923] transition-colors hover:bg-[#F6F7F9] disabled:opacity-50"
+                  >
+                    <span>{busy ? t.busy : t.verifyGoogleBtn}</span>
+                  </button>
+                  <p className="text-center text-xs text-[#6E7C8E]">{t.googleHint}</p>
+                </div>
               )}
 
               {error && (

@@ -339,10 +339,10 @@ export const UI_TEXT = {
       newStudentGrade: 'Класс',
       signInRequiredTitle: 'Войдите как родитель, чтобы начать',
       signInRequiredDesc:
-        'Создание профилей учеников, загрузка учебников и сохранение прогресса доступны только в аккаунте родителя (Firebase Auth). Чтобы просто посмотреть интерфейс, откройте демо-режим.',
+        'Создание профилей учеников, загрузка учебников и сохранение прогресса доступны только в аккаунте родителя. Чтобы просто посмотреть интерфейс, откройте демо-режим.',
       signInParentBtn: 'Войти / Зарегистрироваться как родитель',
       demoViewBtn: 'Демо-просмотр (только чтение)',
-      demoHint: 'Примеры 6 класса: Istorie и Limba și literatura română, без сохранения данных.',
+      demoHint: 'Примеры 6 класса (только чтение), без сохранения данных.',
     },
     pin: {
       parentTitle: 'Вход для родителя',
@@ -530,24 +530,24 @@ export const UI_TEXT = {
       studentPrefix: 'Ученик:',
     },
     reviewNotes: {
-      title: 'Заметки проверки',
+      title: 'Заметки родителя и выгрузка для репетитора',
       subtitle:
-        'Фиксируйте замечания по румынскому языку и истории, копируйте или выгружайте список проблемных тем и вопросов из тестов.',
+        'Запишите, на что обратить внимание, или скопируйте список слабых тем для репетитора/учителя.',
       copied: 'Скопировано',
       copyBtn: 'Копировать сводку',
-      downloadBtn: 'Скачать .txt',
-      general: 'Общее',
-      placeholder: 'Например: перепроверить диакритики на стр. 24 или добавить фрагмент темы...',
+      downloadBtn: 'Скачать текст (.txt)',
+      general: 'Все предметы',
+      placeholder: 'Например: повторить сложные даты, термины или тему к контрольной...',
       addBtn: 'Добавить',
       savedNotice: 'Заметка сохранена локально.',
       copiedNotice: 'Сводка скопирована в буфер обмена.',
-      copyFailNotice: 'Не удалось скопировать. Используйте кнопку «Скачать .txt».',
+      copyFailNotice: 'Не удалось скопировать. Используйте кнопку «Скачать текст (.txt)».',
       downloadNotice: 'Файл сводки (.txt) скачан.',
-      empty: 'Заметок пока нет. Здесь удобно хранить пометки при проверке ответов и тестов.',
+      empty: 'Заметок пока нет. Здесь удобно хранить пометки для репетитора или учителя.',
       deleteAria: 'Удалить заметку',
     },
     settings: {
-      cloudTitle: 'Firebase Auth и Firestore',
+      cloudTitle: 'Аккаунт родителя и облако',
       envMissing:
         'Переменные окружения VITE_FIREBASE_* не заданы — приложение работает локально через localStorage.',
       missingKeys: 'Отсутствуют:',
@@ -709,7 +709,7 @@ export const UI_TEXT = {
         'Вы просматриваете безопасный пример для 6 класса. Создание учеников, смена класса, загрузка PDF, смена PIN и сохранение прогресса недоступны без входа родителя.',
       pdfBlockedTitle: 'Импорт и редактирование заблокированы в демо-режиме',
       pdfBlockedDesc:
-        'Ниже показаны учебные примеры 6 класса (Istorie и Limba și literatura română). Войдите или зарегистрируйтесь как родитель, чтобы загружать свои PDF и редактировать фрагменты.',
+        'Ниже показаны учебные примеры 6 класса. Войдите или зарегистрируйтесь как родитель, чтобы загружать свои PDF и редактировать фрагменты.',
       notesReadOnly: 'В демо-режиме добавление и удаление заметок отключены.',
     },
     draftImport: {
@@ -778,10 +778,10 @@ export const UI_TEXT = {
       newStudentGrade: 'Clasa',
       signInRequiredTitle: 'Autentifică-te ca părinte pentru a începe',
       signInRequiredDesc:
-        'Crearea profilurilor de elevi, încărcarea manualelor și salvarea progresului sunt disponibile doar în contul părintelui (Firebase Auth). Pentru o previzualizare rapidă, deschide modul demo.',
+        'Crearea profilurilor de elevi, încărcarea manualelor și salvarea progresului sunt disponibile doar în contul părintelui. Pentru o previzualizare rapidă, deschide modul demo.',
       signInParentBtn: 'Autentificare / Înregistrare părinte',
       demoViewBtn: 'Vizualizare demo (doar citire)',
-      demoHint: 'Exemple clasa a VI-a: Istorie și Limba și literatura română, fără salvare de date.',
+      demoHint: 'Exemple clasa a VI-a (doar citire), fără salvare de date.',
     },
     pin: {
       parentTitle: 'Acces părinte',
@@ -969,24 +969,24 @@ export const UI_TEXT = {
       studentPrefix: 'Elev:',
     },
     reviewNotes: {
-      title: 'Note de verificare',
+      title: 'Notele părintelui și export pentru meditator',
       subtitle:
-        'Notează observații pentru limba română și istorie, copiază sau descarcă lista temelor dificile și a întrebărilor greșite.',
+        'Notează la ce să acorzi atenție sau copiază lista temelor dificile pentru meditator/profesor.',
       copied: 'Copiat',
       copyBtn: 'Copiază rezumatul',
-      downloadBtn: 'Descarcă .txt',
-      general: 'General',
-      placeholder: 'Ex.: verifică diacriticele de la pag. 24 sau adaugă fragmente noi...',
+      downloadBtn: 'Descarcă text (.txt)',
+      general: 'Toate materiile',
+      placeholder: 'Ex.: repetă termenii cheie sau o temă înainte de test...',
       addBtn: 'Adaugă',
       savedNotice: 'Nota a fost salvată local.',
       copiedNotice: 'Rezumatul a fost copiat în clipboard.',
-      copyFailNotice: 'Nu s-a putut copia. Folosește butonul „Descarcă .txt”.',
+      copyFailNotice: 'Nu s-a putut copia. Folosește butonul „Descarcă text (.txt)”.',
       downloadNotice: 'Fișierul rezumat (.txt) a fost descărcat.',
-      empty: 'Încă nu există note. Aici poți păstra observațiile tale la verificarea testelor.',
+      empty: 'Încă nu există note. Aici poți păstra observațiile pentru meditator sau profesor.',
       deleteAria: 'Șterge nota',
     },
     settings: {
-      cloudTitle: 'Firebase Auth și Firestore',
+      cloudTitle: 'Contul părintelui și cloud',
       envMissing:
         'Variabilele de mediu VITE_FIREBASE_* nu sunt configurate — aplicația funcționează local în localStorage.',
       missingKeys: 'Lipsesc:',
@@ -1148,7 +1148,7 @@ export const UI_TEXT = {
         'Vizualizezi un exemplu sigur pentru clasa a VI-a. Crearea elevilor, schimbarea clasei, importul PDF, schimbarea PIN și salvarea progresului necesită autentificarea părintelui.',
       pdfBlockedTitle: 'Importul și editarea sunt blocate în modul demo',
       pdfBlockedDesc:
-        'Mai jos sunt afișate exemple pentru clasa a VI-a (Istorie și Limba și literatura română). Autentifică-te sau înregistrează-te ca părinte pentru a încărca propriile PDF-uri.',
+        'Mai jos sunt afișate exemple pentru clasa a VI-a. Autentifică-te sau înregistrează-te ca părinte pentru a încărca propriile PDF-uri.',
       notesReadOnly: 'În modul demo adăugarea și ștergerea notelor sunt dezactivate.',
     },
     draftImport: {

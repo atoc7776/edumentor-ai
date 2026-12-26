@@ -12,6 +12,7 @@ import { isFirebaseConfigured, type ParentAuthUser } from '@/src/modules/auth';
 import {
   detectLegacyLocalDrafts,
   discardLegacyLocalDrafts,
+  getProfileActiveSubjectIds,
   importLegacyDraftsToParent,
   listProfilesForOwner,
   type LegacyLocalDraftSummary,
@@ -462,14 +463,6 @@ export function ParentCabinet({
               </div>
             </div>
           )}
-
-          <ParentReviewNotes
-            parentUid={parentUser?.uid ?? null}
-            studentName={effectiveProfile?.displayName ?? '—'}
-            snapshot={snapshot}
-            uiLang={uiLang}
-            isDemoMode={isDemoMode}
-          />
         </div>
       )}
 
@@ -674,6 +667,11 @@ export function ParentCabinet({
 
             <ParentReviewNotes
               parentUid={parentUser?.uid ?? null}
+              studentId={effectiveProfile?.id ?? null}
+              studentGrade={effectiveProfile?.grade ?? null}
+              activeSubjectIds={
+                effectiveProfile ? getProfileActiveSubjectIds(effectiveProfile) : undefined
+              }
               studentName={effectiveProfile?.displayName ?? '—'}
               snapshot={snapshot}
               uiLang={uiLang}

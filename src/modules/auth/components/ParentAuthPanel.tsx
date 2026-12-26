@@ -29,50 +29,53 @@ type AuthMode = 'signin' | 'signup' | 'reset';
 const COPY = {
   ru: {
     back: 'Назад',
-    eyebrow: 'Кабинет родителя · Email / Password',
-    titleMissing: 'Подключите параметры Firebase',
+    eyebrow: 'Кабинет родителя',
+    titleMissing: 'Подключите параметры проекта',
     titleSignin: 'Вход родителя',
     titleSignup: 'Регистрация родителя',
     titleReset: 'Восстановление пароля',
     descMissing:
-      'Переменные окружения VITE_FIREBASE_* ещё не заданы. Создание профилей и сохранение данных доступны только после подключения Firebase Auth. Пока вы можете открыть безопасный демо-просмотр (только чтение).',
+      'Параметры подключения ещё не заданы. Создание профилей и сохранение данных станут доступны после подключения аккаунта родителя. Пока вы можете открыть безопасный демо-просмотр (только чтение).',
     descAuth:
-      'Учётная запись родителя управляет профилями учеников (до 2, классы 5–12), хешированными PIN-кодами и синхронизацией Firestore.',
+      'Аккаунт родителя управляет профилями учеников (до 2, классы 5–12), PIN-кодами и синхронизацией прогресса.',
     missingTitle: 'Не заданы переменные окружения:',
     missingHint:
-      'Добавьте параметры вашего проекта Firebase в .env.local или в панель переменных окружения, включите вход Email/Password в Firebase Console и примените firestore.rules.',
+      'Добавьте параметры проекта в .env.local или в панель переменных окружения и включите вход по почте в консоли проекта.',
     demoViewBtn: 'Демо-просмотр (только чтение)',
     tabSignin: 'Вход',
     tabSignup: 'Создать аккаунт',
     tabReset: 'Сброс',
-    emailLabel: 'Email',
+    emailLabel: 'Электронная почта',
     passwordLabel: 'Пароль',
     passwordPlaceholder: 'Минимум 6 символов',
-    errEmail: 'Введите email.',
+    forgotPasswordBtn: 'Забыли пароль?',
+    googleHint: 'Восстановление и вход выполняются через ваш аккаунт Google.',
+    errEmail: 'Введите электронную почту.',
     errPassword: 'Пароль должен содержать не менее 6 символов.',
     noticeSignup:
-      'Аккаунт создан. Мы отправили письмо для подтверждения email — подтвердите адрес перед синхронизацией в Firestore.',
-    noticeReset: 'Письмо для сброса пароля отправлено на указанный email.',
+      'Аккаунт создан. Мы отправили письмо для подтверждения почты — подтвердите адрес перед синхронизацией.',
+    noticeReset:
+      'Мы отправили ссылку для восстановления на вашу почту (проверьте папку Спам).',
     busy: 'Подождите...',
     submitSignin: 'Войти в кабинет',
     submitSignup: 'Зарегистрироваться',
-    submitReset: 'Отправить ссылку для сброса',
-    demoHint: 'Примеры 6 класса: Istorie и Limba și literatura română, без сохранения данных.',
+    submitReset: 'Отправить ссылку для восстановления',
+    demoHint: 'Примеры 6 класса (только чтение), без сохранения данных.',
   },
   ro: {
     back: 'Înapoi',
-    eyebrow: 'Cabinetul părintelui · Email / Password',
-    titleMissing: 'Configurează parametrii Firebase',
+    eyebrow: 'Cabinetul părintelui',
+    titleMissing: 'Configurează parametrii proiectului',
     titleSignin: 'Autentificare părinte',
     titleSignup: 'Înregistrare părinte',
-    titleReset: 'Resetare parolă',
+    titleReset: 'Recuperare parolă',
     descMissing:
-      'Variabilele de mediu VITE_FIREBASE_* nu sunt configurate încă. Crearea profilurilor și salvarea datelor necesită conectarea Firebase Auth. Poți explora aplicația în modul demo (doar citire).',
+      'Parametrii de conectare nu sunt configurați încă. Crearea profilurilor și salvarea datelor vor fi disponibile după conectarea contului de părinte. Poți explora aplicația în modul demo (doar citire).',
     descAuth:
-      'Contul părintelui administrează profilurile elevilor (până la 2, clasele V–XII), codurile PIN hash-uite și sincronizarea Firestore.',
+      'Contul părintelui administrează profilurile elevilor (până la 2, clasele V–XII), codurile PIN și sincronizarea progresului.',
     missingTitle: 'Lipsesc variabilele de mediu:',
     missingHint:
-      'Adaugă parametrii proiectului Firebase în .env.local, activează autentificarea Email/Password în Firebase Console și aplică firestore.rules.',
+      'Adaugă parametrii proiectului în .env.local și activează autentificarea prin email în consola proiectului.',
     demoViewBtn: 'Vizualizare demo (doar citire)',
     tabSignin: 'Autentificare',
     tabSignup: 'Cont nou',
@@ -80,16 +83,19 @@ const COPY = {
     emailLabel: 'Email',
     passwordLabel: 'Parolă',
     passwordPlaceholder: 'Minim 6 caractere',
+    forgotPasswordBtn: 'Ai uitat parola?',
+    googleHint: 'Recuperarea și autentificarea se fac prin contul tău Google.',
     errEmail: 'Introdu adresa de email.',
     errPassword: 'Parola trebuie să aibă cel puțin 6 caractere.',
     noticeSignup:
-      'Contul a fost creat. Am trimis un email de confirmare — confirmă adresa înainte de sincronizarea în Firestore.',
-    noticeReset: 'Linkul pentru resetarea parolei a fost trimis pe email.',
+      'Contul a fost creat. Am trimis un email de confirmare — confirmă adresa înainte de sincronizare.',
+    noticeReset:
+      'Am trimis linkul de recuperare pe adresa ta de email (verifică folderul Spam).',
     busy: 'Așteaptă...',
     submitSignin: 'Intră în cabinet',
     submitSignup: 'Înregistrează-te',
-    submitReset: 'Trimite linkul de resetare',
-    demoHint: 'Exemple clasa a VI-a: Istorie și Limba și literatura română, fără salvare.',
+    submitReset: 'Trimite linkul de recuperare',
+    demoHint: 'Exemple clasa a VI-a (doar citire), fără salvare.',
   },
 };
 
@@ -138,6 +144,25 @@ export function ParentAuthPanel({
         await sendParentPasswordReset(email);
         setNotice(t.noticeReset);
       }
+    } catch (err) {
+      setError(mapFirebaseAuthError(err, uiLang));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleQuickPasswordReset = async () => {
+    setError(null);
+    setNotice(null);
+    if (!email.trim()) {
+      setMode('reset');
+      setError(t.errEmail);
+      return;
+    }
+    setBusy(true);
+    try {
+      await sendParentPasswordReset(email);
+      setNotice(t.noticeReset);
     } catch (err) {
       setError(mapFirebaseAuthError(err, uiLang));
     } finally {
@@ -270,12 +295,24 @@ export function ParentAuthPanel({
 
                 {mode !== 'reset' && (
                   <div className="space-y-1.5">
-                    <label
-                      htmlFor="parent-password"
-                      className="block text-sm font-medium text-[#141923]"
-                    >
-                      {t.passwordLabel}
-                    </label>
+                    <div className="flex items-center justify-between gap-2">
+                      <label
+                        htmlFor="parent-password"
+                        className="block text-sm font-medium text-[#141923]"
+                      >
+                        {t.passwordLabel}
+                      </label>
+                      {mode === 'signin' && (
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => void handleQuickPasswordReset()}
+                          className="text-xs font-medium text-[#1E4E68] hover:underline disabled:opacity-50"
+                        >
+                          {t.forgotPasswordBtn}
+                        </button>
+                      )}
+                    </div>
                     <input
                       id="parent-password"
                       type="password"
@@ -315,6 +352,8 @@ export function ParentAuthPanel({
                         : t.submitReset}
                 </button>
               </form>
+
+              <p className="text-center text-xs text-[#6E7C8E]">{t.googleHint}</p>
 
               <div className="space-y-1.5 border-t border-[#E2E6EC] pt-4">
                 <button
