@@ -136,6 +136,42 @@ function stripRedundantMismatchPrefix(
   return trimmed;
 }
 
+const CLOSING_QUESTION_PATTERNS = [
+  /(?:хочешь|хотите)\s+(?:ли\s+)?(?:перейти|продолжить|пройти\s+тест|разобрать|узнать\s+ещ[её]|попробовать)/iu,
+  /(?:перейд[её]м|продолжим|попробуем\s+ещ[её]|начн[её]м\s+тест)/iu,
+  /(?:есть|остались)\s+(?:ли\s+)?(?:ещ[её]\s+)?вопросы/iu,
+  /(?:вс[её]\s+ли\s+понятно|понятно\s+ли|нужно\s+ли\s+(?:что-то\s+)?(?:уточнить|объяснить|повторить))/iu,
+  /(?:vrei|dorești)\s+să\s+(?:trecem|continuăm|facem\s+un\s+test|aprofundăm|explic|încercăm)/iu,
+  /(?:ai|aveți)\s+(?:și\s+)?(?:alte\s+)?întrebări/iu,
+  /(?:e\s+clar|este\s+clar|ai\s+înțeles|trecem\s+la\s+următoarea|continuăm\s+cu)/iu,
+];
+
+function isMentorWaitingForAnswer(
+  messages: TutorMessage[],
+  verdictMessageId: string | null,
+): boolean {
+  if (messages.length === 0) return false;
+  const last = messages[messages.length - 1];
+  if (last.role !== 'mentor') return false;
+  if (verdictMessageId && last.id === verdictMessageId) return false;
+
+  const text = last.content.trim();
+  if (!text) return false;
+
+  const stripped = text.replace(/[\s"'»”’)\]]+$/u, '');
+  if (!stripped.endsWith('?')) return false;
+
+  const lastQuestionMatch = stripped.match(/[^.!?\n]*\?$/u);
+  const lastQuestion = (lastQuestionMatch ? lastQuestionMatch[0] : stripped).trim().toLowerCase();
+  if (lastQuestion.length < 8) return false;
+
+  if (CLOSING_QUESTION_PATTERNS.some((re) => re.test(lastQuestion))) {
+    return false;
+  }
+
+  return true;
+}
+
 export function TutorWorkspace({
   profileId,
   grade,
@@ -208,7 +244,15 @@ export function TutorWorkspace({
     [subjectId, effectiveGrade, topicInput],
   );
 
+  const [verdictMessageId, setVerdictMessageId] = useState<string | null>(null);
   const activeSession = sessions.find((s) => s.id === activeSessionId) ?? null;
+  const isAwaitingMiniCheckAnswer = useMemo(
+    () =>
+      activeSession
+        ? isMentorWaitingForAnswer(activeSession.messages, verdictMessageId)
+        : false,
+    [activeSession, verdictMessageId],
+  );
 
   useEffect(() => {
     const scoped = isDemoMode
@@ -227,6 +271,7 @@ export function TutorWorkspace({
     setFailedState(null);
     setTempGradeOverride(null);
     setHighlightSuggestions(false);
+    setVerdictMessageId(null);
   }, [isDemoMode, profileId, subjectId, uiLang, grade, initialTopic, autoAskInitialTopic]);
 
   const allowedSubjectSet = useMemo(
@@ -386,6 +431,8 @@ export function TutorWorkspace({
             timestamp: sessionNow,
           });
         }
+
+        setVerdictMessageId(newCheck ? mentorMessage.id : null);
 
         const nextChecks = newCheck
           ? sanitizeSessionChecks([...previousChecks, newCheck], sessionNow)
@@ -1037,7 +1084,11 @@ export function TutorWorkspace({
               className="flex flex-col gap-2.5 border-t border-[#E2E6EC] p-4 sm:flex-row"
             >
               <label className="sr-only" htmlFor="tutor-question-input">
-                {t.newQuestion}
+                {isAwaitingMiniCheckAnswer
+                  ? uiLang === 'ru'
+                    ? 'Ответ на мини-проверку'
+                    : 'Răspuns la mini-verificare'
+                  : t.newQuestion}
               </label>
               <input
                 id="tutor-question-input"
@@ -1049,9 +1100,13 @@ export function TutorWorkspace({
                 placeholder={
                   isDemoMode
                     ? demoText.readOnlyNotice
-                    : uiLang === 'ru'
-                      ? `Задайте вопрос по теме или предмету «${subjectShort}»...`
-                      : `Pune o întrebare pe temă sau la „${subjectShort}”...`
+                    : isAwaitingMiniCheckAnswer
+                      ? uiLang === 'ru'
+                        ? 'Напишите ваш ответ...'
+                        : 'Scrie răspunsul...'
+                      : uiLang === 'ru'
+                        ? `Задайте вопрос по теме или предмету «${subjectShort}»...`
+                        : `Pune o întrebare pe temă sau la „${subjectShort}”...`
                 }
                 className="min-h-[44px] flex-1 rounded-xl border border-[#E2E6EC] bg-[#FAFBFC] px-4 py-2.5 text-sm text-[#141923] placeholder:text-[#8A94A3] outline-none focus:border-[#1E4E68] disabled:cursor-not-allowed disabled:opacity-60"
               />
@@ -1061,7 +1116,13 @@ export function TutorWorkspace({
                 className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl bg-[#1E4E68] px-5 py-2.5 text-sm font-medium text-white transition-colors hover:bg-[#173E53] disabled:cursor-not-allowed disabled:opacity-50 whitespace-nowrap shrink-0"
               >
                 <Send className="h-4 w-4" aria-hidden="true" />
-                <span>{t.askBtn}</span>
+                <span>
+                  {isAwaitingMiniCheckAnswer
+                    ? uiLang === 'ru'
+                      ? 'Ответить'
+                      : 'Răspunde'
+                    : t.askBtn}
+                </span>
               </button>
             </form>
           </div>
