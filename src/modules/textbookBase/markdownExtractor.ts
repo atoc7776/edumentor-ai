@@ -1,21 +1,33 @@
-import { normalizeExtractedTextWithStats } from './pdfExtractor';
-import { createEmptyOcrCleanupStats, mergeOcrCleanupStats } from './ocrCleanup';
-import type { ExtractedPdfPage, PdfExtractionResult, PdfOutlineEntry } from './types';
+import {
+  createEmptyOcrCleanupStats,
+  mergeOcrCleanupStats,
+  normalizeChapterTextForSave,
+  parsePageRangeString,
+} from './ocrCleanup';
+import type {
+  ExtractedPdfPage,
+  ImportedTextbookMeta,
+  PdfExtractionResult,
+  PdfOutlineEntry,
+} from './types';
+import type { StudentLanguage } from '@/src/shared/types';
 
-export type TextbookFileKind = 'pdf' | 'md' | 'txt';
+export type TextbookFileKind = 'pdf' | 'md' | 'txt' | 'json';
 
 export const TEXTBOOK_FILE_ACCEPT =
-  'application/pdf,.pdf,text/markdown,text/x-markdown,.md,.markdown,text/plain,.txt';
+  'application/pdf,.pdf,application/json,.json,text/markdown,text/x-markdown,.md,.markdown,text/plain,.txt';
 
 const MD_EXT_RE = /\.(?:md|markdown)$/i;
 const TXT_EXT_RE = /\.txt$/i;
 const PDF_EXT_RE = /\.pdf$/i;
+const JSON_EXT_RE = /\.json$/i;
 
 export function getTextbookFileKind(file: File): TextbookFileKind | null {
   const name = file.name.toLowerCase();
   const type = (file.type || '').toLowerCase();
 
   if (PDF_EXT_RE.test(name) || type === 'application/pdf') return 'pdf';
+  if (JSON_EXT_RE.test(name) || type === 'application/json' || type === 'text/json') return 'json';
   if (MD_EXT_RE.test(name) || type === 'text/markdown' || type === 'text/x-markdown') return 'md';
   if (TXT_EXT_RE.test(name) || type === 'text/plain') return 'txt';
   return null;
@@ -26,57 +38,12 @@ export function isSupportedTextbookFile(file: File): boolean {
 }
 
 export function stripTextbookFileExtension(filename: string): string {
-  return filename.replace(/\.(?:pdf|md|markdown|txt)$/i, '');
+  return filename.replace(/\.(?:pdf|json|md|markdown|txt)$/i, '');
 }
 
-const HEADING_RE = /^(#{1,3})[ \t]+(.+?)[ \t]*#*$/;
-const SUB_HEADING_RE = /^(#{4,6})[ \t]+(.+?)[ \t]*#*$/;
+// СТРОГОЕ правило для Markdown: режем главы ТОЛЬКО по строкам, начинающимся с «## »
+const STRICT_H2_RE = /^##[ \t]+(.+)$/;
 const FENCE_RE = /^(?:```|~~~)/;
-const HR_RE = /^(?:[-*_]\s*){3,}$/;
-const TABLE_SEP_RE = /^\|?(?:\s*:?-{2,}:?\s*\|)+\s*:?-{2,}:?\s*\|?$/;
-
-function cleanHeadingMarkdown(raw: string): string {
-  return raw
-    .replace(/!\[([^\]]*)\]\([^)]*\)/g, '$1')
-    .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
-    .replace(/(\*\*|__)(.*?)\1/g, '$2')
-    .replace(/(\*|_)(.*?)\1/g, '$2')
-    .replace(/`([^`]+)`/g, '$1')
-    .replace(/\s+/g, ' ')
-    .replace(/\.+$/, '')
-    .trim();
-}
-
-function stripInlineMarkdown(line: string): string {
-  const trimmed = line.trim();
-  if (!trimmed) return '';
-  if (HR_RE.test(trimmed) || TABLE_SEP_RE.test(trimmed)) return '';
-
-  // Простые Markdown-таблицы: «| Белки | 20 г |» -> «Белки — 20 г»
-  let out = line;
-  if (/^\|.*\|$/.test(trimmed)) {
-    const cells = trimmed
-      .slice(1, -1)
-      .split('|')
-      .map((cell) => cell.trim())
-      .filter(Boolean);
-    out = cells.join(' – ');
-  }
-
-  return out
-    // Картинки с подписью оставляем как текст подписи, без URL
-    .replace(/!\[([^\]]*)\]\([^)]*\)/g, (_m, alt: string) => (alt.trim() ? alt.trim() : ''))
-    // Ссылки [текст](url) -> текст
-    .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
-    // Блок-цитаты
-    .replace(/^[ \t]*>+[ \t]*/, '')
-    // Маркеры списков * / + -> -
-    .replace(/^[ \t]*[*+][ \t]+/, '- ')
-    // Жирный / курсив / inline code
-    .replace(/(\*\*|__)(.*?)\1/g, '$2')
-    .replace(/(\*|_)(?=\S)(.*?)(?<=\S)\1/g, '$2')
-    .replace(/`([^`]+)`/g, '$1');
-}
 
 function countMeaningfulChars(text: string): number {
   return text.replace(/[^\p{L}\p{N}]+/gu, '').length;
@@ -88,14 +55,22 @@ function countWords(text: string): number {
   return trimmed.split(/\s+/).length;
 }
 
-interface RawMarkdownSection {
-  chapter: string;
-  topic: string;
-  lines: string[];
+interface RawStructuredChapter {
+  title: string;
+  pageStart: number;
+  pageEnd: number;
+  text: string;
 }
 
-function parseMarkdownSections(content: string): RawMarkdownSection[] {
-  // Срезаем YAML frontmatter (--- ... ---) в начале файла, если есть
+/**
+ * Разбирает Markdown ТОЛЬКО по строкам, начинающимся с «## ».
+ * НЕ угадывает заголовки по обрывкам предложений, переносам, `#` или `###`.
+ * Заголовки глав сохраняются дословно без переписывания.
+ */
+export function parseStrictMarkdownChapters(content: string): {
+  chapters: RawStructuredChapter[];
+  suggestedTitle?: string;
+} {
   let source = content.replace(/^\uFEFF/, '').replace(/\r\n/g, '\n').replace(/\r/g, '\n');
   if (source.startsWith('---\n')) {
     const endFrontmatter = source.indexOf('\n---\n', 4);
@@ -105,79 +80,65 @@ function parseMarkdownSections(content: string): RawMarkdownSection[] {
   }
 
   const lines = source.split('\n');
-  const sections: RawMarkdownSection[] = [];
+  const chapters: RawStructuredChapter[] = [];
   let inFence = false;
-  let activeChapter = '';
-  let activeH2 = '';
-  let activeTopic = '';
-  let current: RawMarkdownSection = { chapter: '', topic: '', lines: [] };
+  let suggestedTitle: string | undefined;
+  let activeTitle = '';
+  let activeLines: string[] = [];
 
-  const flushCurrent = () => {
-    const hasContent = current.lines.some((l) => l.trim().length > 0);
-    if (hasContent) {
-      sections.push(current);
-    }
+  const flush = () => {
+    const rawBody = activeLines.join('\n').trim();
+    if (!rawBody) return;
+    const nextPage = chapters.length + 1;
+    chapters.push({
+      title: activeTitle,
+      pageStart: nextPage,
+      pageEnd: nextPage,
+      text: rawBody,
+    });
   };
 
   for (const rawLine of lines) {
-    const trimmed = rawLine.trim();
+    const trimmedStart = rawLine.trimStart();
 
-    if (FENCE_RE.test(trimmed)) {
+    if (FENCE_RE.test(trimmedStart)) {
       inFence = !inFence;
+      activeLines.push(rawLine);
       continue;
     }
 
     if (!inFence) {
-      const headingMatch = trimmed.match(HEADING_RE);
-      if (headingMatch) {
-        const level = headingMatch[1].length;
-        const headingTitle = cleanHeadingMarkdown(headingMatch[2]);
-        if (headingTitle.length >= 2) {
-          flushCurrent();
-          if (level === 1) {
-            activeChapter = headingTitle;
-            activeH2 = '';
-            activeTopic = '';
-            current = { chapter: activeChapter, topic: headingTitle, lines: [] };
-          } else if (level === 2) {
-            activeH2 = headingTitle;
-            activeTopic = headingTitle;
-            current = { chapter: activeChapter, topic: activeTopic, lines: [] };
-          } else {
-            // level === 3: сохраняем контекст главы/H2, а ### становится отдельной темой/разделом
-            const chapterForH3 = activeChapter || activeH2;
-            activeTopic = headingTitle;
-            current = { chapter: chapterForH3, topic: headingTitle, lines: [] };
-          }
+      // Запоминаем первый «# Заголовок» до первой главы как название книги, не создавая по нему отдельную главу
+      if (!suggestedTitle && !activeTitle && chapters.length === 0 && /^#[ \t]+(.+)$/.test(rawLine)) {
+        const m = rawLine.match(/^#[ \t]+(.+)$/);
+        if (m && m[1].trim()) {
+          suggestedTitle = m[1].trim();
           continue;
         }
       }
 
-      const subHeadingMatch = trimmed.match(SUB_HEADING_RE);
-      if (subHeadingMatch) {
-        const subTitle = cleanHeadingMarkdown(subHeadingMatch[2]);
-        if (subTitle) {
-          current.lines.push(subTitle);
+      // Единственное правило нарезки глав: строка начинается ровно с «## »
+      const h2Match = rawLine.match(STRICT_H2_RE);
+      if (h2Match) {
+        const exactHeading = h2Match[1].trim();
+        if (exactHeading.length > 0) {
+          flush();
+          activeTitle = exactHeading;
+          activeLines = [];
+          continue;
         }
-        continue;
       }
     }
 
-    const cleanedLine = inFence ? rawLine : stripInlineMarkdown(rawLine);
-    current.lines.push(cleanedLine);
+    activeLines.push(rawLine);
   }
 
-  flushCurrent();
+  flush();
 
-  // Если в Markdown не было заголовков — возвращаем единый раздел
-  if (sections.length === 0) {
-    return [{ chapter: activeChapter, topic: activeTopic, lines: lines.map((l) => stripInlineMarkdown(l)) }];
-  }
-
-  return sections;
+  return { chapters, suggestedTitle };
 }
 
-function splitPlainTextIntoSections(content: string): RawMarkdownSection[] {
+function splitPlainTextIntoChapters(content: string): RawStructuredChapter[] {
   const source = content.replace(/^\uFEFF/, '').replace(/\r\n/g, '\n').replace(/\r/g, '\n');
   const paragraphs = source
     .split(/\n{2,}/)
@@ -186,14 +147,20 @@ function splitPlainTextIntoSections(content: string): RawMarkdownSection[] {
 
   if (paragraphs.length === 0) return [];
 
-  const sections: RawMarkdownSection[] = [];
+  const chapters: RawStructuredChapter[] = [];
   let buffer: string[] = [];
   let bufferWords = 0;
 
   for (const para of paragraphs) {
     const words = countWords(para);
     if (buffer.length > 0 && bufferWords + words > 460) {
-      sections.push({ chapter: '', topic: '', lines: buffer });
+      const idx = chapters.length + 1;
+      chapters.push({
+        title: '',
+        pageStart: idx,
+        pageEnd: idx,
+        text: buffer.join('\n\n'),
+      });
       buffer = [];
       bufferWords = 0;
     }
@@ -202,17 +169,133 @@ function splitPlainTextIntoSections(content: string): RawMarkdownSection[] {
   }
 
   if (buffer.length > 0) {
-    sections.push({ chapter: '', topic: '', lines: buffer });
+    const idx = chapters.length + 1;
+    chapters.push({
+      title: '',
+      pageStart: idx,
+      pageEnd: idx,
+      text: buffer.join('\n\n'),
+    });
   }
 
-  return sections;
+  return chapters;
+}
+
+function normalizeJsonLang(raw: unknown): StudentLanguage | undefined {
+  if (typeof raw !== 'string') return undefined;
+  const lower = raw.trim().toLowerCase();
+  if (lower === 'ru' || lower.startsWith('ru-')) return 'ru';
+  if (lower === 'ro' || lower.startsWith('ro-')) return 'ro';
+  return undefined;
 }
 
 /**
- * Полностью локально (0 запросов к Gemini API) разбирает .md / .markdown / .txt учебник:
- * - Markdown разбивает на темы/разделы по заголовкам (#, ##, ###) с сохранением привязки;
- * - прогоняет ту же локальную очистку (лишние пустые строки, дубли строк/фраз, пунктуация, OCR-артефакты);
- * - возвращает PdfExtractionResult, совместимый с текущим конвейером chunker/topicGrouper/writeBatch.
+ * Разбирает структурированный JSON учебника формата:
+ * { title, subject, grade, lang, chapters: [{ title, pages, text }] }
+ */
+export function parseStructuredTextbookJson(rawJson: string):
+  | {
+      status: 'ok';
+      meta: ImportedTextbookMeta;
+      chapters: RawStructuredChapter[];
+    }
+  | {
+      status: 'invalid';
+      message: string;
+    } {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(rawJson.replace(/^\uFEFF/, ''));
+  } catch {
+    return {
+      status: 'invalid',
+      message:
+        'Некорректный JSON-файл. Проверьте синтаксис и кодировку UTF-8. Ожидается формат: { title, subject, grade, lang, chapters: [{ title, pages, text }] }.',
+    };
+  }
+
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    return {
+      status: 'invalid',
+      message:
+        'Неверная структура JSON: корневым элементом должен быть объект с полем chapters.',
+    };
+  }
+
+  const obj = parsed as Record<string, unknown>;
+  if (!Array.isArray(obj.chapters) || obj.chapters.length === 0) {
+    return {
+      status: 'invalid',
+      message:
+        'В JSON не найден непустой список глав (chapters). Ожидается: { title, subject, grade, lang, chapters: [{ title, pages, text }] }.',
+    };
+  }
+
+  const chapters: RawStructuredChapter[] = [];
+  for (let i = 0; i < obj.chapters.length; i += 1) {
+    const item = obj.chapters[i];
+    if (!item || typeof item !== 'object' || Array.isArray(item)) {
+      return {
+        status: 'invalid',
+        message: `Глава №${i + 1} в JSON имеет неверный формат (ожидается объект { title, pages, text }).`,
+      };
+    }
+    const ch = item as Record<string, unknown>;
+    const title = typeof ch.title === 'string' ? ch.title.trim() : '';
+    const text = typeof ch.text === 'string' ? ch.text : '';
+    if (!title) {
+      return {
+        status: 'invalid',
+        message: `В главе №${i + 1} отсутствует название (поле title).`,
+      };
+    }
+    if (!text.trim()) {
+      return {
+        status: 'invalid',
+        message: `В главе «${title}» отсутствует текст (поле text).`,
+      };
+    }
+    const { pageStart, pageEnd } = parsePageRangeString(
+      ch.pages as string | number | undefined,
+      i + 1,
+    );
+    chapters.push({
+      title,
+      pageStart,
+      pageEnd,
+      text,
+    });
+  }
+
+  const meta: ImportedTextbookMeta = {};
+  if (typeof obj.title === 'string' && obj.title.trim()) {
+    meta.title = obj.title.trim();
+  }
+  if (typeof obj.subject === 'string' && obj.subject.trim()) {
+    meta.subject = obj.subject.trim();
+  }
+  if (typeof obj.grade === 'number' && Number.isFinite(obj.grade) && obj.grade >= 1) {
+    meta.grade = Math.min(12, Math.max(1, Math.round(obj.grade)));
+  } else if (typeof obj.grade === 'string' && obj.grade.trim()) {
+    const num = Number(obj.grade.trim());
+    if (Number.isFinite(num) && num >= 1) {
+      meta.grade = Math.min(12, Math.max(1, Math.round(num)));
+    }
+  }
+  const lang = normalizeJsonLang(obj.lang);
+  if (lang) {
+    meta.lang = lang;
+  }
+
+  return { status: 'ok', meta, chapters };
+}
+
+/**
+ * Полностью локально (0 запросов к Gemini API, без авто-угадывания глав) разбирает:
+ * - .json формата { title, subject, grade, lang, chapters: [{ title, pages, text }] }
+ * - .md (режет главы ТОЛЬКО по строкам, начинающимся с «## »)
+ * - .txt (обычный текст с нормализацией переносов и удалением точных дублей абзацев)
+ * Заголовки глав сохраняются дословно.
  */
 export async function extractTextbookFromMarkdownOrText(
   file: File,
@@ -223,10 +306,10 @@ export async function extractTextbookFromMarkdownOrText(
   },
 ): Promise<PdfExtractionResult> {
   const kind = getTextbookFileKind(file);
-  if (kind !== 'md' && kind !== 'txt') {
+  if (kind !== 'md' && kind !== 'txt' && kind !== 'json') {
     return {
       status: 'invalid_file',
-      message: 'Поддерживаются файлы формата .pdf, .md и .txt.',
+      message: 'Поддерживаются файлы формата .pdf, .json, .md и .txt.',
     };
   }
 
@@ -236,25 +319,45 @@ export async function extractTextbookFromMarkdownOrText(
   } catch {
     return {
       status: 'invalid_file',
-      message: 'Не удалось прочитать выбранный текстовый файл.',
+      message: 'Не удалось прочитать выбранный файл.',
     };
   }
 
-  const rawSections =
-    kind === 'md' ? parseMarkdownSections(rawContent) : splitPlainTextIntoSections(rawContent);
+  let rawChapters: RawStructuredChapter[] = [];
+  let importedMeta: ImportedTextbookMeta | undefined;
 
-  if (rawSections.length === 0) {
+  if (kind === 'json') {
+    const parsed = parseStructuredTextbookJson(rawContent);
+    if (parsed.status === 'invalid') {
+      return {
+        status: 'invalid_file',
+        message: parsed.message,
+      };
+    }
+    rawChapters = parsed.chapters;
+    importedMeta = parsed.meta;
+  } else if (kind === 'md') {
+    const parsed = parseStrictMarkdownChapters(rawContent);
+    rawChapters = parsed.chapters;
+    if (parsed.suggestedTitle) {
+      importedMeta = { title: parsed.suggestedTitle };
+    }
+  } else {
+    rawChapters = splitPlainTextIntoChapters(rawContent);
+  }
+
+  if (rawChapters.length === 0) {
     return {
       status: 'no_text_layer',
       totalPages: 0,
-      message: 'Выбранный файл пуст. Добавьте текст или выберите другой файл (.md, .txt, .pdf).',
+      message: 'Выбранный файл пуст. Добавьте текст или выберите другой файл (.json, .md, .txt, .pdf).',
     };
   }
 
-  const totalPages = rawSections.length;
-  const start = Math.max(1, Math.min(options?.fromPage ?? 1, totalPages));
-  const end = Math.max(start, Math.min(options?.toPage ?? totalPages, totalPages));
-  const pagesToRead = Math.max(1, end - start + 1);
+  const totalItems = rawChapters.length;
+  const start = Math.max(1, Math.min(options?.fromPage ?? 1, totalItems));
+  const end = Math.max(start, Math.min(options?.toPage ?? totalItems, totalItems));
+  const countToRead = Math.max(1, end - start + 1);
 
   const extractedPages: ExtractedPdfPage[] = [];
   const emptyPageNumbers: number[] = [];
@@ -262,59 +365,56 @@ export async function extractTextbookFromMarkdownOrText(
   let meaningfulCharsTotal = 0;
   let totalWords = 0;
 
-  for (let pageNumber = start; pageNumber <= end; pageNumber += 1) {
-    const section = rawSections[pageNumber - 1];
-    const joinedBody = section.lines
-      .join('\n')
-      // Убираем лишние пустые строки ещё до финальной очистки
-      .replace(/\n{3,}/g, '\n\n')
-      .trim();
-
-    const normalized = normalizeExtractedTextWithStats(joinedBody);
+  for (let idx = start; idx <= end; idx += 1) {
+    const chapter = rawChapters[idx - 1];
+    // Жёсткая нормализация переносов и удаление точных дублей абзацев БЕЗ изменения заголовка
+    const normalized = normalizeChapterTextForSave(chapter.text);
     const cleanedStats = createEmptyOcrCleanupStats();
-    mergeOcrCleanupStats(cleanedStats, normalized.stats);
+    mergeOcrCleanupStats(cleanedStats, {
+      removedDuplicateLines: normalized.removedDuplicateParagraphs,
+    });
 
     const text = normalized.text;
     const meaningful = countMeaningfulChars(text);
     meaningfulCharsTotal += meaningful;
 
     if (meaningful < 18) {
-      emptyPageNumbers.push(pageNumber);
+      emptyPageNumbers.push(chapter.pageStart);
     } else {
-      const safeTopic = section.topic.trim();
-      const safeChapter = section.chapter.trim();
+      const exactTitle = chapter.title.trim();
+      const isStructured = kind === 'json' || kind === 'md';
       extractedPages.push({
-        pageNumber,
+        pageNumber: chapter.pageStart,
         text,
         rawBrokenGlyphCount: 0,
         rawReplacementGlyphCount: 0,
         multiColumnDetected: false,
-        sectionChapter: kind === 'md' ? safeChapter : undefined,
-        sectionTopic: kind === 'md' ? safeTopic : undefined,
+        sectionChapter: isStructured ? exactTitle : undefined,
+        sectionTopic: isStructured ? exactTitle : undefined,
         headingCandidates:
-          kind === 'md' && safeTopic
-            ? [{ text: safeTopic, isLargeFont: true, isTopRegion: true }]
+          isStructured && exactTitle
+            ? [{ text: exactTitle, isLargeFont: true, isTopRegion: true }]
             : [],
         ocrCleanupStats: cleanedStats,
       });
 
-      if (kind === 'md' && (safeTopic || safeChapter)) {
+      if (isStructured && exactTitle) {
         outlineEntries.push({
-          title: safeTopic || safeChapter,
-          pageNumber,
+          title: exactTitle,
+          pageNumber: chapter.pageStart,
         });
       }
 
       totalWords += countWords(text);
     }
 
-    options?.onProgress?.(pageNumber - start + 1, pagesToRead);
+    options?.onProgress?.(idx - start + 1, countToRead);
   }
 
   if (extractedPages.length === 0 || meaningfulCharsTotal < 25) {
     return {
       status: 'no_text_layer',
-      totalPages,
+      totalPages: totalItems,
       message:
         'После локальной очистки в файле не осталось связного текста. Проверьте содержимое файла.',
     };
@@ -322,10 +422,11 @@ export async function extractTextbookFromMarkdownOrText(
 
   return {
     status: 'ok',
-    totalPages,
+    totalPages: totalItems,
     extractedPages,
     totalWords,
     emptyPageNumbers,
     outlineEntries,
+    importedMeta,
   };
 }

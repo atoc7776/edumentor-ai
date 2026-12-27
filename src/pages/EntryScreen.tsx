@@ -131,8 +131,8 @@ export function EntryScreen({
 
                   <InspectionNote enabled={testMode} title={uiLang === 'ru' ? 'Защита профилей' : 'Protecția profilurilor'}>
                     {uiLang === 'ru'
-                      ? 'Без входа родителя создание учеников, смена класса, загрузка PDF и запись прогресса отключены. Доступен только безопасный демо-режим.'
-                      : 'Fără autentificarea părintelui, crearea elevilor, schimbarea clasei, încărcarea PDF și salvarea progresului sunt dezactivate. Doar modul demo este activ.'}
+                      ? 'Без входа родителя создание учеников, смена класса и запись прогресса отключены. Доступен только безопасный демо-режим.'
+                      : 'Fără autentificarea părintelui, crearea elevilor, schimbarea clasei și salvarea progresului sunt dezactivate. Doar modul demo este activ.'}
                   </InspectionNote>
 
                   <div className="flex flex-col gap-3">

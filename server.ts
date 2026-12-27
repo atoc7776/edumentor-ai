@@ -13,7 +13,7 @@ const PORT = 3000;
 async function startServer() {
   const app = express();
   app.disable('x-powered-by');
-  app.use(express.json({ limit: '1.5mb' }));
+  app.use(express.json({ limit: '6mb' }));
 
   app.post('/api/tutor/ask', (req: Request, res: Response) => {
     void handleTutorAsk(req, res);

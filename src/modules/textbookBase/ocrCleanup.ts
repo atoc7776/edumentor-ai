@@ -1345,3 +1345,86 @@ export function separateBlocksAndCaptions(raw: string): string {
     .replace(/\n{3,}/g, '\n\n')
     .trim();
 }
+
+export interface NormalizedChapterSaveResult {
+  text: string;
+  removedDuplicateParagraphs: number;
+}
+
+/**
+ * Жёсткая нормализация текста главы перед записью в localStorage/Firestore:
+ * - нормализует переносы строк (\r\n/\r -> \n) и убирает невидимые символы/BOM;
+ * - удаляет точные дубли абзацев, сохраняя первое вхождение и порядок;
+ * - НЕ переписывает слова и НЕ трогает заголовки глав, заданные пользователем/JSON.
+ */
+export function normalizeChapterTextForSave(raw: string): NormalizedChapterSaveResult {
+  if (!raw) {
+    return { text: '', removedDuplicateParagraphs: 0 };
+  }
+
+  const normalizedLines = raw
+    .replace(/^\uFEFF/, '')
+    .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F\u200B-\u200D\uFEFF]/g, '')
+    .replace(/\u00A0/g, ' ')
+    .replace(/\u2028|\u2029/g, '\n')
+    .replace(/\r\n/g, '\n')
+    .replace(/\r/g, '\n')
+    .split('\n')
+    .map((line) => line.replace(/[ \t]+/g, ' ').trim());
+
+  const collapsed = normalizedLines
+    .join('\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+
+  if (!collapsed) {
+    return { text: '', removedDuplicateParagraphs: 0 };
+  }
+
+  const paragraphs = collapsed.split(/\n{2,}/);
+  const seenParagraphs = new Set<string>();
+  const keptParagraphs: string[] = [];
+  let removedDuplicateParagraphs = 0;
+
+  for (const para of paragraphs) {
+    const trimmed = para.trim();
+    if (!trimmed) continue;
+    // Для сравнения точного дубля абзаца убираем только лишние пробелы/переносы внутри него
+    const exactKey = trimmed.replace(/\s+/g, ' ');
+    if (seenParagraphs.has(exactKey)) {
+      removedDuplicateParagraphs += 1;
+      continue;
+    }
+    seenParagraphs.add(exactKey);
+    keptParagraphs.push(trimmed);
+  }
+
+  return {
+    text: keptParagraphs.join('\n\n'),
+    removedDuplicateParagraphs,
+  };
+}
+
+/**
+ * Разбирает строку страниц вроде «12–15», «12-15», «стр. 12–15» или число 12 в { pageStart, pageEnd }.
+ */
+export function parsePageRangeString(
+  raw: string | number | undefined | null,
+  fallbackPage = 1,
+): { pageStart: number; pageEnd: number } {
+  const safeFallback = Math.max(1, Math.round(fallbackPage));
+  if (typeof raw === 'number' && Number.isFinite(raw) && raw >= 1) {
+    const p = Math.round(raw);
+    return { pageStart: p, pageEnd: p };
+  }
+  if (typeof raw !== 'string' || !raw.trim()) {
+    return { pageStart: safeFallback, pageEnd: safeFallback };
+  }
+  const nums = raw.match(/\d+/g)?.map((n) => Number(n)).filter((n) => Number.isFinite(n) && n >= 1) ?? [];
+  if (nums.length === 0) {
+    return { pageStart: safeFallback, pageEnd: safeFallback };
+  }
+  const start = Math.round(nums[0]);
+  const end = nums.length >= 2 ? Math.max(start, Math.round(nums[1])) : start;
+  return { pageStart: start, pageEnd: end };
+}

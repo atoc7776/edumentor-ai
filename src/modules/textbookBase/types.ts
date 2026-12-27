@@ -141,6 +141,13 @@ export interface ExtractedPdfPage {
   ocrCleanupStats?: OcrCleanupStats;
 }
 
+export interface ImportedTextbookMeta {
+  title?: string;
+  subject?: string;
+  grade?: number;
+  lang?: StudentLanguage;
+}
+
 export type PdfExtractionResult =
   | {
       status: 'ok';
@@ -148,8 +155,10 @@ export type PdfExtractionResult =
       extractedPages: ExtractedPdfPage[];
       totalWords: number;
       emptyPageNumbers: number[];
-      /** Заголовки/закладки из оглавления самого PDF (если есть). */
+      /** Заголовки/закладки из оглавления самого PDF или структурированного JSON/MD (если есть). */
       outlineEntries?: PdfOutlineEntry[];
+      /** Метаданные из структурированного JSON-файла учебника. */
+      importedMeta?: ImportedTextbookMeta;
     }
   | {
       status: 'no_text_layer';

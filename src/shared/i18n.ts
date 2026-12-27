@@ -140,8 +140,8 @@ export function getSubjectDescription(
     return `${g} · ${lang === 'ro' ? meta.descRo : meta.descRu}`;
   }
   return lang === 'ro'
-    ? `${g} · Materie adăugată de părinte, pregătită pentru manual și fragmente.`
-    : `${g} · Предмет, добавленный родителем, готов к загрузке учебника и тем.`;
+    ? `${g} · Materie adăugată de părinte, pregătită pentru lecții și teste pe teme.`
+    : `${g} · Предмет, добавленный родителем, готов к урокам и тестам по темам.`;
 }
 
 export function getErrorCategoryLabel(category: string, lang: UiLanguage): string {
@@ -328,8 +328,8 @@ export const UI_TEXT = {
       heroTitle: 'Учись спокойно, в своём темпе.',
       heroDesc:
         'Выбери свой профиль, чтобы перейти к урокам, тестам и повторению ошибок. Все данные сохраняются на этом устройстве и при необходимости синхронизируются с Firestore.',
-      istorieActive: 'История активна',
-      romanaReady: 'Румынский язык готов к загрузке',
+      istorieActive: 'Молдова — Национальный куррикулум (MEC)',
+      romanaReady: 'Уроки и тесты по темам (RU / RO)',
       cardTitle: 'Кто занимается сейчас?',
       cardDesc: 'Можно создать до {max} профилей учеников (5–12 классы).',
       addProfile: 'Добавить профиль',
@@ -339,7 +339,7 @@ export const UI_TEXT = {
       newStudentGrade: 'Класс',
       signInRequiredTitle: 'Войдите как родитель, чтобы начать',
       signInRequiredDesc:
-        'Создание профилей учеников, загрузка учебников и сохранение прогресса доступны только в аккаунте родителя. Чтобы просто посмотреть интерфейс, откройте демо-режим.',
+        'Создание профилей учеников, уроки по темам и сохранение прогресса доступны только в аккаунте родителя. Чтобы просто посмотреть интерфейс, откройте демо-режим.',
       signInParentBtn: 'Войти / Зарегистрироваться как родитель',
       demoViewBtn: 'Демо-просмотр (только чтение)',
       demoHint: 'Примеры 6 класса (только чтение), без сохранения данных.',
@@ -366,13 +366,13 @@ export const UI_TEXT = {
     studentHome: {
       eyebrow: '{grade} · Личное пространство',
       greeting: 'Привет, {name}',
-      subtitle: 'Здесь находятся текущий урок, твои предметы, тесты и список повторения.',
+      subtitle: 'Выбери предмет, введи тему урока и сразу переходи к объяснению, тесту или повторению ошибок.',
       continuationEyebrow: 'Продолжение урока',
       continuationResume: 'Продолжи последнюю сохранённую сессию.',
-      readyTitle: 'Готово к первому вопросу',
+      readyTitle: 'Готово к первому уроку',
       noLessonsTitle: 'Урок ещё не начат',
-      readyDesc: 'Для {grade} загружено {count} чистых фрагментов учебника. Можно задавать вопросы и создавать тесты.',
-      noLessonsDesc: 'Учебник для {grade} ещё не загружен. Как только фрагменты появятся, ты сможешь начать здесь.',
+      readyDesc: 'Для {grade} доступны объяснения и тесты по темам программы (RU / RO).',
+      noLessonsDesc: 'Выбери предмет и введи тему урока для {grade} — можно начать прямо сейчас.',
       continueBtn: 'Продолжить урок',
       openLessonsBtn: 'Открыть уроки',
       subjectsTitle: 'Предметы',
@@ -496,7 +496,7 @@ export const UI_TEXT = {
       noProfilesTitle: 'Сначала создайте профиль ученика',
       noProfilesDesc: 'Перейдите в раздел «Настройки», чтобы добавить 1–2 учеников (5–12 классы) и при желании задать PIN-коды.',
       noDataTitle: 'Данных о занятиях пока нет',
-      noDataDesc: 'Учебники, оценки и статистика не подставляются заранее. Как только ученик задаст вопрос или пройдёт тест, здесь появится реальная картина.',
+      noDataDesc: 'Оценки и статистика не подставляются заранее. Как только ученик задаст вопрос по теме или пройдёт тест, здесь появится реальная картина.',
       recentTests: 'Последние тесты',
       noTestsYet: 'Завершённых тестов пока нет.',
       weakTopics: 'Слабые темы и ошибки',
@@ -512,7 +512,7 @@ export const UI_TEXT = {
       emptyQuizzesDesc: 'Сейчас нет ни одного завершённого теста. Тестовые задания и баллы не выдумываются.',
       emptyHistoryMeta: '0 записей',
       emptyHistoryTitle: 'История занятий пуста',
-      emptyHistoryDesc: 'После подключения учебника и начала уроков здесь отобразится время и состав каждой сессии.',
+      emptyHistoryDesc: 'После начала уроков и тестов по темам здесь отобразится время и состав каждой сессии.',
       emptyTopicsMeta: '0 проблемных тем',
       emptyTopicsTitle: 'Проблемных тем пока не зафиксировано',
       emptyTopicsDesc: 'Раздел заполняется автоматически, когда в тестах появляются неразобранные ошибки.',
@@ -604,7 +604,7 @@ export const UI_TEXT = {
       deleteProfileLocalDesc:
         'Профиль и все локально сохранённые сессии, тесты и ошибки этого ученика будут удалены без возможности восстановления.',
       deleteProfileTextbooksNote:
-        'Учебники и фрагменты учебников (textbooks / textbookChunks) привязаны к аккаунту родителя и являются общими для всех детей — при удалении одного ученика они сохраняются. Удалить учебник можно отдельно в разделе «Учебная база».',
+        'Старые загруженные учебники привязаны к аккаунту родителя и сохраняются при удалении одного ученика. Очистить их целиком можно в блоке очистки в «Настройках».',
       deleteProfileTypeNameLabel: 'Для подтверждения введите имя ученика: «{name}»',
       deleteProfileAcknowledge:
         'Понимаю, что безвозвратно удалятся профиль, прогресс, тесты, сессии и ошибки этого ребёнка.',
@@ -693,12 +693,12 @@ export const UI_TEXT = {
       bannerStudent:
         'Демо-режим (только чтение) · Данные не сохраняются. Войдите как родитель, чтобы работать со своими детьми.',
       bannerParent:
-        'Демо-кабинет (только чтение) · Импорт PDF, изменение профилей, классов и PIN заблокированы. Данные не сохраняются.',
+        'Демо-кабинет (только чтение) · Изменение профилей, классов и PIN заблокировано. Данные не сохраняются.',
       signInBtn: 'Войти как родитель',
       exitDemo: 'Выйти из демо',
       readOnlyNotice: 'Только чтение · в демо-режиме изменения и сохранение отключены.',
       tutorDisabledHint:
-        'В демо-режиме отправка новых вопросов отключена. Войдите как родитель, чтобы загрузить свои учебники.',
+        'В демо-режиме отправка новых вопросов отключена. Войдите как родитель, чтобы разбирать темы и создавать тесты.',
       quizNotSaved:
         'Демо-просмотр: результат проверен локально и никуда не сохраняется.',
       quizGenerateDisabled:
@@ -706,7 +706,7 @@ export const UI_TEXT = {
       errorResolveDisabled: 'Недоступно в демо-режиме (только чтение)',
       settingsBannerTitle: 'Демо-режим: все действия записи заблокированы',
       settingsBannerDesc:
-        'Вы просматриваете безопасный пример для 6 класса. Создание учеников, смена класса, загрузка PDF, смена PIN и сохранение прогресса недоступны без входа родителя.',
+        'Вы просматриваете безопасный пример для 6 класса. Создание учеников, смена класса, смена PIN и сохранение прогресса недоступны без входа родителя.',
       pdfBlockedTitle: 'Импорт и редактирование заблокированы в демо-режиме',
       pdfBlockedDesc:
         'Ниже показаны учебные примеры 6 класса. Войдите или зарегистрируйтесь как родитель, чтобы загружать свои PDF и редактировать фрагменты.',
@@ -767,8 +767,8 @@ export const UI_TEXT = {
       heroTitle: 'Învață liniștit, în ritmul tău.',
       heroDesc:
         'Alege profilul tău pentru a intra la lecții, teste și repetarea greșelilor. Toate datele rămân salvate pe acest dispozitiv și se sincronizează opțional cu Firestore.',
-      istorieActive: 'Istorie activă',
-      romanaReady: 'Limba română pregătită',
+      istorieActive: 'Moldova — Curriculumul Național (MEC)',
+      romanaReady: 'Lecții și teste pe teme (RO / RU)',
       cardTitle: 'Cine studiază acum?',
       cardDesc: 'Poți crea până la {max} profiluri de elevi (clasele V–XII).',
       addProfile: 'Adaugă profil',
@@ -778,7 +778,7 @@ export const UI_TEXT = {
       newStudentGrade: 'Clasa',
       signInRequiredTitle: 'Autentifică-te ca părinte pentru a începe',
       signInRequiredDesc:
-        'Crearea profilurilor de elevi, încărcarea manualelor și salvarea progresului sunt disponibile doar în contul părintelui. Pentru o previzualizare rapidă, deschide modul demo.',
+        'Crearea profilurilor de elevi, lecțiile pe teme și salvarea progresului sunt disponibile doar în contul părintelui. Pentru o previzualizare rapidă, deschide modul demo.',
       signInParentBtn: 'Autentificare / Înregistrare părinte',
       demoViewBtn: 'Vizualizare demo (doar citire)',
       demoHint: 'Exemple clasa a VI-a (doar citire), fără salvare de date.',
@@ -805,13 +805,13 @@ export const UI_TEXT = {
     studentHome: {
       eyebrow: '{grade} · Spațiu personal',
       greeting: 'Salut, {name}',
-      subtitle: 'Aici găsești lecția curentă, materiile tale, testele și lista de repetare.',
+      subtitle: 'Alege materia, introdu tema lecției și treci direct la explicație, test sau repetarea greșelilor.',
       continuationEyebrow: 'Continuarea lecției',
       continuationResume: 'Reia ultima sesiune salvată.',
-      readyTitle: 'Gata pentru prima întrebare',
+      readyTitle: 'Gata pentru prima lecție',
       noLessonsTitle: 'Nicio lecție începută încă',
-      readyDesc: 'Pentru {grade} sunt încărcate {count} fragmente curate din manual. Poți pune întrebări și genera teste.',
-      noLessonsDesc: 'Manualul pentru {grade} nu este încă încărcat. Când fragmentele vor fi disponibile, vei putea începe de aici.',
+      readyDesc: 'Pentru {grade} sunt disponibile explicații și teste pe teme (RO / RU).',
+      noLessonsDesc: 'Alege materia și introdu tema lecției pentru {grade} — poți începe chiar acum.',
       continueBtn: 'Continuă lecția',
       openLessonsBtn: 'Deschide lecțiile',
       subjectsTitle: 'Materii',
@@ -935,7 +935,7 @@ export const UI_TEXT = {
       noProfilesTitle: 'Creează mai întâi un profil de elev',
       noProfilesDesc: 'Mergi la „Setări” pentru a adăuga 1–2 elevi (clasele V–XII) și opțional coduri PIN.',
       noDataTitle: 'Încă nu există date despre lecții',
-      noDataDesc: 'Manualele, notele și statisticile nu sunt simulate. De îndată ce elevul pune o întrebare sau rezolvă un test, datele apar aici.',
+      noDataDesc: 'Notele și statisticile nu sunt simulate. De îndată ce elevul pune o întrebare pe o temă sau rezolvă un test, datele apar aici.',
       recentTests: 'Ultimele teste',
       noTestsYet: 'Încă nu există teste finalizate.',
       weakTopics: 'Teme dificile și greșeli',
@@ -951,7 +951,7 @@ export const UI_TEXT = {
       emptyQuizzesDesc: 'Nu există încă niciun test finalizat. Întrebările și punctajele nu sunt inventate.',
       emptyHistoryMeta: '0 înregistrări',
       emptyHistoryTitle: 'Istoricul sesiunilor este gol',
-      emptyHistoryDesc: 'După conectarea manualului și începerea lecțiilor, aici apar durata și tipul fiecărei sesiuni.',
+      emptyHistoryDesc: 'După începerea lecțiilor și testelor pe teme, aici apar durata și tipul fiecărei sesiuni.',
       emptyTopicsMeta: '0 teme dificile',
       emptyTopicsTitle: 'Nu au fost înregistrate teme dificile',
       emptyTopicsDesc: 'Secțiunea se completează automat atunci când apar greșeli nerezolvate în teste.',
@@ -1043,7 +1043,7 @@ export const UI_TEXT = {
       deleteProfileLocalDesc:
         'Profilul și toate sesiunile, testele și greșelile salvate local pentru acest elev vor fi șterse definitiv.',
       deleteProfileTextbooksNote:
-        'Manualele și fragmentele (textbooks / textbookChunks) aparțin contului de părinte și sunt comune tuturor copiilor — nu se șterg automat la eliminarea unui elev. Le poți șterge separat din „Baza de manuale”.',
+        'Manualele vechi încărcate aparțin contului de părinte și nu se șterg automat la eliminarea unui elev. Le poți curăța complet din blocul de curățare din „Setări”.',
       deleteProfileTypeNameLabel: 'Pentru confirmare, introdu numele elevului: „{name}”',
       deleteProfileAcknowledge:
         'Înțeleg că se vor șterge definitiv profilul, progresul, testele, sesiunile și greșelile acestui copil.',
@@ -1132,12 +1132,12 @@ export const UI_TEXT = {
       bannerStudent:
         'Mod demo (doar citire) · Datele nu se salvează. Autentifică-te ca părinte pentru a lucra cu copiii tăi.',
       bannerParent:
-        'Cabinet demo (doar citire) · Importul PDF, editarea profilurilor, claselor și PIN sunt blocate. Datele nu se salvează.',
+        'Cabinet demo (doar citire) · Editarea profilurilor, claselor și PIN sunt blocate. Datele nu se salvează.',
       signInBtn: 'Autentificare părinte',
       exitDemo: 'Ieși din demo',
       readOnlyNotice: 'Doar citire · în modul demo modificările și salvarea sunt dezactivate.',
       tutorDisabledHint:
-        'În modul demo trimiterea întrebărilor noi este dezactivată. Autentifică-te ca părinte pentru a încărca manualele tale.',
+        'În modul demo trimiterea întrebărilor noi este dezactivată. Autentifică-te ca părinte pentru a studia teme și a crea teste.',
       quizNotSaved:
         'Vizualizare demo: rezultatul a fost verificat local și nu se salvează.',
       quizGenerateDisabled:
@@ -1145,7 +1145,7 @@ export const UI_TEXT = {
       errorResolveDisabled: 'Indisponibil în modul demo (doar citire)',
       settingsBannerTitle: 'Mod demo: toate acțiunile de scriere sunt blocate',
       settingsBannerDesc:
-        'Vizualizezi un exemplu sigur pentru clasa a VI-a. Crearea elevilor, schimbarea clasei, importul PDF, schimbarea PIN și salvarea progresului necesită autentificarea părintelui.',
+        'Vizualizezi un exemplu sigur pentru clasa a VI-a. Crearea elevilor, schimbarea clasei, schimbarea PIN și salvarea progresului necesită autentificarea părintelui.',
       pdfBlockedTitle: 'Importul și editarea sunt blocate în modul demo',
       pdfBlockedDesc:
         'Mai jos sunt afișate exemple pentru clasa a VI-a. Autentifică-te sau înregistrează-te ca părinte pentru a încărca propriile PDF-uri.',

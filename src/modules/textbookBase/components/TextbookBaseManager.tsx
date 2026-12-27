@@ -3,6 +3,7 @@ import {
   Archive,
   ArchiveRestore,
   BookOpen,
+  BookPlus,
   ChevronDown,
   ChevronRight,
   FileUp,
@@ -58,6 +59,7 @@ import type {
   TextbookMetadataInput,
   TextbookRecord,
 } from '../types';
+import { AddManualChapterModal } from './AddManualChapterModal';
 import { ChunkImportForm } from './ChunkImportForm';
 import { TextbookChunksList } from './TextbookChunksList';
 import { TextbookMetadataForm } from './TextbookMetadataForm';
@@ -146,6 +148,7 @@ export function TextbookBaseManager({
 
   // Подтверждение удаления одного учебника и массовой очистки по классу
   const [deleteBookTarget, setDeleteBookTarget] = useState<TextbookRecord | null>(null);
+  const [manualChapterBook, setManualChapterBook] = useState<TextbookRecord | null>(null);
   const [bulkCleanupOpen, setBulkCleanupOpen] = useState(false);
   const [bulkCleanupGrade, setBulkCleanupGrade] = useState<GradeLevel>(
     activeProfile && activeProfile.grade > 5 ? ((activeProfile.grade - 1) as GradeLevel) : 6,
@@ -332,8 +335,8 @@ export function TextbookBaseManager({
     if (!isSupportedTextbookFile(file)) {
       setError(
         uiLang === 'ru'
-          ? 'Выберите файл формата .pdf, .md или .txt.'
-          : 'Selectează un fișier .pdf, .md sau .txt.',
+          ? 'Выберите файл формата .pdf, .json, .md или .txt.'
+          : 'Selectează un fișier .pdf, .json, .md sau .txt.',
       );
       return;
     }
@@ -385,9 +388,32 @@ export function TextbookBaseManager({
     }
   };
 
+  const resolveImportedSubjectId = useCallback(
+    (rawSubject?: string): SubjectId => {
+      if (!rawSubject || !rawSubject.trim()) return selectedSubjectId;
+      const needle = rawSubject.trim().toLowerCase();
+      const matched = subjects.find(
+        (s) =>
+          s.id.toLowerCase() === needle ||
+          s.titleRo.toLowerCase() === needle ||
+          s.titleRu.toLowerCase() === needle ||
+          s.titleRo.toLowerCase().includes(needle) ||
+          s.titleRu.toLowerCase().includes(needle),
+      );
+      return matched?.id ?? selectedSubjectId;
+    },
+    [selectedSubjectId, subjects],
+  );
+
   const handleCommitChunks = async (
     drafts: ChunkDraft[],
-    quickTextbookMeta?: { title: string; year: number },
+    quickTextbookMeta?: {
+      title: string;
+      year: number;
+      subject?: string;
+      grade?: number;
+      lang?: StudentLanguage;
+    },
     commitOptions?: {
       onProgress?: (savedCount: number, totalCount: number) => void;
       skipTabSwitch?: boolean;
@@ -418,17 +444,27 @@ export function TextbookBaseManager({
           );
           return null;
         }
+        const resolvedSubjectId = resolveImportedSubjectId(quickTextbookMeta.subject);
+        const resolvedGrade =
+          typeof quickTextbookMeta.grade === 'number'
+            ? clampGradeLevel(quickTextbookMeta.grade, targetGrade)
+            : targetGrade;
+        const resolvedLang: StudentLanguage =
+          quickTextbookMeta.lang === 'ru' || quickTextbookMeta.lang === 'ro'
+            ? quickTextbookMeta.lang
+            : targetLanguage;
+
         const { record } = await saveTextbookMetadata(
           {
-            subjectId: selectedSubjectId,
+            subjectId: resolvedSubjectId,
             studentId: boundStudentId,
             archived: false,
             title: quickTextbookMeta.title,
             authors: '',
             publisher: '',
             year: quickTextbookMeta.year,
-            grade: targetGrade,
-            language: targetLanguage,
+            grade: resolvedGrade,
+            language: resolvedLang,
           },
           {
             existing: null,
@@ -438,6 +474,9 @@ export function TextbookBaseManager({
         );
         targetTextbook = record;
         setActiveBookId(record.id);
+        setSelectedSubjectId(resolvedSubjectId);
+        setTargetGrade(resolvedGrade);
+        setTargetLanguage(resolvedLang);
         reloadOwnerCache();
       }
 
@@ -455,15 +494,39 @@ export function TextbookBaseManager({
             : `Conexiunea cu Firestore s-a întrerupt: în cloud ${result.cloudCommittedCount} din ${result.saved.length}. Restul de ${result.unsyncedIds.length} sunt păstrate local ca ciornă.`,
         );
       } else if (!commitOptions?.silentFeedback) {
-        setFeedback(
-          result.synced
-            ? uiLang === 'ru'
-              ? `Сохранено в Firestore: ${result.saved.length} частей.`
-              : `Salvate în Firestore: ${result.saved.length} părți.`
-            : uiLang === 'ru'
-              ? `Сохранено локально: ${result.saved.length} частей.`
-              : `Salvate local: ${result.saved.length} părți.`,
-        );
+        const dupNoteParts: string[] = [];
+        if ((result.removedDuplicateParagraphsCount ?? 0) > 0) {
+          dupNoteParts.push(
+            uiLang === 'ru'
+              ? `удалено дублей абзацев: ${result.removedDuplicateParagraphsCount}`
+              : `paragrafe duplicate eliminate: ${result.removedDuplicateParagraphsCount}`,
+          );
+        }
+        if ((result.skippedDuplicateChunksCount ?? 0) > 0) {
+          dupNoteParts.push(
+            uiLang === 'ru'
+              ? `пропущено дублей частей: ${result.skippedDuplicateChunksCount}`
+              : `părți duplicate sărite: ${result.skippedDuplicateChunksCount}`,
+          );
+        }
+        const dupSuffix = dupNoteParts.length > 0 ? ` (${dupNoteParts.join(', ')})` : '';
+        if (result.saved.length === 0 && (result.skippedDuplicateChunksCount ?? 0) > 0) {
+          setFeedback(
+            uiLang === 'ru'
+              ? 'Эти фрагменты уже сохранены в учебнике — точные дубли пропущены.'
+              : 'Aceste fragmente există deja în manual — dublurile exacte au fost sărite.',
+          );
+        } else {
+          setFeedback(
+            result.synced
+              ? uiLang === 'ru'
+                ? `Сохранено в Firestore: ${result.saved.length} частей.${dupSuffix}`
+                : `Salvate în Firestore: ${result.saved.length} părți.${dupSuffix}`
+              : uiLang === 'ru'
+                ? `Сохранено локально: ${result.saved.length} частей.${dupSuffix}`
+                : `Salvate local: ${result.saved.length} părți.${dupSuffix}`,
+          );
+        }
       }
       if (!commitOptions?.skipTabSwitch && !result.partialError) {
         setTab('chunks');
@@ -474,6 +537,72 @@ export function TextbookBaseManager({
         uiLang === 'ru'
           ? 'Ошибка записи фрагментов в Firestore. Данные сохранены локально.'
           : 'Eroare la scrierea fragmentelor în Firestore. Datele sunt salvate local.',
+      );
+      return null;
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleSaveManualChapter = async (
+    bookId: string,
+    drafts: ChunkDraft[],
+  ): Promise<AddBatchResult | null> => {
+    if (isDemoMode || !parentUser) return null;
+    setBusy(true);
+    setError(null);
+    setFeedback(null);
+    try {
+      const result = await addTextbookChunksBatch(bookId, drafts, {
+        parentUid: parentUser.uid,
+        syncCloud: canSyncCloud,
+      });
+      reloadOwnerCache();
+      setActiveBookId(bookId);
+      setTab('chunks');
+
+      if (result.partialError) {
+        setError(
+          uiLang === 'ru'
+            ? `Глава сохранена локально (${result.saved.length} ч.), но связь с Firestore прервалась.`
+            : `Capitolul a fost salvat local (${result.saved.length} p.), dar conexiunea cu Firestore s-a întrerupt.`,
+        );
+      } else if (result.saved.length === 0 && (result.skippedDuplicateChunksCount ?? 0) > 0) {
+        setFeedback(
+          uiLang === 'ru'
+            ? 'Эта глава с таким же текстом уже есть в учебнике — дубликат пропущен.'
+            : 'Acest capitol cu același text există deja în manual — dublura a fost sărită.',
+        );
+      } else {
+        const dupParts: string[] = [];
+        if ((result.removedDuplicateParagraphsCount ?? 0) > 0) {
+          dupParts.push(
+            uiLang === 'ru'
+              ? `удалено дублей абзацев: ${result.removedDuplicateParagraphsCount}`
+              : `paragrafe duplicate eliminate: ${result.removedDuplicateParagraphsCount}`,
+          );
+        }
+        if ((result.skippedDuplicateChunksCount ?? 0) > 0) {
+          dupParts.push(
+            uiLang === 'ru'
+              ? `пропущено дублей: ${result.skippedDuplicateChunksCount}`
+              : `dubluri sărite: ${result.skippedDuplicateChunksCount}`,
+          );
+        }
+        const suffix = dupParts.length > 0 ? ` (${dupParts.join(', ')})` : '';
+        const chapterName = drafts[0]?.topic ?? '';
+        setFeedback(
+          uiLang === 'ru'
+            ? `Глава «${chapterName}» добавлена${result.synced ? ' в Firestore' : ' локально'}.${suffix}`
+            : `Capitolul „${chapterName}” a fost adăugat${result.synced ? ' în Firestore' : ' local'}.${suffix}`,
+        );
+      }
+      return result;
+    } catch {
+      setError(
+        uiLang === 'ru'
+          ? 'Ошибка сохранения главы. Данные сохранены локально.'
+          : 'Eroare la salvarea capitolului. Datele sunt păstrate local.',
       );
       return null;
     } finally {
@@ -899,7 +1028,9 @@ export function TextbookBaseManager({
             >
               <FileUp className="h-4 w-4" aria-hidden="true" />
               <span>
-                {uiLang === 'ru' ? 'Новый учебник (PDF / MD / TXT)' : 'Manual nou (PDF / MD / TXT)'}
+                {uiLang === 'ru'
+                  ? 'Новый учебник (PDF / JSON / MD / TXT)'
+                  : 'Manual nou (PDF / JSON / MD / TXT)'}
               </span>
             </button>
           </div>
@@ -1011,8 +1142,8 @@ export function TextbookBaseManager({
             </p>
             <p className="text-xs text-[#6E7C8E]">
               {uiLang === 'ru'
-                ? 'Нажмите «Новый учебник (PDF)» выше — файл обработается локально без вызовов Gemini API.'
-                : 'Apasă „Manual nou (PDF)” mai sus — fișierul va fi procesat local fără apeluri Gemini API.'}
+                ? 'Нажмите «Новый учебник (PDF / JSON / MD / TXT)» выше — файл обработается локально без вызовов Gemini API.'
+                : 'Apasă „Manual nou (PDF / JSON / MD / TXT)” mai sus — fișierul va fi procesat local fără apeluri Gemini API.'}
             </p>
           </div>
         ) : (
@@ -1073,37 +1204,50 @@ export function TextbookBaseManager({
                   </button>
 
                   {!isDemoMode && parentUser && (
-                    <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[#E2E6EC] pt-3">
+                    <div className="space-y-2.5 border-t border-[#E2E6EC] pt-3">
                       <button
                         type="button"
-                        onClick={() => {
-                          setActiveBookId(book.id);
-                          setSelectedSubjectId(book.subjectId);
-                          setTab('chunks');
-                        }}
-                        className="text-xs font-medium text-[#1E4E68] hover:underline"
+                        disabled={busy}
+                        onClick={() => setManualChapterBook(book)}
+                        className="inline-flex min-h-[34px] w-full items-center justify-center gap-1.5 rounded-lg border border-[#1E4E68]/30 bg-[#F4F8FA] px-3 text-xs font-medium text-[#1E4E68] transition-colors hover:bg-[#E9F0F4] disabled:opacity-50"
                       >
-                        {uiLang === 'ru' ? 'Открыть темы' : 'Deschide teme'}
+                        <BookPlus className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                        <span>
+                          {uiLang === 'ru' ? 'Добавить главу вручную' : 'Adaugă capitol manual'}
+                        </span>
                       </button>
-                      <div className="flex items-center gap-1">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
                         <button
                           type="button"
-                          disabled={busy}
-                          title={uiLang === 'ru' ? 'В архив' : 'Arhivează'}
-                          onClick={() => void handleToggleArchiveBook(book, true)}
-                          className="flex h-8 w-8 items-center justify-center rounded-lg border border-[#E2E6EC] text-[#526071] hover:bg-[#F6F7F9] disabled:opacity-50"
+                          onClick={() => {
+                            setActiveBookId(book.id);
+                            setSelectedSubjectId(book.subjectId);
+                            setTab('chunks');
+                          }}
+                          className="text-xs font-medium text-[#1E4E68] hover:underline"
                         >
-                          <Archive className="h-3.5 w-3.5" aria-hidden="true" />
+                          {uiLang === 'ru' ? 'Открыть темы' : 'Deschide teme'}
                         </button>
-                        <button
-                          type="button"
-                          disabled={busy}
-                          title={uiLang === 'ru' ? 'Удалить учебник' : 'Șterge manualul'}
-                          onClick={() => setDeleteBookTarget(book)}
-                          className="flex h-8 w-8 items-center justify-center rounded-lg border border-[#E2E6EC] text-[#9F2B2B] hover:bg-[#FDF2F2] disabled:opacity-50"
-                        >
-                          <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-                        </button>
+                        <div className="flex items-center gap-1">
+                          <button
+                            type="button"
+                            disabled={busy}
+                            title={uiLang === 'ru' ? 'В архив' : 'Arhivează'}
+                            onClick={() => void handleToggleArchiveBook(book, true)}
+                            className="flex h-8 w-8 items-center justify-center rounded-lg border border-[#E2E6EC] text-[#526071] hover:bg-[#F6F7F9] disabled:opacity-50"
+                          >
+                            <Archive className="h-3.5 w-3.5" aria-hidden="true" />
+                          </button>
+                          <button
+                            type="button"
+                            disabled={busy}
+                            title={uiLang === 'ru' ? 'Удалить учебник' : 'Șterge manualul'}
+                            onClick={() => setDeleteBookTarget(book)}
+                            className="flex h-8 w-8 items-center justify-center rounded-lg border border-[#E2E6EC] text-[#9F2B2B] hover:bg-[#FDF2F2] disabled:opacity-50"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                          </button>
+                        </div>
                       </div>
                     </div>
                   )}
@@ -1604,6 +1748,17 @@ export function TextbookBaseManager({
             </div>
           </div>
         </div>
+      )}
+
+      {/* Модальное окно ручного добавления главы в учебник */}
+      {manualChapterBook && (
+        <AddManualChapterModal
+          book={manualChapterBook}
+          uiLang={uiLang}
+          busy={busy}
+          onClose={() => setManualChapterBook(null)}
+          onSaveChapter={handleSaveManualChapter}
+        />
       )}
     </div>
   );

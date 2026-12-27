@@ -50,7 +50,13 @@ interface ChunkImportFormProps {
   busy: boolean;
   onCommitChunks: (
     drafts: ChunkDraft[],
-    quickTextbookMeta?: { title: string; year: number },
+    quickTextbookMeta?: {
+      title: string;
+      year: number;
+      subject?: string;
+      grade?: number;
+      lang?: StudentLanguage;
+    },
     commitOptions?: {
       onProgress?: (savedCount: number, totalCount: number) => void;
       skipTabSwitch?: boolean;
@@ -96,6 +102,7 @@ interface QuickImportSummary {
   skippedPages: number;
   flaggedCount: number;
   removedDuplicatesCount: number;
+  skippedDuplicatesCount: number;
   cleanedArtifactsCount: number;
   fileKind: TextbookFileKind;
 }
@@ -226,8 +233,8 @@ export function ChunkImportForm({
       if (!fileKind) {
         setError(
           uiLang === 'ru'
-            ? 'Поддерживаются файлы формата .pdf, .md и .txt.'
-            : 'Sunt acceptate fișierele .pdf, .md și .txt.',
+            ? 'Поддерживаются файлы формата .pdf, .json, .md и .txt.'
+            : 'Sunt acceptate fișierele .pdf, .json, .md și .txt.',
         );
         return;
       }
@@ -238,14 +245,14 @@ export function ChunkImportForm({
       setQuickSummary(null);
       setSelectedFile(file);
 
-      const resolvedTitle =
+      let resolvedTitle =
         textbook?.title ||
         cleanFilenameToTitle(file.name) ||
         `${subjectTitleRo} (${formatGradeLabel(grade, uiLang)})`;
       const resolvedYear = textbook?.year ?? new Date().getFullYear();
 
       try {
-        // Шаг 1: Локальное чтение PDF / MD / TXT
+        // Шаг 1: Локальное чтение PDF / JSON / MD / TXT
         setPipelineProgress({
           stage: 'reading',
           percent: 5,
@@ -263,9 +270,13 @@ export function ChunkImportForm({
                   ? uiLang === 'ru'
                     ? `Стр. ${current} из ${total}`
                     : `Pag. ${current} din ${total}`
-                  : uiLang === 'ru'
-                    ? `Раздел ${current} из ${total}`
-                    : `Secțiunea ${current} din ${total}`,
+                  : fileKind === 'json' || fileKind === 'md'
+                    ? uiLang === 'ru'
+                      ? `Глава ${current} из ${total}`
+                      : `Capitolul ${current} din ${total}`
+                    : uiLang === 'ru'
+                      ? `Раздел ${current} из ${total}`
+                      : `Secțiunea ${current} din ${total}`,
             });
           },
         };
@@ -284,14 +295,18 @@ export function ChunkImportForm({
           return;
         }
 
+        if (!textbook && result.importedMeta?.title) {
+          resolvedTitle = result.importedMeta.title.slice(0, BLUEPRINT_LIMITS.textbookTitleMax);
+        }
+
         // Шаг 2: Мгновенная локальная очистка регулярками и нарезка на фрагменты
         setPipelineProgress({
           stage: 'cleaning',
           percent: 45,
           detail:
             uiLang === 'ru'
-              ? `Обработка ${result.extractedPages.length} стр. в браузере…`
-              : `Curățare rapidă pentru ${result.extractedPages.length} pagini…`,
+              ? `Обработка ${result.extractedPages.length} ${fileKind === 'json' || fileKind === 'md' ? 'глав' : 'стр.'} в браузере…`
+              : `Curățare rapidă pentru ${result.extractedPages.length} ${fileKind === 'json' || fileKind === 'md' ? 'capitole' : 'pagini'}…`,
         });
         // Даём браузеру отрисовать смену этапа перед синхронной нарезкой
         await new Promise((resolve) => window.setTimeout(resolve, 16));
@@ -328,6 +343,8 @@ export function ChunkImportForm({
         let totalSaved = 0;
         let totalCloudCommitted = 0;
         let totalUnsynced = 0;
+        let totalRemovedDupParagraphs = 0;
+        let totalSkippedDupChunks = 0;
         let flaggedTotal = 0;
         let anyPartialError = false;
         let hasCreatedTextbook = Boolean(textbook);
@@ -347,7 +364,15 @@ export function ChunkImportForm({
 
           const waveResult = await onCommitChunks(
             wave,
-            hasCreatedTextbook ? undefined : { title: resolvedTitle, year: resolvedYear },
+            hasCreatedTextbook
+              ? undefined
+              : {
+                  title: resolvedTitle,
+                  year: resolvedYear,
+                  subject: result.importedMeta?.subject,
+                  grade: result.importedMeta?.grade,
+                  lang: result.importedMeta?.lang,
+                },
             {
               skipTabSwitch: true,
               silentFeedback: true,
@@ -375,6 +400,8 @@ export function ChunkImportForm({
           totalSaved += waveResult.saved.length;
           totalCloudCommitted += waveResult.cloudCommittedCount;
           totalUnsynced += waveResult.unsyncedIds.length;
+          totalRemovedDupParagraphs += waveResult.removedDuplicateParagraphsCount ?? 0;
+          totalSkippedDupChunks += waveResult.skippedDuplicateChunksCount ?? 0;
           if (waveResult.partialError) {
             anyPartialError = true;
           }
@@ -393,7 +420,7 @@ export function ChunkImportForm({
 
         const multiColPages = result.extractedPages.filter((p) => p.multiColumnDetected).length;
         const topicStats = countUniqueTopicLabels(drafts);
-        let removedDuplicatesCount = 0;
+        let removedDuplicatesCount = totalRemovedDupParagraphs;
         let cleanedArtifactsCount = 0;
         for (const page of result.extractedPages) {
           removedDuplicatesCount +=
@@ -418,6 +445,7 @@ export function ChunkImportForm({
           skippedPages: result.emptyPageNumbers.length,
           flaggedCount: flaggedTotal,
           removedDuplicatesCount,
+          skippedDuplicatesCount: totalSkippedDupChunks,
           cleanedArtifactsCount,
           fileKind,
         });
@@ -522,7 +550,7 @@ export function ChunkImportForm({
 
       const fileKind = getTextbookFileKind(file);
       if (!fileKind) {
-        setError('Поддерживаются файлы формата .pdf, .md и .txt.');
+        setError('Поддерживаются файлы формата .pdf, .json, .md и .txt.');
         return;
       }
 
@@ -575,7 +603,16 @@ export function ChunkImportForm({
         setPreviewItems(items);
         setEditingPreviewId(null);
 
-        const unitLabel = fileKind === 'pdf' ? 'стр.' : 'разд.';
+        if (!textbook && result.importedMeta?.title) {
+          autoFilledTitleRef.current = result.importedMeta.title.slice(
+            0,
+            BLUEPRINT_LIMITS.textbookTitleMax,
+          );
+          setQuickTitle(autoFilledTitleRef.current);
+        }
+
+        const unitLabel =
+          fileKind === 'pdf' ? 'стр.' : fileKind === 'json' || fileKind === 'md' ? 'глав' : 'разд.';
         const skippedNote =
           result.emptyPageNumbers.length > 0
             ? ` Пропущено пустых ${unitLabel}: ${result.emptyPageNumbers.length}.`
@@ -585,7 +622,7 @@ export function ChunkImportForm({
         const topicStats = countUniqueTopicLabels(drafts);
         const topicNote =
           topicStats.namedTopics > 0
-            ? ` Распознано тем: ${topicStats.namedTopics}.`
+            ? ` Распознано глав/тем: ${topicStats.namedTopics}.`
             : ' Заголовки не распознаны — разделы сгруппированы по страницам (можно переименовать).';
 
         setInfo(
@@ -601,7 +638,7 @@ export function ChunkImportForm({
   const handleAdvancedFileChosen = (file: File | null) => {
     if (!file) return;
     if (!isSupportedTextbookFile(file)) {
-      setError('Поддерживаются файлы формата .pdf, .md и .txt.');
+      setError('Поддерживаются файлы формата .pdf, .json, .md и .txt.');
       return;
     }
     setSelectedFile(file);
@@ -936,8 +973,8 @@ export function ChunkImportForm({
   };
 
   const stageSteps: Array<{ id: PipelineStage; label: string }> = [
-    { id: 'reading', label: uiLang === 'ru' ? 'Чтение PDF' : 'Citire PDF' },
-    { id: 'cleaning', label: uiLang === 'ru' ? 'Быстрая очистка' : 'Curățare rapidă' },
+    { id: 'reading', label: uiLang === 'ru' ? 'Чтение файла' : 'Citire fișier' },
+    { id: 'cleaning', label: uiLang === 'ru' ? 'Локальная очистка' : 'Curățare locală' },
     { id: 'saving', label: uiLang === 'ru' ? 'Сохранение в базу' : 'Salvare în bază' },
   ];
 
@@ -956,13 +993,13 @@ export function ChunkImportForm({
           </p>
           <h3 className="font-editorial text-xl font-semibold text-[#141923]">
             {uiLang === 'ru'
-              ? 'Быстрая загрузка учебника (PDF / MD / TXT)'
-              : 'Încărcare rapidă manual (PDF / MD / TXT)'}
+              ? 'Быстрая загрузка учебника (PDF / JSON / MD / TXT)'
+              : 'Încărcare rapidă manual (PDF / JSON / MD / TXT)'}
           </h3>
           <p className="text-sm text-[#526071]">
             {uiLang === 'ru'
-              ? 'Загрузите файл .pdf, .md или .txt: учебник прочитается, очистится и разобьётся на темы в браузере (Markdown — по заголовкам #, ##, ###).'
-              : 'Încarcă un fișier .pdf, .md sau .txt: manualul este citit, curățat și împărțit pe teme local (Markdown — după titluri #, ##, ###).'}
+              ? 'Загрузите .json с жёсткой структурой глав { title, subject, grade, lang, chapters: [{ title, pages, text }] }, Markdown (главы строго по строкам «## »), .txt или .pdf.'
+              : 'Încarcă .json cu structură strictă { title, subject, grade, lang, chapters: [{ title, pages, text }] }, Markdown (capitole strict după „## ”), .txt sau .pdf.'}
           </p>
         </div>
 
@@ -1024,8 +1061,8 @@ export function ChunkImportForm({
                 {isRunningQuick
                   ? selectedFile?.name || (uiLang === 'ru' ? 'Обработка учебника…' : 'Se procesează manualul…')
                   : uiLang === 'ru'
-                    ? 'Перетащите файл .pdf, .md или .txt сюда или нажмите кнопку ниже'
-                    : 'Trage fișierul .pdf, .md sau .txt aici sau apasă butonul de mai jos'}
+                    ? 'Перетащите файл .pdf, .json, .md или .txt сюда или нажмите кнопку ниже'
+                    : 'Trage fișierul .pdf, .json, .md sau .txt aici sau apasă butonul de mai jos'}
               </p>
               <p className="text-xs font-medium text-[#3F4D5E]">
                 {uiLang === 'ru'
@@ -1050,8 +1087,8 @@ export function ChunkImportForm({
                 {isRunningQuick
                   ? stageSteps[activeStageIdx]?.label ?? '…'
                   : uiLang === 'ru'
-                    ? 'Загрузить учебник (.pdf, .md, .txt)'
-                    : 'Încarcă manual (.pdf, .md, .txt)'}
+                    ? 'Загрузить учебник (.pdf, .json, .md, .txt)'
+                    : 'Încarcă manual (.pdf, .json, .md, .txt)'}
               </span>
             </button>
           </div>
@@ -1123,10 +1160,14 @@ export function ChunkImportForm({
                   <p className="tabular-nums">
                     {uiLang === 'ru'
                       ? `Прочитано ${quickSummary.pagesRead} из ${quickSummary.totalPages} ${
-                          quickSummary.fileKind === 'pdf' ? 'стр.' : 'разд.'
+                          quickSummary.fileKind === 'pdf'
+                            ? 'стр.'
+                            : quickSummary.fileKind === 'json' || quickSummary.fileKind === 'md'
+                              ? 'глав'
+                              : 'разд.'
                         } · ${
                           quickSummary.topicsDetected > 0
-                            ? `Распознано тем: ${quickSummary.topicsDetected}`
+                            ? `Глав/тем: ${quickSummary.topicsDetected}`
                             : 'Разделы сгруппированы по страницам (можно переименовать)'
                         } · Сохранено частей: ${quickSummary.savedCount} (${
                           quickSummary.synced
@@ -1136,10 +1177,14 @@ export function ChunkImportForm({
                               : 'локально'
                         }).`
                       : `Citite ${quickSummary.pagesRead} din ${quickSummary.totalPages} ${
-                          quickSummary.fileKind === 'pdf' ? 'pag.' : 'secțiuni'
+                          quickSummary.fileKind === 'pdf'
+                            ? 'pag.'
+                            : quickSummary.fileKind === 'json' || quickSummary.fileKind === 'md'
+                              ? 'capitole'
+                              : 'secțiuni'
                         } · ${
                           quickSummary.topicsDetected > 0
-                            ? `Teme identificate: ${quickSummary.topicsDetected}`
+                            ? `Capitole/teme: ${quickSummary.topicsDetected}`
                             : 'Secțiuni grupate pe pagini (pot fi redenumite)'
                         } · Părți salvate: ${quickSummary.savedCount} (${
                           quickSummary.synced
@@ -1150,8 +1195,20 @@ export function ChunkImportForm({
                         }).`}
                     {quickSummary.skippedPages > 0 &&
                       (uiLang === 'ru'
-                        ? ` Пустых ${quickSummary.fileKind === 'pdf' ? 'стр.' : 'разд.'} пропущено: ${quickSummary.skippedPages}.`
-                        : ` ${quickSummary.fileKind === 'pdf' ? 'Pagini' : 'Secțiuni'} goale sărite: ${quickSummary.skippedPages}.`)}
+                        ? ` Пустых ${
+                            quickSummary.fileKind === 'pdf'
+                              ? 'стр.'
+                              : quickSummary.fileKind === 'json' || quickSummary.fileKind === 'md'
+                                ? 'глав'
+                                : 'разд.'
+                          } пропущено: ${quickSummary.skippedPages}.`
+                        : ` ${
+                            quickSummary.fileKind === 'pdf'
+                              ? 'Pagini'
+                              : quickSummary.fileKind === 'json' || quickSummary.fileKind === 'md'
+                                ? 'Capitole'
+                                : 'Secțiuni'
+                          } goale sărite: ${quickSummary.skippedPages}.`)}
                   </p>
                   {quickSummary.unsyncedDraftCount > 0 && canSyncCloud && (
                     <p className="font-medium text-[#8F4F0E]">
@@ -1161,12 +1218,16 @@ export function ChunkImportForm({
                     </p>
                   )}
                   {(quickSummary.removedDuplicatesCount > 0 ||
+                    quickSummary.skippedDuplicatesCount > 0 ||
                     quickSummary.cleanedArtifactsCount > 0) && (
                     <p className="text-[#2B5A47] tabular-nums">
                       {uiLang === 'ru'
-                        ? `Локальная очистка OCR: ${[
+                        ? `Локальная очистка: ${[
                             quickSummary.removedDuplicatesCount > 0
                               ? `удалено повторов: ${quickSummary.removedDuplicatesCount}`
+                              : null,
+                            quickSummary.skippedDuplicatesCount > 0
+                              ? `пропущено дублей: ${quickSummary.skippedDuplicatesCount}`
                               : null,
                             quickSummary.cleanedArtifactsCount > 0
                               ? `очищено/скрыто артефактов: ${quickSummary.cleanedArtifactsCount}`
@@ -1174,9 +1235,12 @@ export function ChunkImportForm({
                           ]
                             .filter(Boolean)
                             .join(' · ')}.`
-                        : `Curățare locală OCR: ${[
+                        : `Curățare locală: ${[
                             quickSummary.removedDuplicatesCount > 0
                               ? `dubluri eliminate: ${quickSummary.removedDuplicatesCount}`
+                              : null,
+                            quickSummary.skippedDuplicatesCount > 0
+                              ? `dubluri sărite: ${quickSummary.skippedDuplicatesCount}`
                               : null,
                             quickSummary.cleanedArtifactsCount > 0
                               ? `artefacte curățate/ascunse: ${quickSummary.cleanedArtifactsCount}`
@@ -1290,7 +1354,7 @@ export function ChunkImportForm({
                 }`}
               >
                 <FileText className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>{uiLang === 'ru' ? 'Файл (PDF / MD / TXT)' : 'Fișier (PDF / MD / TXT)'}</span>
+                <span>{uiLang === 'ru' ? 'Файл (PDF / JSON / MD / TXT)' : 'Fișier (PDF / JSON / MD / TXT)'}</span>
               </button>
               <button
                 type="button"
@@ -1383,13 +1447,13 @@ export function ChunkImportForm({
                         {selectedFile
                           ? `${selectedFile.name} (${Math.max(1, Math.round(selectedFile.size / 1024))} КБ)`
                           : uiLang === 'ru'
-                            ? 'Перетащите .pdf, .md или .txt для ручной нарезки'
-                            : 'Trage un fișier .pdf, .md sau .txt pentru previzualizare'}
+                            ? 'Перетащите .pdf, .json, .md или .txt для ручной нарезки'
+                            : 'Trage un fișier .pdf, .json, .md sau .txt pentru previzualizare'}
                       </p>
                       <p className="text-[11px] text-[#6E7C8E]">
                         {uiLang === 'ru'
-                          ? 'PDF может содержать ошибки распознавания; очищенный Markdown загружается стабильнее.'
-                          : 'PDF-ul poate conține erori de recunoaștere; Markdown curățat se încarcă mai stabil.'}
+                          ? 'PDF может содержать ошибки распознавания; очищенный Markdown («## ») или JSON загружаются стабильнее.'
+                          : 'PDF-ul poate conține erori de recunoaștere; Markdown curățat („## ”) sau JSON se încarcă mai stabil.'}
                       </p>
                     </div>
                     <button

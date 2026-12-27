@@ -47,12 +47,19 @@ import {
 import {
   addCustomSubject,
   archiveTextbooksForGrade,
+  deleteAllTextbooksAndChunksForParent,
   deleteTextbooksForGrade,
   listActiveBooksForStudent,
   listCustomSubjects,
+  listLocalTextbookChunks,
+  listLocalTextbooks,
   listSubjects,
   removeCustomSubject,
 } from '@/src/modules/textbookBase';
+import {
+  MOLDOVA_CURRICULUM_LABEL,
+  getLanguageBadgeLabel,
+} from '@/src/shared/curriculum';
 import { UI_TEXT, formatGradeLabel, interpolate } from '@/src/shared/i18n';
 import { GRADE_LEVELS, type GradeLevel, type SubjectId, type UiLanguage } from '@/src/shared/types';
 import { DeleteProfileModal } from './DeleteProfileModal';
@@ -127,6 +134,9 @@ export function ParentSettings({
   const [promoteBusy, setPromoteBusy] = useState(false);
   const [confirmClearCache, setConfirmClearCache] = useState(false);
   const [clearCacheBusy, setClearCacheBusy] = useState(false);
+  const [confirmDeleteLegacyBooks, setConfirmDeleteLegacyBooks] = useState(false);
+  const [legacyBooksBusy, setLegacyBooksBusy] = useState(false);
+  const [legacyTick, setLegacyTick] = useState(0);
   const [confirmReset, setConfirmReset] = useState(false);
   const [feedback, setFeedback] = useState<string | null>(null);
   const [cloudBusy, setCloudBusy] = useState(false);
@@ -138,8 +148,19 @@ export function ParentSettings({
   const mutationsLocked = isDemoMode || !parentUser;
   const canWriteCloud = Boolean(!isDemoMode && isFirebaseConfigured && parentUser?.emailVerified);
   void localSubjectsTick;
+  void legacyTick;
   const allSubjects = listSubjects(isDemoMode ? null : parentUser?.uid ?? null);
   const customSubjects = listCustomSubjects(isDemoMode ? null : parentUser?.uid ?? null);
+  const ownerIdForLegacy = isDemoMode ? null : (parentUser?.uid ?? null);
+  const legacyBooks = ownerIdForLegacy
+    ? listLocalTextbooks().filter((b) => b.parentUid === ownerIdForLegacy)
+    : [];
+  const legacyBookIds = new Set(legacyBooks.map((b) => b.id));
+  const legacyChunksCount = ownerIdForLegacy
+    ? listLocalTextbookChunks().filter(
+        (c) => c.parentUid === ownerIdForLegacy || legacyBookIds.has(c.textbookId),
+      ).length
+    : 0;
 
   const handleAddProfile = async (event: React.FormEvent) => {
     event.preventDefault();
@@ -402,9 +423,36 @@ export function ParentSettings({
       await onClearLocalCache();
       setConfirmClearCache(false);
       setLocalSubjectsTick((v) => v + 1);
+      setLegacyTick((v) => v + 1);
       setFeedback(t.resetDoneNotice);
     } finally {
       setClearCacheBusy(false);
+    }
+  };
+
+  const handleDeleteAllLegacyBooks = async () => {
+    if (mutationsLocked || !parentUser || legacyBooksBusy) return;
+    setLegacyBooksBusy(true);
+    try {
+      const result = await deleteAllTextbooksAndChunksForParent(parentUser.uid, {
+        syncCloud: canWriteCloud,
+      });
+      setConfirmDeleteLegacyBooks(false);
+      setLegacyTick((v) => v + 1);
+      onTextbooksChanged?.();
+      setFeedback(
+        uiLang === 'ru'
+          ? `Удалено старых учебников: ${result.deletedBooksCount}, фрагментов: ${result.deletedChunksCount}. Вся статистика и история тестов сохранены.`
+          : `Manuale vechi șterse: ${result.deletedBooksCount}, fragmente: ${result.deletedChunksCount}. Istoricul și statistica testelor au fost păstrate.`,
+      );
+    } catch {
+      setFeedback(
+        uiLang === 'ru'
+          ? 'Не удалось полностью удалить старые учебники из облака. Проверьте интернет и попробуйте снова.'
+          : 'Nu s-au putut șterge toate manualele vechi din cloud. Verifică internetul și încearcă din nou.',
+      );
+    } finally {
+      setLegacyBooksBusy(false);
     }
   };
 
@@ -619,7 +667,7 @@ export function ParentSettings({
         <span>{t.uiLangManagedInHeader}</span>
       </div>
 
-      {/* Firebase Auth & Cloud Sync status */}
+      {/* Parent account & cloud sync status */}
       <div className="rounded-2xl border border-[#E2E6EC] bg-white p-6 space-y-4">
         <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
           <div className="space-y-1">
@@ -802,7 +850,11 @@ export function ParentSettings({
                           </p>
                           <p className="text-xs text-[#6E7C8E]">
                             {formatGradeLabel(profile.grade, uiLang)} ·{' '}
+                            {getLanguageBadgeLabel(profile.language ?? uiLang)} ·{' '}
                             {profile.pinHash ? t.pinSet : c.noPin}
+                          </p>
+                          <p className="text-[11px] text-[#526071]">
+                            {MOLDOVA_CURRICULUM_LABEL[uiLang]}
                           </p>
                         </div>
                       )}
@@ -1048,6 +1100,73 @@ export function ParentSettings({
               </button>
             )}
           </div>
+        </div>
+      </div>
+
+      {/* Очистка старых загруженных учебников (Firestore + localStorage) */}
+      <div className="rounded-2xl border border-[#E2E6EC] bg-white p-6 space-y-4">
+        <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
+          <div className="space-y-1">
+            <div className="flex items-center gap-2">
+              <Trash2 className="h-4 w-4 text-[#8F4F0E]" aria-hidden="true" />
+              <h2 className="font-editorial text-lg font-semibold text-[#141923]">
+                {uiLang === 'ru'
+                  ? 'Старые загруженные учебники (очистка базы)'
+                  : 'Manuale vechi încărcate (curățare bază)'}
+              </h2>
+            </div>
+            <p className="max-w-xl text-sm leading-relaxed text-[#526071]">
+              {uiLang === 'ru'
+                ? 'Учебники больше не нужны для уроков и тестов. Здесь можно безопасно удалить старые файлы и фрагменты из облака и браузера — профили детей и многолетняя статистика сохранятся.'
+                : 'Manualele nu mai sunt necesare pentru lecții și teste. Aici poți șterge în siguranță vechile manuale și fragmente — profilurile copiilor și statistica multianuală rămân intacte.'}
+            </p>
+            <p className="text-xs font-medium text-[#6E7C8E] tabular-nums">
+              {uiLang === 'ru'
+                ? `Найдено в базе: учебников — ${legacyBooks.length}, фрагментов — ${legacyChunksCount}`
+                : `Găsite în bază: manuale — ${legacyBooks.length}, fragmente — ${legacyChunksCount}`}
+            </p>
+          </div>
+
+          {(legacyBooks.length > 0 || legacyChunksCount > 0) && (
+            confirmDeleteLegacyBooks ? (
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  disabled={legacyBooksBusy || mutationsLocked}
+                  onClick={() => void handleDeleteAllLegacyBooks()}
+                  className="inline-flex min-h-[42px] items-center justify-center rounded-xl bg-[#9F2B2B] px-4 py-2 text-xs font-medium text-white hover:bg-[#822121] disabled:opacity-50 whitespace-nowrap shrink-0"
+                >
+                  {legacyBooksBusy
+                    ? c.loading
+                    : uiLang === 'ru'
+                      ? 'Подтвердить удаление'
+                      : 'Confirmă ștergerea'}
+                </button>
+                <button
+                  type="button"
+                  disabled={legacyBooksBusy}
+                  onClick={() => setConfirmDeleteLegacyBooks(false)}
+                  className="inline-flex min-h-[42px] items-center justify-center rounded-xl border border-[#E2E6EC] bg-white px-3.5 text-xs font-medium text-[#526071] whitespace-nowrap shrink-0"
+                >
+                  {c.cancel}
+                </button>
+              </div>
+            ) : (
+              <button
+                type="button"
+                disabled={mutationsLocked}
+                onClick={() => setConfirmDeleteLegacyBooks(true)}
+                className="inline-flex min-h-[42px] items-center justify-center gap-2 rounded-xl border border-[#E2E6EC] bg-white px-4 py-2 text-xs font-medium text-[#9F2B2B] hover:bg-[#FDF2F2] disabled:cursor-not-allowed disabled:opacity-45 whitespace-nowrap shrink-0"
+              >
+                <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>
+                  {uiLang === 'ru'
+                    ? 'Удалить старые учебники'
+                    : 'Șterge manualele vechi'}
+                </span>
+              </button>
+            )
+          )}
         </div>
       </div>
 

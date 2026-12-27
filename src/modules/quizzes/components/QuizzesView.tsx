@@ -1,33 +1,34 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type ChangeEvent } from 'react';
 import {
   CheckCircle2,
-  ClipboardCheck,
+  ImagePlus,
   Loader2,
+  Paperclip,
   RotateCcw,
   Sparkles,
+  X,
   XCircle,
 } from 'lucide-react';
-import { EmptyState } from '@/src/components/EmptyState';
 import { InspectionNote } from '@/src/components/InspectionNote';
 import { recordQuizCompletion } from '@/src/modules/progress';
 import {
-  getChunksForOwnerAndSubject,
   getSubjectApiLabels,
-  groupChunksByTopic,
-  listActiveBooksForStudent,
   listSubjects,
   resolveSubjectShortTitle,
   resolveSubjectTitle,
   type TextbookChunkRecord,
-  type TopicGroup,
 } from '@/src/modules/textbookBase';
 import { getAcademicYearForDate } from '@/src/shared/academicYear';
 import {
-  DEMO_QUIZ_ATTEMPTS,
-  DEMO_TEXTBOOKS,
-  getDemoChunksForSubject,
-  getDemoQuizzes,
-} from '@/src/shared/demoData';
+  MOLDOVA_CURRICULUM_LABEL,
+  getLanguageBadgeLabel,
+  getSuggestedTopicsForSubject,
+} from '@/src/shared/curriculum';
+import { DEMO_QUIZ_ATTEMPTS, getDemoQuizzes } from '@/src/shared/demoData';
+import {
+  compressImageFileForAi,
+  type CompressedImageAttachment,
+} from '@/src/shared/imageAttachment';
 import {
   UI_TEXT,
   formatGradeLabel,
@@ -88,81 +89,29 @@ export function QuizzesView({
   initialTopicTitle,
   onClearInitialChunks,
   onSelectSubject,
-  onGoToLessons,
 }: QuizzesViewProps) {
   const t = UI_TEXT[uiLang].quizzes;
   const demoText = UI_TEXT[uiLang].demo;
   const gradeLabel = formatGradeLabel(grade, uiLang);
+  const langBadge = getLanguageBadgeLabel(uiLang);
+  const curriculumLabel = MOLDOVA_CURRICULUM_LABEL[uiLang];
   const effectiveParentUid = isDemoMode ? null : parentUid;
   const subjectTitle = resolveSubjectTitle(subjectId, uiLang, effectiveParentUid);
   const subjectShort = resolveSubjectShortTitle(subjectId, uiLang, effectiveParentUid);
   const allSubjects = useMemo(() => listSubjects(effectiveParentUid), [effectiveParentUid]);
-
-  const availableBooks = useMemo(
-    () =>
-      isDemoMode
-        ? DEMO_TEXTBOOKS.filter((b) => b.subjectId === subjectId)
-        : listActiveBooksForStudent(parentUid, {
-            studentId: profileId,
-            grade,
-            subjectId,
-          }),
-    [isDemoMode, parentUid, profileId, grade, subjectId],
+  const suggestedTopics = useMemo(
+    () => getSuggestedTopicsForSubject(subjectId, grade, uiLang),
+    [subjectId, grade, uiLang],
   );
 
-  const [selectedTextbookId, setSelectedTextbookId] = useState<string>('');
-
-  useEffect(() => {
-    setSelectedTextbookId((prev) => {
-      if (prev && availableBooks.some((b) => b.id === prev)) return prev;
-      const preferred = availableBooks.find((b) => b.language === uiLang);
-      return preferred?.id ?? availableBooks[0]?.id ?? '';
-    });
-  }, [availableBooks, uiLang]);
-
-  const selectedBook = useMemo(
-    () =>
-      availableBooks.find((b) => b.id === selectedTextbookId) ??
-      availableBooks.find((b) => b.language === uiLang) ??
-      availableBooks[0] ??
-      null,
-    [availableBooks, selectedTextbookId, uiLang],
-  );
-
-  const baseInfo = useMemo(() => {
-    if (isDemoMode) {
-      const book = DEMO_TEXTBOOKS.find((b) => b.subjectId === subjectId) ?? null;
-      return {
-        cleanChunks: getDemoChunksForSubject(subjectId),
-        excludedCount: 0,
-        textbookTitle: book?.title ?? null,
-        textbookLanguage: book?.language ?? null,
-        books: book ? [book] : [],
-      };
-    }
-    if (!selectedBook) {
-      return {
-        cleanChunks: [] as TextbookChunkRecord[],
-        excludedCount: 0,
-        textbookTitle: null,
-        textbookLanguage: null,
-        books: [],
-      };
-    }
-    return getChunksForOwnerAndSubject(parentUid, subjectId, grade, {
-      studentId: profileId,
-      textbookId: selectedBook.id,
-      language: selectedBook.language,
-    });
-  }, [isDemoMode, parentUid, profileId, subjectId, grade, selectedBook]);
-
-  const topicGroups = useMemo(
-    () => groupChunksByTopic(baseInfo.cleanChunks, uiLang),
-    [baseInfo.cleanChunks, uiLang],
-  );
-
-  const [selectedChunkIds, setSelectedChunkIds] = useState<string[]>([]);
+  const [topicInput, setTopicInput] = useState(initialTopicTitle ?? '');
   const [questionCount, setQuestionCount] = useState<5 | 7 | 10>(7);
+  const [attachmentOpen, setAttachmentOpen] = useState(false);
+  const [optionalSnippet, setOptionalSnippet] = useState('');
+  const [attachedImage, setAttachedImage] = useState<CompressedImageAttachment | null>(null);
+  const [attachmentError, setAttachmentError] = useState<string | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+
   const [isGenerating, setIsGenerating] = useState(false);
   const [genError, setGenError] = useState<string | null>(null);
   const [activeQuiz, setActiveQuiz] = useState<QuizDefinition | null>(null);
@@ -194,25 +143,17 @@ export function QuizzesView({
             .filter((a) => a.subjectId === subjectId)
             .sort((a, b) => new Date(b.completedAt).getTime() - new Date(a.completedAt).getTime()),
     );
-    setActiveQuiz(isDemoMode ? nextSaved[0] ?? null : null);
+    setActiveQuiz(isDemoMode ? (nextSaved[0] ?? null) : null);
     setAnswers({});
     setGradingSummary(null);
     setGenError(null);
     setSaveNotice(null);
-  }, [isDemoMode, profileId, subjectId, uiLang]);
-
-  useEffect(() => {
-    if (initialChunks && initialChunks.length > 0) {
-      setSelectedChunkIds(initialChunks.slice(0, 5).map((c) => c.id));
-    } else if (baseInfo.cleanChunks.length > 0) {
-      setSelectedChunkIds((prev) => {
-        const stillValid = prev.filter((id) => baseInfo.cleanChunks.some((c) => c.id === id));
-        return stillValid.length > 0 ? stillValid : [baseInfo.cleanChunks[0].id];
-      });
+    if (initialTopicTitle) {
+      setTopicInput(initialTopicTitle);
     } else {
-      setSelectedChunkIds([]);
+      setTopicInput('');
     }
-  }, [initialChunks, baseInfo.cleanChunks]);
+  }, [isDemoMode, profileId, subjectId, uiLang, initialTopicTitle]);
 
   const allowedSubjectSet = useMemo(
     () =>
@@ -228,62 +169,50 @@ export function QuizzesView({
 
   const subjectAvailability = useMemo(
     () =>
-      allSubjects
-        .map((item) => {
-          const cleanCount = isDemoMode
-            ? getDemoChunksForSubject(item.id).length
-            : getChunksForOwnerAndSubject(parentUid, item.id, grade, {
-                studentId: profileId,
-              }).cleanChunks.length;
-          return {
-            definition: item,
-            cleanCount,
-            enabled: isDemoMode
-              ? (BASE_SUBJECT_IDS as readonly SubjectId[]).includes(item.id)
-              : allowedSubjectSet.has(item.id) || cleanCount > 0,
-          };
-        })
-        .filter((entry) =>
-          isDemoMode
-            ? (BASE_SUBJECT_IDS as readonly SubjectId[]).includes(entry.definition.id)
-            : entry.enabled || entry.definition.id === subjectId,
-        ),
-    [allSubjects, allowedSubjectSet, isDemoMode, parentUid, profileId, grade, subjectId],
+      allSubjects.filter((item) =>
+        isDemoMode
+          ? (BASE_SUBJECT_IDS as readonly SubjectId[]).includes(item.id)
+          : allowedSubjectSet.has(item.id) || item.id === subjectId,
+      ),
+    [allSubjects, allowedSubjectSet, isDemoMode, subjectId],
   );
 
-  const toggleChunkSelection = (chunkId: string) => {
-    setSelectedChunkIds((prev) => {
-      if (prev.includes(chunkId)) {
-        return prev.filter((id) => id !== chunkId);
+  const handleImagePick = async (event: ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (!file) return;
+    setAttachmentError(null);
+    try {
+      const compressed = await compressImageFileForAi(file);
+      setAttachedImage(compressed);
+    } catch (err) {
+      const code = err instanceof Error ? err.message : '';
+      if (code === 'FILE_TOO_LARGE') {
+        setAttachmentError(
+          uiLang === 'ru'
+            ? 'Файл слишком большой (максимум 15 МБ).'
+            : 'Fișierul este prea mare (maxim 15 MB).',
+        );
+      } else {
+        setAttachmentError(
+          uiLang === 'ru'
+            ? 'Не удалось загрузить изображение. Выберите JPG, PNG или WebP.'
+            : 'Nu s-a putut încărca imaginea. Alege JPG, PNG sau WebP.',
+        );
       }
-      if (prev.length >= 5) {
-        return [...prev.slice(1), chunkId];
-      }
-      return [...prev, chunkId];
-    });
+    }
   };
 
-  const toggleTopicSelection = (group: TopicGroup) => {
-    const groupIds = group.chunks.map((c) => c.id);
-    setSelectedChunkIds((prev) => {
-      const hasAnyFromGroup = groupIds.some((id) => prev.includes(id));
-      const allFromGroupSelected =
-        groupIds.length > 0 && groupIds.every((id) => prev.includes(id));
-      if (allFromGroupSelected || (groupIds.length > 5 && hasAnyFromGroup)) {
-        return prev.filter((id) => !groupIds.includes(id));
-      }
-      const nextWithoutGroup = prev.filter((id) => !groupIds.includes(id));
-      const merged = [...nextWithoutGroup, ...groupIds];
-      return merged.slice(-5);
-    });
-  };
+  const canGenerate =
+    !isDemoMode &&
+    !isGenerating &&
+    (topicInput.trim().length >= 2 ||
+      optionalSnippet.trim().length >= 20 ||
+      Boolean(attachedImage) ||
+      Boolean(initialChunks && initialChunks.length > 0));
 
   const handleGenerateQuiz = async () => {
-    if (isDemoMode) return;
-    const chosenChunks = baseInfo.cleanChunks.filter((chunk) =>
-      selectedChunkIds.includes(chunk.id),
-    );
-    if (chosenChunks.length === 0 || isGenerating) return;
+    if (!canGenerate) return;
 
     setIsGenerating(true);
     setGenError(null);
@@ -292,24 +221,7 @@ export function QuizzesView({
     setAnswers({});
 
     try {
-      const matchingGroups = topicGroups.filter((group) =>
-        group.chunks.some((c) => selectedChunkIds.includes(c.id)),
-      );
-      let resolvedTopicTitle = initialTopicTitle || '';
-      if (!resolvedTopicTitle && matchingGroups.length === 1) {
-        const onlyGroup = matchingGroups[0];
-        const selectedParts = onlyGroup.parts.filter((p) => selectedChunkIds.includes(p.id));
-        resolvedTopicTitle =
-          selectedParts.length === 1 && onlyGroup.parts.length > 1
-            ? `${onlyGroup.title} — ${selectedParts[0].partLabel}`
-            : onlyGroup.title;
-      }
-      const topicTitle =
-        resolvedTopicTitle ||
-        chosenChunks[0].topic ||
-        chosenChunks[0].chapter ||
-        subjectTitle;
-
+      const resolvedTopic = topicInput.trim() || initialTopicTitle?.trim() || subjectTitle;
       const subjectLabels = getSubjectApiLabels(subjectId, effectiveParentUid);
       const generated = await generateQuizApi({
         subjectId,
@@ -317,9 +229,13 @@ export function QuizzesView({
         subjectNameRo: subjectLabels.subjectNameRo,
         grade,
         uiLang,
-        chunks: chosenChunks,
         questionCount,
-        topicTitle,
+        topicTitle: resolvedTopic,
+        curriculum: 'moldova_mec',
+        optionalSnippet: optionalSnippet.trim() || undefined,
+        imageBase64: attachedImage?.base64,
+        imageMimeType: attachedImage?.mimeType,
+        chunks: initialChunks && initialChunks.length > 0 ? initialChunks : undefined,
       });
 
       const definition: QuizDefinition = {
@@ -327,11 +243,10 @@ export function QuizzesView({
         subjectId,
         grade,
         studentId: profileId,
-        textbookId: selectedBook?.id,
-        language: selectedBook?.language ?? uiLang,
-        title: generated.title,
+        language: uiLang,
+        title: generated.title || resolvedTopic,
         lessonId: null,
-        sourceChunkIds: chosenChunks.map((c) => c.id),
+        sourceChunkIds: initialChunks ? initialChunks.map((c) => c.id) : [],
         requestedQuestionCount: questionCount,
         insufficientMaterial: generated.insufficientMaterial,
         materialNoteRo: generated.materialNoteRo,
@@ -393,12 +308,9 @@ export function QuizzesView({
     const attemptGrade = activeQuiz.grade ?? grade;
     const academicYear = getAcademicYearForDate(now);
     const weakTopics = Array.from(
-      new Set(
-        summary.errorRecords
-          .map((e) => e.topicTitle.trim())
-          .filter(Boolean),
-      ),
+      new Set(summary.errorRecords.map((e) => e.topicTitle.trim()).filter(Boolean)),
     ).slice(0, 12);
+
     const attempt: QuizAttempt = {
       id: createId('att'),
       profileId,
@@ -424,7 +336,7 @@ export function QuizzesView({
             subjectId: activeQuiz.subjectId,
             grade: attemptGrade,
             academicYear,
-            language: activeQuiz.language ?? selectedBook?.language ?? uiLang,
+            language: activeQuiz.language ?? uiLang,
             topicTitle: activeQuiz.title.slice(0, 160),
             durationMinutes: elapsedMinutes,
             kind: 'quiz',
@@ -456,29 +368,30 @@ export function QuizzesView({
       <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
         <div className="space-y-1.5">
           <p className="text-xs font-medium text-[#6E7C8E]">
-            {interpolate(t.eyebrow, { subject: subjectTitle, grade: gradeLabel })}
+            {curriculumLabel} · {gradeLabel} · {langBadge}
           </p>
           <h1 className="font-editorial text-2xl font-semibold tracking-tight text-[#141923] sm:text-3xl">
             {t.title}
           </h1>
-          <p className="max-w-2xl text-sm leading-relaxed text-[#526071]">{t.subtitle}</p>
+          <p className="max-w-2xl text-sm leading-relaxed text-[#526071]">
+            {uiLang === 'ru'
+              ? 'Введи тему или выбери из списка — тест из 5, 7 или 10 вопросов будет создан сразу, без загрузки PDF.'
+              : 'Introdu tema sau alege din listă — un test de 5, 7 sau 10 întrebări va fi generat imediat, fără încărcare PDF.'}
+          </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-1 rounded-xl border border-[#E2E6EC] bg-[#F0F2F5] p-1">
-          {subjectAvailability.map(({ definition, enabled }) => {
+          {subjectAvailability.map((definition) => {
             const active = definition.id === subjectId;
             return (
               <button
                 key={definition.id}
                 type="button"
-                disabled={!enabled && !active}
                 onClick={() => onSelectSubject(definition.id)}
                 className={`min-h-[36px] rounded-lg px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
                   active
                     ? 'bg-white text-[#141923] shadow-sm'
-                    : enabled
-                      ? 'text-[#526071] hover:text-[#141923]'
-                      : 'cursor-not-allowed text-[#9AA4B2]'
+                    : 'text-[#526071] hover:text-[#141923]'
                 }`}
               >
                 {resolveSubjectShortTitle(definition.id, uiLang, effectiveParentUid)}
@@ -488,29 +401,13 @@ export function QuizzesView({
         </div>
       </div>
 
-      <InspectionNote enabled={testMode} title={uiLang === 'ru' ? 'Модуль тестов (5–12 кл.)' : 'Modul teste (clasele V–XII)'}>
+      <InspectionNote enabled={testMode} title={uiLang === 'ru' ? 'Тесты по теме (MEC)' : 'Teste pe temă (MEC)'}>
         {uiLang === 'ru'
-          ? `Вопросы генерируются через Gemini Flash-Lite строго по выбранным фрагментам для «${gradeLabel}». Язык: ${uiLang.toUpperCase()}. Проверка выполняется в коде (grader.ts).`
-          : `Întrebările sunt generate prin Gemini Flash-Lite strict din fragmentele pentru ${gradeLabel}. Limbă: ${uiLang.toUpperCase()}. Verificarea este deterministă în cod (grader.ts).`}
+          ? `Генерация тестов напрямую по теме для «${curriculumLabel}» (${gradeLabel}, ${langBadge}). Проверка ответов детерминирована (grader.ts).`
+          : `Generare directă pe temă conform „${curriculumLabel}” (${gradeLabel}, ${langBadge}). Verificarea este deterministă (grader.ts).`}
       </InspectionNote>
 
-      {baseInfo.cleanChunks.length === 0 ? (
-        <EmptyState
-          icon={ClipboardCheck}
-          meta={t.emptyMeta}
-          title={t.emptyTitle}
-          description={interpolate(t.emptyDesc, { grade: gradeLabel })}
-          action={
-            <button
-              type="button"
-              onClick={onGoToLessons}
-              className="inline-flex min-h-[44px] items-center justify-center rounded-xl border border-[#E2E6EC] bg-[#F6F7F9] px-4 py-2 text-sm font-medium text-[#141923] transition-colors hover:bg-[#E9F0F4] whitespace-nowrap shrink-0"
-            >
-              {t.backToLessons}
-            </button>
-          }
-        />
-      ) : activeQuiz ? (
+      {activeQuiz ? (
         <div className="space-y-5">
           <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#E2E6EC] bg-white px-6 py-4">
             <div>
@@ -541,18 +438,9 @@ export function QuizzesView({
               }}
               className="min-h-[40px] rounded-xl border border-[#E2E6EC] bg-[#F6F7F9] px-4 py-2 text-xs font-medium text-[#141923] transition-colors hover:bg-[#E9F0F4] whitespace-nowrap shrink-0"
             >
-              {t.chooseOtherChunks}
+              {uiLang === 'ru' ? 'Новый тест по другой теме' : 'Test nou pe altă temă'}
             </button>
           </div>
-
-          {activeQuiz.insufficientMaterial && (
-            <div className="space-y-1.5 rounded-2xl border border-[#E2D4C0] bg-[#FAF3EA] px-5 py-3.5 text-xs leading-relaxed text-[#5C3409]">
-              <p>
-                {(uiLang === 'ru' ? activeQuiz.materialNoteRu : activeQuiz.materialNoteRo) ||
-                  interpolate(t.insufficientFallback, { count: activeQuiz.questions.length })}
-              </p>
-            </div>
-          )}
 
           {gradingSummary && (
             <div className="rounded-2xl border border-[#E2E6EC] bg-white p-6">
@@ -603,7 +491,9 @@ export function QuizzesView({
                     <span>
                       {interpolate(t.questionIndex, { index: qIndex + 1 })} ·{' '}
                       {getQuestionTypeLabel(question.type, uiLang)}
-                      {question.sourcePage ? ` · p. ${question.sourcePage}` : ''}
+                      {question.sourcePage && question.sourcePage > 0
+                        ? ` · p. ${question.sourcePage}`
+                        : ''}
                     </span>
                     {graded && (
                       <span
@@ -663,7 +553,7 @@ export function QuizzesView({
                   )}
 
                   {question.type === 'true_false' && (
-                    <div className="grid grid-cols-2 gap-3 max-w-md">
+                    <div className="grid max-w-md grid-cols-2 gap-3">
                       {[true, false].map((boolVal) => {
                         const selected = current.booleanValue === boolVal;
                         const expectedBool =
@@ -737,22 +627,6 @@ export function QuizzesView({
                       <p className="text-[#526071]">
                         {uiLang === 'ru' ? graded.explanationRu : graded.explanationRo}
                       </p>
-                      {testMode && (
-                        <div
-                          lang="ru"
-                          className="space-y-1 rounded-xl bg-[#FAF3EA] px-3 py-2 text-xs text-[#5C3409]"
-                        >
-                          <p>
-                            {uiLang === 'ru' ? `RO: ${graded.explanationRo}` : `RU: ${graded.explanationRu}`}
-                          </p>
-                          {question.type === 'short_answer' && question.acceptedKeywords && (
-                            <p className="font-mono text-[11px]">
-                              Ключевые слова: [{question.acceptedKeywords.join(', ')}] · совпало: [
-                              {graded.matchedKeywords.join(', ')}]
-                            </p>
-                          )}
-                        </div>
-                      )}
                     </div>
                   )}
                 </div>
@@ -775,109 +649,159 @@ export function QuizzesView({
         </div>
       ) : (
         <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
-          <div className="space-y-4 rounded-2xl border border-[#E2E6EC] bg-white p-6 lg:col-span-2">
-            <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-              <div className="space-y-1">
-                <h2 className="font-editorial text-lg font-semibold text-[#141923]">
-                  {t.createTitle}
-                </h2>
-                <p className="text-xs text-[#6E7C8E] tabular-nums">
-                  {interpolate(t.createDesc, { selected: selectedChunkIds.length })}
-                </p>
-              </div>
-              {selectedBook && (
-                availableBooks.length > 1 ? (
-                  <select
-                    aria-label={uiLang === 'ru' ? 'Учебник' : 'Manual'}
-                    value={selectedBook.id}
-                    onChange={(e) => setSelectedTextbookId(e.target.value)}
-                    className="rounded-xl border border-[#E2E6EC] bg-[#F6F7F9] px-3 py-1.5 text-xs font-medium text-[#141923] outline-none focus:border-[#1E4E68]"
-                  >
-                    {availableBooks.map((book) => (
-                      <option key={book.id} value={book.id}>
-                        {book.title} ({book.language.toUpperCase()})
-                      </option>
-                    ))}
-                  </select>
-                ) : (
-                  <span className="rounded-xl border border-[#E2E6EC] bg-[#F6F7F9] px-3 py-1.5 text-xs font-medium text-[#526071] max-w-full truncate">
-                    {selectedBook.title} · {selectedBook.language.toUpperCase()}
-                  </span>
-                )
-              )}
+          <div className="space-y-5 rounded-2xl border border-[#E2E6EC] bg-white p-6 lg:col-span-2">
+            <div className="space-y-1">
+              <h2 className="font-editorial text-lg font-semibold text-[#141923]">
+                {uiLang === 'ru' ? 'Создать тест по теме' : 'Creează un test pe temă'}
+              </h2>
+              <p className="text-xs text-[#6E7C8E]">
+                {uiLang === 'ru'
+                  ? `Предмет: ${subjectTitle} · ${gradeLabel} · ${curriculumLabel}`
+                  : `Materia: ${subjectTitle} · ${gradeLabel} · ${curriculumLabel}`}
+              </p>
             </div>
 
-            <div className="max-h-[380px] divide-y divide-[#E2E6EC] overflow-y-auto rounded-xl border border-[#E2E6EC]">
-              {topicGroups.map((group) => {
-                const groupIds = group.chunks.map((c) => c.id);
-                const selectedInGroup = groupIds.filter((id) => selectedChunkIds.includes(id)).length;
-                const allSelected = selectedInGroup === groupIds.length && groupIds.length > 0;
-                const partiallySelected = selectedInGroup > 0 && !allSelected;
+            <div className="space-y-2.5">
+              <label htmlFor="quiz-topic-input" className="block text-xs font-semibold text-[#526071]">
+                {uiLang === 'ru' ? 'Тема теста' : 'Tema testului'}
+              </label>
+              <input
+                id="quiz-topic-input"
+                type="text"
+                value={topicInput}
+                maxLength={200}
+                disabled={isGenerating || isDemoMode}
+                onChange={(e) => setTopicInput(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && canGenerate) {
+                    e.preventDefault();
+                    void handleGenerateQuiz();
+                  }
+                }}
+                placeholder={
+                  uiLang === 'ru'
+                    ? 'Например: Фотосинтез, Теорема Пифагора, Штефан чел Маре...'
+                    : 'Ex.: Fotosinteza, Teorema lui Pitagora, Ștefan cel Mare...'
+                }
+                className="min-h-[46px] w-full rounded-xl border border-[#CBD2DC] bg-[#FAFBFC] px-4 py-2.5 text-sm text-[#141923] placeholder:text-[#8A94A3] outline-none focus:border-[#1E4E68] focus:bg-white disabled:opacity-60"
+              />
 
-                return (
-                  <div
-                    key={group.key}
-                    className={`px-4 py-3.5 transition-colors ${
-                      selectedInGroup > 0 ? 'bg-[#E9F0F4]/50' : 'hover:bg-[#F6F7F9]'
-                    }`}
-                  >
-                    <label className="flex cursor-pointer items-start gap-3">
+              <div className="flex flex-wrap gap-1.5">
+                {suggestedTopics.map((suggestion) => {
+                  const selected = topicInput.trim() === suggestion;
+                  return (
+                    <button
+                      key={suggestion}
+                      type="button"
+                      disabled={isGenerating || isDemoMode}
+                      onClick={() => setTopicInput(suggestion)}
+                      className={`rounded-lg border px-2.5 py-1 text-left text-xs font-medium transition-colors ${
+                        selected
+                          ? 'border-[#1E4E68] bg-[#E9F0F4] text-[#173E53]'
+                          : 'border-[#E2E6EC] bg-[#FAFBFC] text-[#526071] hover:border-[#1E4E68]/50 hover:text-[#141923]'
+                      }`}
+                    >
+                      {suggestion}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {!isDemoMode && (
+              <div className="rounded-xl border border-[#E2E6EC] bg-[#F6F7F9]/70 px-4 py-3">
+                <button
+                  type="button"
+                  onClick={() => setAttachmentOpen((prev) => !prev)}
+                  className="inline-flex items-center gap-2 text-xs font-medium text-[#1E4E68] hover:underline"
+                >
+                  <Paperclip className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>
+                    {uiLang === 'ru'
+                      ? 'Добавить фрагмент / фото страницы (необязательно)'
+                      : 'Adaugă fragment / poză de pagină (opțional)'}
+                  </span>
+                </button>
+
+                {attachmentOpen && (
+                  <div className="mt-3 space-y-3">
+                    <textarea
+                      rows={3}
+                      value={optionalSnippet}
+                      maxLength={8000}
+                      onChange={(e) => setOptionalSnippet(e.target.value)}
+                      placeholder={
+                        uiLang === 'ru'
+                          ? 'Вставьте текст параграфа или конспекта, чтобы вопросы опирались на него...'
+                          : 'Lipește un scurt fragment sau notițele din lecție...'
+                      }
+                      className="w-full rounded-lg border border-[#CBD2DC] bg-white px-3 py-2 text-xs text-[#141923] placeholder:text-[#8A94A3] outline-none focus:border-[#1E4E68]"
+                    />
+
+                    <div className="flex flex-wrap items-center gap-3">
                       <input
-                        type="checkbox"
-                        checked={allSelected}
-                        ref={(el) => {
-                          if (el) el.indeterminate = partiallySelected;
-                        }}
-                        onChange={() => toggleTopicSelection(group)}
-                        className="mt-1 h-4 w-4 shrink-0 accent-[#1E4E68]"
+                        ref={fileInputRef}
+                        type="file"
+                        accept="image/*"
+                        onChange={(e) => void handleImagePick(e)}
+                        className="sr-only"
                       />
-                      <div className="min-w-0 flex-1 space-y-0.5">
-                        <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
-                          <span className="text-sm font-semibold text-[#141923]">
-                            {group.title}
-                          </span>
-                          {!group.isFallbackTitle && (
-                            <span className="text-xs font-medium text-[#526071] tabular-nums">
-                              ({group.pageRangeLabel})
-                            </span>
-                          )}
-                        </div>
-                        <p className="text-xs text-[#6E7C8E] tabular-nums">
-                          {group.chapter ? `${group.chapter} · ` : ''}
-                          {group.parts.length > 1
-                            ? uiLang === 'ru'
-                              ? `${group.parts.length} ${group.parts.length <= 4 ? 'части' : 'частей'}`
-                              : `${group.parts.length} părți`
-                            : `${group.totalWords} ${uiLang === 'ru' ? 'слов' : 'cuv.'}`}
-                        </p>
-                      </div>
-                    </label>
+                      <button
+                        type="button"
+                        onClick={() => fileInputRef.current?.click()}
+                        className="inline-flex min-h-[36px] items-center gap-2 rounded-lg border border-[#CBD2DC] bg-white px-3 text-xs font-medium text-[#141923] hover:bg-[#E9F0F4]"
+                      >
+                        <ImagePlus className="h-3.5 w-3.5 text-[#1E4E68]" aria-hidden="true" />
+                        <span>
+                          {uiLang === 'ru' ? 'Прикрепить фото страницы' : 'Atașează poză pagină'}
+                        </span>
+                      </button>
 
-                    {group.parts.length > 1 && (
-                      <div className="mt-2.5 flex flex-wrap gap-1.5 pl-7">
-                        {group.parts.map((part) => {
-                          const partChecked = selectedChunkIds.includes(part.id);
-                          return (
-                            <button
-                              key={part.id}
-                              type="button"
-                              onClick={() => toggleChunkSelection(part.id)}
-                              className={`inline-flex min-h-[30px] items-center rounded-lg border px-2.5 text-xs font-medium tabular-nums transition-colors ${
-                                partChecked
-                                  ? 'border-[#1E4E68] bg-[#1E4E68] text-white'
-                                  : 'border-[#CBD2DC] bg-white text-[#526071] hover:border-[#1E4E68] hover:text-[#141923]'
-                              }`}
-                            >
-                              {part.partLabel} ({part.pageRangeLabel})
-                            </button>
-                          );
-                        })}
+                      {(optionalSnippet.trim() || attachedImage) && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setOptionalSnippet('');
+                            setAttachedImage(null);
+                            setAttachmentError(null);
+                          }}
+                          className="text-xs font-medium text-[#9F2B2B] hover:underline"
+                        >
+                          {uiLang === 'ru' ? 'Очистить вложение' : 'Elimină atașamentul'}
+                        </button>
+                      )}
+                    </div>
+
+                    {attachmentError && (
+                      <p className="text-xs text-[#9F2B2B]" role="alert">
+                        {attachmentError}
+                      </p>
+                    )}
+
+                    {attachedImage && (
+                      <div className="flex items-center gap-3 rounded-lg border border-[#E2E6EC] bg-white p-2">
+                        <img
+                          src={attachedImage.previewUrl}
+                          alt={attachedImage.fileName}
+                          className="h-14 w-14 rounded-md border border-[#E2E6EC] object-cover"
+                        />
+                        <p className="min-w-0 flex-1 truncate text-xs font-medium text-[#141923]">
+                          {attachedImage.fileName}
+                        </p>
+                        <button
+                          type="button"
+                          onClick={() => setAttachedImage(null)}
+                          aria-label={uiLang === 'ru' ? 'Удалить фото' : 'Șterge poza'}
+                          className="flex h-8 w-8 items-center justify-center rounded-lg text-[#526071] hover:bg-[#F6F7F9]"
+                        >
+                          <X className="h-4 w-4" aria-hidden="true" />
+                        </button>
                       </div>
                     )}
                   </div>
-                );
-              })}
-            </div>
+                )}
+              </div>
+            )}
 
             {genError && (
               <div className="rounded-xl bg-[#FAF3EA] px-4 py-3 text-xs text-[#5C3409]">
@@ -913,8 +837,8 @@ export function QuizzesView({
 
               <button
                 type="button"
-                disabled={isDemoMode || selectedChunkIds.length === 0 || isGenerating}
-                onClick={handleGenerateQuiz}
+                disabled={!canGenerate}
+                onClick={() => void handleGenerateQuiz()}
                 className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl bg-[#1E4E68] px-5 py-2.5 text-sm font-medium text-white transition-colors hover:bg-[#173E53] disabled:cursor-not-allowed disabled:opacity-50 whitespace-nowrap shrink-0"
               >
                 {isGenerating ? (

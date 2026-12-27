@@ -20,7 +20,6 @@ import {
 } from '@/src/modules/profiles';
 import { listErrorRecords } from '@/src/modules/errorAnalysis';
 import {
-  TextbookBaseManager,
   listSubjects,
   resolveSubjectShortTitle,
   resolveSubjectTitle,
@@ -303,7 +302,7 @@ export function ParentCabinet({
           <p className="max-w-2xl text-sm leading-relaxed text-[#526071]">{navMeta.subtitle}</p>
         </div>
 
-        {section !== 'settings' && section !== 'textbook_base' && profiles.length > 0 && (
+        {section !== 'settings' && profiles.length > 0 && (
           <div className="flex flex-wrap items-center gap-1 rounded-xl border border-[#E2E6EC] bg-[#F0F2F5] p-1">
             {profiles.map((profile) => {
               const active = profile.id === effectiveProfileId;
@@ -325,20 +324,6 @@ export function ParentCabinet({
           </div>
         )}
       </div>
-
-      {section === 'textbook_base' && (
-        <TextbookBaseManager
-          parentUser={parentUser}
-          profiles={profiles}
-          selectedProfileId={effectiveProfileId}
-          onSelectProfileId={onSelectProfileId}
-          defaultGrade={effectiveGrade}
-          uiLang={uiLang}
-          isDemoMode={isDemoMode}
-          onOpenParentAuth={onOpenParentAuth}
-          onSubjectsChanged={onSubjectsChanged}
-        />
-      )}
 
       {section === 'yearly_progress' && (
         <MultiYearProgressView

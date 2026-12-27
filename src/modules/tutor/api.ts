@@ -92,7 +92,13 @@ export async function askTutorApi(params: {
   grade: GradeLevel;
   uiLang: UiLanguage;
   question: string;
-  chunks: TextbookChunkRecord[];
+  topic?: string;
+  curriculum?: 'moldova_mec';
+  optionalSnippet?: string;
+  imageBase64?: string;
+  imageMimeType?: string;
+  history?: Array<{ role: 'student' | 'mentor'; content: string }>;
+  chunks?: TextbookChunkRecord[];
   testMode: boolean;
 }): Promise<TutorAskResponse> {
   const { uiLang } = params;
@@ -123,8 +129,14 @@ export async function askTutorApi(params: {
           grade: params.grade,
           uiLang: params.uiLang,
           question: params.question,
+          topic: params.topic,
+          curriculum: params.curriculum ?? 'moldova_mec',
+          optionalSnippet: params.optionalSnippet,
+          imageBase64: params.imageBase64,
+          imageMimeType: params.imageMimeType,
+          history: params.history,
           testMode: params.testMode,
-          chunks: params.chunks.map((chunk) => ({
+          chunks: (params.chunks ?? []).map((chunk) => ({
             id: chunk.id,
             chapter: chunk.chapter,
             topic: chunk.topic,

@@ -108,6 +108,8 @@ export default function App() {
   const [authReady, setAuthReady] = useState(false);
   const [pendingQuizChunks, setPendingQuizChunks] = useState<TextbookChunkRecord[] | null>(null);
   const [pendingQuizTopic, setPendingQuizTopic] = useState<string>('');
+  const [pendingTutorTopic, setPendingTutorTopic] = useState<string>('');
+  const [pendingTutorAutoAsk, setPendingTutorAutoAsk] = useState<boolean>(false);
   const [dataSyncVersion, setDataSyncVersion] = useState(0);
   const [subjectsVersion, setSubjectsVersion] = useState(0);
 
@@ -411,6 +413,20 @@ export default function App() {
     setStudentTab('quizzes');
   };
 
+  const handleStartTopicLesson = (subjectId: SubjectId, topicTitle: string) => {
+    setSelectedSubjectId(subjectId);
+    setPendingTutorTopic(topicTitle);
+    setPendingTutorAutoAsk(Boolean(topicTitle.trim()));
+    setStudentTab('tutor');
+  };
+
+  const handleStartTopicQuiz = (subjectId: SubjectId, topicTitle: string) => {
+    setSelectedSubjectId(subjectId);
+    setPendingQuizChunks(null);
+    setPendingQuizTopic(topicTitle);
+    setStudentTab('quizzes');
+  };
+
   const handleClearLocalCache = async () => {
     if (isDemoMode) return;
     clearEduMentorCacheAndDrafts();
@@ -587,6 +603,8 @@ export default function App() {
               isDemoMode={isDemoMode}
               onNavigate={setStudentTab}
               onOpenSubject={handleOpenSubject}
+              onStartTopicLesson={handleStartTopicLesson}
+              onStartTopicQuiz={handleStartTopicQuiz}
             />
           )}
           {studentTab === 'tutor' && (
@@ -601,8 +619,15 @@ export default function App() {
               activeSubjectIds={activeProfileSubjectIds}
               testMode={testMode}
               isDemoMode={isDemoMode}
+              initialTopic={pendingTutorTopic}
+              autoAskInitialTopic={pendingTutorAutoAsk}
+              onClearInitialTopic={() => {
+                setPendingTutorTopic('');
+                setPendingTutorAutoAsk(false);
+              }}
               onSelectSubject={setSelectedSubjectId}
               onStartQuizFromChunks={handleStartQuizFromChunks}
+              onStartQuizForTopic={handleStartTopicQuiz}
             />
           )}
           {studentTab === 'quizzes' && (

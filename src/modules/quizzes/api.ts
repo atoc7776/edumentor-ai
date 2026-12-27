@@ -55,9 +55,13 @@ export async function generateQuizApi(params: {
   subjectNameRo?: string;
   grade: GradeLevel;
   uiLang: UiLanguage;
-  chunks: TextbookChunkRecord[];
+  chunks?: TextbookChunkRecord[];
   questionCount: number;
   topicTitle?: string;
+  curriculum?: 'moldova_mec';
+  optionalSnippet?: string;
+  imageBase64?: string;
+  imageMimeType?: string;
 }): Promise<GenerateQuizResponse> {
   const { uiLang } = params;
   if (typeof navigator !== 'undefined' && navigator.onLine === false) {
@@ -87,7 +91,11 @@ export async function generateQuizApi(params: {
           uiLang: params.uiLang,
           questionCount: params.questionCount,
           topicTitle: params.topicTitle,
-          chunks: params.chunks.map((chunk) => ({
+          curriculum: params.curriculum ?? 'moldova_mec',
+          optionalSnippet: params.optionalSnippet,
+          imageBase64: params.imageBase64,
+          imageMimeType: params.imageMimeType,
+          chunks: (params.chunks ?? []).map((chunk) => ({
             id: chunk.id,
             chapter: chunk.chapter,
             topic: chunk.topic,

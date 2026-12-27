@@ -562,8 +562,18 @@ export function groupChunksByTopic(
   for (const entry of chunkRanges) {
     const rawTopic = entry.chunk.topic.trim();
     const rawChapter = entry.chunk.chapter.trim();
-    const explicitTopic = isPlausibleHeading(rawTopic) ? rawTopic : '';
-    const explicitChapter = isPlausibleHeading(rawChapter) ? rawChapter : '';
+    // Если глава задана явно (JSON / «## » Markdown / ручной конструктор: chapter === topic), сохраняем её дословно
+    const isExplicitExactChapter = rawChapter.length > 0 && rawChapter === rawTopic;
+    const explicitTopic = isExplicitExactChapter
+      ? rawTopic
+      : isPlausibleHeading(rawTopic)
+        ? rawTopic
+        : '';
+    const explicitChapter = isExplicitExactChapter
+      ? rawChapter
+      : isPlausibleHeading(rawChapter)
+        ? rawChapter
+        : '';
     const displayLabel = explicitTopic || explicitChapter;
     const isFallbackTitle = displayLabel.length === 0;
     const last = rawGroups[rawGroups.length - 1];

@@ -1,18 +1,26 @@
-import { ArrowRight, BookOpen, ClipboardCheck, RotateCcw } from 'lucide-react';
+import { useMemo, useState } from 'react';
+import {
+  ArrowRight,
+  BookOpen,
+  ClipboardCheck,
+  GraduationCap,
+  RotateCcw,
+  Sparkles,
+} from 'lucide-react';
 import { InspectionNote } from '@/src/components/InspectionNote';
 import { getOverallProgress } from '@/src/modules/progress';
 import { getProfileActiveSubjectIds, type StudentProfile } from '@/src/modules/profiles';
-import {
-  getChunksForOwnerAndSubject,
-  listSubjects,
-  resolveSubjectTitle,
-} from '@/src/modules/textbookBase';
+import { listSubjects, resolveSubjectTitle } from '@/src/modules/textbookBase';
 import { getLatestLessonContinuation } from '@/src/modules/tutor';
+import {
+  MOLDOVA_CURRICULUM_LABEL,
+  getLanguageBadgeLabel,
+  getSuggestedTopicsForSubject,
+} from '@/src/shared/curriculum';
 import {
   DEMO_ERROR_RECORDS,
   DEMO_QUIZ_ATTEMPTS,
   DEMO_STUDY_SESSIONS,
-  getDemoChunksForSubject,
 } from '@/src/shared/demoData';
 import {
   UI_TEXT,
@@ -34,6 +42,8 @@ interface StudentHomeViewProps {
   isDemoMode?: boolean;
   onNavigate: (tab: StudentTabId) => void;
   onOpenSubject: (subjectId: SubjectId) => void;
+  onStartTopicLesson: (subjectId: SubjectId, topic: string) => void;
+  onStartTopicQuiz: (subjectId: SubjectId, topic: string) => void;
 }
 
 export function StudentHomeView({
@@ -44,10 +54,44 @@ export function StudentHomeView({
   isDemoMode = false,
   onNavigate,
   onOpenSubject,
+  onStartTopicLesson,
+  onStartTopicQuiz,
 }: StudentHomeViewProps) {
   const t = UI_TEXT[uiLang].studentHome;
-  const c = UI_TEXT[uiLang].common;
   const gradeLabel = formatGradeLabel(profile.grade, uiLang);
+  const langBadge = getLanguageBadgeLabel(uiLang);
+  const curriculumLabel = MOLDOVA_CURRICULUM_LABEL[uiLang];
+  const effectiveParentUid = isDemoMode ? null : parentUid;
+
+  const allSubjects = useMemo(() => listSubjects(effectiveParentUid), [effectiveParentUid]);
+  const allowedSet = useMemo(
+    () => new Set<SubjectId>(isDemoMode ? BASE_SUBJECT_IDS : getProfileActiveSubjectIds(profile)),
+    [isDemoMode, profile],
+  );
+  const visibleSubjects = useMemo(
+    () =>
+      allSubjects.filter((subject) =>
+        isDemoMode
+          ? (BASE_SUBJECT_IDS as readonly SubjectId[]).includes(subject.id)
+          : allowedSet.has(subject.id),
+      ),
+    [allSubjects, allowedSet, isDemoMode],
+  );
+
+  const [selectedSubjectId, setSelectedSubjectId] = useState<SubjectId>(
+    () => visibleSubjects[0]?.id ?? 'istorie',
+  );
+  const [topicInput, setTopicInput] = useState('');
+
+  const safeSubjectId = visibleSubjects.some((s) => s.id === selectedSubjectId)
+    ? selectedSubjectId
+    : (visibleSubjects[0]?.id ?? 'istorie');
+
+  const suggestedTopics = useMemo(
+    () => getSuggestedTopicsForSubject(safeSubjectId, profile.grade, uiLang),
+    [safeSubjectId, profile.grade, uiLang],
+  );
+
   const continuation = isDemoMode
     ? { topicTitle: 'Umanismul și Renașterea' }
     : getLatestLessonContinuation(profile.id);
@@ -60,184 +104,209 @@ export function StudentHomeView({
         unresolvedErrorsCount: DEMO_ERROR_RECORDS.filter((e) => !e.resolved).length,
       }
     : getOverallProgress(profile.id);
-  const effectiveParentUid = isDemoMode ? null : parentUid;
-  const allSubjects = listSubjects(effectiveParentUid);
-  const allowedSet = new Set<SubjectId>(
-    isDemoMode ? BASE_SUBJECT_IDS : getProfileActiveSubjectIds(profile),
-  );
-  const visibleSubjects = allSubjects
-    .map((subject) => {
-      const cleanCount = isDemoMode
-        ? getDemoChunksForSubject(subject.id).length
-        : getChunksForOwnerAndSubject(parentUid, subject.id, profile.grade, {
-            studentId: profile.id,
-          }).cleanChunks.length;
-      return { subject, cleanCount, isAllowed: allowedSet.has(subject.id) };
-    })
-    .filter((entry) =>
-      isDemoMode
-        ? (BASE_SUBJECT_IDS as readonly SubjectId[]).includes(entry.subject.id)
-        : entry.isAllowed || entry.cleanCount > 0,
-    );
-  const totalCleanChunks = visibleSubjects.reduce((sum, entry) => sum + entry.cleanCount, 0);
+
+  const activeTopic = topicInput.trim();
+
+  const handleExplain = () => {
+    if (activeTopic) {
+      onStartTopicLesson(safeSubjectId, activeTopic);
+    } else {
+      onOpenSubject(safeSubjectId);
+    }
+  };
+
+  const handleStartQuiz = () => {
+    onStartTopicQuiz(safeSubjectId, activeTopic);
+  };
 
   return (
     <section className="space-y-8">
-      <div className="space-y-2">
-        <p className="text-xs font-medium text-[#6E7C8E]">
-          {interpolate(t.eyebrow, { grade: gradeLabel })}
-        </p>
+      <div className="space-y-2.5">
+        <div className="inline-flex flex-wrap items-center gap-2 text-xs font-medium text-[#1E4E68]">
+          <GraduationCap className="h-4 w-4 shrink-0" aria-hidden="true" />
+          <span>{curriculumLabel}</span>
+          <span className="text-[#CBD2DC]" aria-hidden="true">·</span>
+          <span className="text-[#526071]">{gradeLabel}</span>
+          <span className="text-[#CBD2DC]" aria-hidden="true">·</span>
+          <span className="text-[#526071]">{langBadge}</span>
+        </div>
         <h1 className="font-editorial text-2xl font-semibold tracking-tight text-[#141923] sm:text-3xl">
           {interpolate(t.greeting, { name: profile.displayName })}
         </h1>
-        <p className="max-w-2xl text-sm leading-relaxed text-[#526071]">{t.subtitle}</p>
+        <p className="max-w-2xl text-sm leading-relaxed text-[#526071]">
+          {uiLang === 'ru'
+            ? 'Выбери предмет и введи тему урока — объяснение и тест готовы сразу, без загрузки PDF.'
+            : 'Alege materia și introdu tema lecției — explicația și testul sunt gata imediat, fără încărcare PDF.'}
+        </p>
       </div>
 
       <InspectionNote
         enabled={testMode}
-        title={uiLang === 'ru' ? 'Экран ученика (главная)' : 'Ecranul elevului (acasă)'}
+        title={uiLang === 'ru' ? 'Режим обучения по теме' : 'Mod de studiu pe temă'}
       >
         {uiLang === 'ru'
-          ? `Реальный профиль «${profile.displayName}» (${gradeLabel}), чистых фрагментов для этого класса: ${totalCleanChunks}. Язык интерфейса: ${uiLang.toUpperCase()}.`
-          : `Profil real „${profile.displayName}” (${gradeLabel}), fragmente curate pentru această clasă: ${totalCleanChunks}. Limbă interfață: ${uiLang.toUpperCase()}.`}
+          ? `Профиль «${profile.displayName}» (${curriculumLabel}, ${gradeLabel}, ${langBadge}). Занятия и тесты работают напрямую по теме без обязательного PDF.`
+          : `Profil „${profile.displayName}” (${curriculumLabel}, ${gradeLabel}, ${langBadge}). Lecțiile și testele pornesc direct pe temă, fără PDF obligatoriu.`}
       </InspectionNote>
 
-      {/* Continuă lecția */}
-      <div className="rounded-2xl border border-[#E2E6EC] bg-white p-6 sm:p-7">
-        <div className="flex flex-col gap-5 sm:flex-row sm:items-center sm:justify-between">
-          <div className="space-y-1.5">
-            <p className="text-xs font-medium text-[#6E7C8E]">{t.continuationEyebrow}</p>
-            {continuation ? (
-              <>
-                <h2 className="font-editorial text-xl font-semibold text-[#141923]">
-                  {continuation.topicTitle}
-                </h2>
-                <p className="text-sm text-[#526071]">{t.continuationResume}</p>
-              </>
-            ) : (
-              <>
-                <h2 className="font-editorial text-xl font-semibold text-[#141923]">
-                  {totalCleanChunks > 0 ? t.readyTitle : t.noLessonsTitle}
-                </h2>
-                <p className="max-w-xl text-sm leading-relaxed text-[#526071]">
-                  {totalCleanChunks > 0
-                    ? interpolate(t.readyDesc, { grade: gradeLabel, count: totalCleanChunks })
-                    : interpolate(t.noLessonsDesc, { grade: gradeLabel })}
-                </p>
-              </>
-            )}
+      {/* Main topic-based learning launcher */}
+      <div className="rounded-2xl border border-[#E2E6EC] bg-white p-6 sm:p-7 space-y-6">
+        {/* 1. Выбрать предмет */}
+        <div className="space-y-2.5">
+          <p className="text-xs font-semibold uppercase tracking-wide text-[#6E7C8E]">
+            {uiLang === 'ru' ? '1. Выбрать предмет' : '1. Alege materia'}
+          </p>
+          <div className="flex flex-wrap gap-2">
+            {visibleSubjects.map((subject) => {
+              const selected = subject.id === safeSubjectId;
+              return (
+                <button
+                  key={subject.id}
+                  type="button"
+                  onClick={() => {
+                    setSelectedSubjectId(subject.id);
+                    setTopicInput('');
+                  }}
+                  className={`inline-flex min-h-[42px] items-center gap-2 rounded-xl border px-4 py-2 text-sm font-medium transition-colors ${
+                    selected
+                      ? 'border-[#1E4E68] bg-[#1E4E68] text-white'
+                      : 'border-[#E2E6EC] bg-[#FAFBFC] text-[#141923] hover:border-[#1E4E68]/50 hover:bg-[#E9F0F4]/60'
+                  }`}
+                >
+                  <BookOpen className="h-4 w-4 shrink-0" aria-hidden="true" />
+                  <span>{resolveSubjectTitle(subject.id, uiLang, effectiveParentUid)}</span>
+                </button>
+              );
+            })}
           </div>
+        </div>
+
+        {/* 2. Ввести тему */}
+        <div className="space-y-2.5">
+          <label
+            htmlFor="student-home-topic"
+            className="block text-xs font-semibold uppercase tracking-wide text-[#6E7C8E]"
+          >
+            {uiLang === 'ru'
+              ? '2. Ввести тему (или выбрать ниже)'
+              : '2. Introdu tema (sau alege mai jos)'}
+          </label>
+          <input
+            id="student-home-topic"
+            type="text"
+            value={topicInput}
+            maxLength={200}
+            onChange={(e) => setTopicInput(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && activeTopic) {
+                e.preventDefault();
+                handleExplain();
+              }
+            }}
+            placeholder={
+              uiLang === 'ru'
+                ? 'Например: Фотосинтез, Квадратные уравнения, Штефан чел Маре...'
+                : 'Ex.: Fotosinteza, Ecuații de gradul II, Ștefan cel Mare...'
+            }
+            className="min-h-[48px] w-full rounded-xl border border-[#CBD2DC] bg-[#FAFBFC] px-4 py-2.5 text-sm text-[#141923] placeholder:text-[#8A94A3] outline-none focus:border-[#1E4E68] focus:bg-white"
+          />
+
+          <div className="flex flex-wrap gap-2 pt-0.5">
+            {suggestedTopics.map((suggestion) => {
+              const isSelected = topicInput.trim() === suggestion;
+              return (
+                <button
+                  key={suggestion}
+                  type="button"
+                  onClick={() => setTopicInput(suggestion)}
+                  className={`rounded-lg border px-3 py-1.5 text-left text-xs font-medium transition-colors ${
+                    isSelected
+                      ? 'border-[#1E4E68] bg-[#E9F0F4] text-[#173E53]'
+                      : 'border-[#E2E6EC] bg-white text-[#526071] hover:border-[#1E4E68]/50 hover:text-[#141923]'
+                  }`}
+                >
+                  {suggestion}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* 3–5. Главные действия */}
+        <div className="grid grid-cols-1 gap-3 border-t border-[#E2E6EC] pt-5 sm:grid-cols-3">
           <button
             type="button"
-            onClick={() => onNavigate('tutor')}
-            className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl bg-[#1E4E68] px-5 py-2.5 text-sm font-medium text-white transition-colors hover:bg-[#173E53] whitespace-nowrap shrink-0"
+            onClick={handleExplain}
+            className="inline-flex min-h-[48px] items-center justify-center gap-2 rounded-xl bg-[#1E4E68] px-5 py-3 text-sm font-semibold text-white transition-colors hover:bg-[#173E53]"
           >
-            <span>{continuation ? t.continueBtn : t.openLessonsBtn}</span>
-            <ArrowRight className="h-4 w-4" aria-hidden="true" />
+            <Sparkles className="h-4 w-4 shrink-0" aria-hidden="true" />
+            <span>{uiLang === 'ru' ? 'Объяснить тему' : 'Explică tema'}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={handleStartQuiz}
+            className="inline-flex min-h-[48px] items-center justify-center gap-2 rounded-xl border border-[#1E4E68] bg-white px-5 py-3 text-sm font-semibold text-[#1E4E68] transition-colors hover:bg-[#E9F0F4]"
+          >
+            <ClipboardCheck className="h-4 w-4 shrink-0" aria-hidden="true" />
+            <span>{uiLang === 'ru' ? 'Пройти тест' : 'Fă un test'}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => onNavigate('errors')}
+            className="inline-flex min-h-[48px] items-center justify-center gap-2 rounded-xl border border-[#E2E6EC] bg-[#FAFBFC] px-5 py-3 text-sm font-semibold text-[#141923] transition-colors hover:border-[#CBD2DC] hover:bg-[#F0F2F5]"
+          >
+            <RotateCcw className="h-4 w-4 shrink-0 text-[#8F4F0E]" aria-hidden="true" />
+            <span>
+              {uiLang === 'ru' ? 'Разобрать ошибки' : 'Revizuiește greșelile'}
+              {progress.unresolvedErrorsCount > 0 ? ` (${progress.unresolvedErrorsCount})` : ''}
+            </span>
           </button>
         </div>
       </div>
 
-      {/* Materii */}
-      <div className="space-y-4">
-        <div className="flex items-baseline justify-between gap-4">
-          <h2 className="font-editorial text-xl font-semibold text-[#141923]">{t.subjectsTitle}</h2>
-          <button
-            type="button"
-            onClick={() => onNavigate('tutor')}
-            className="text-sm font-medium text-[#1E4E68] hover:underline whitespace-nowrap shrink-0"
-          >
-            {t.openLessonsBtn}
-          </button>
-        </div>
-
-        <div
-          className={`grid grid-cols-1 gap-4 md:grid-cols-2 ${
-            visibleSubjects.length > 2 ? 'lg:grid-cols-3' : ''
-          }`}
-        >
-          {visibleSubjects.map(({ subject, cleanCount, isAllowed }) => {
-            const isActive = isAllowed || cleanCount > 0;
-            return (
-              <div
-                key={subject.id}
-                className={`flex flex-col justify-between gap-4 rounded-2xl border p-5 ${
-                  isActive ? 'border-[#E2E6EC] bg-white' : 'border-[#E2E6EC] bg-[#F0F2F5]/70'
-                }`}
-              >
-                <div className="flex items-start justify-between gap-3">
-                  <div className="space-y-1">
-                    <h3 className="font-editorial text-lg font-semibold text-[#141923]">
-                      {resolveSubjectTitle(subject.id, uiLang, effectiveParentUid)}
-                    </h3>
-                    <p className="text-xs text-[#6E7C8E] tabular-nums">
-                      {gradeLabel} ·{' '}
-                      {cleanCount > 0
-                        ? interpolate(t.cleanChunks, { count: cleanCount })
-                        : isActive
-                          ? c.active
-                          : c.comingSoon}
-                    </p>
-                  </div>
-                  <BookOpen
-                    className={`h-5 w-5 shrink-0 ${isActive ? 'text-[#1E4E68]' : 'text-[#6E7C8E]'}`}
-                    aria-hidden="true"
-                  />
-                </div>
-                {isActive ? (
-                  <button
-                    type="button"
-                    onClick={() => onOpenSubject(subject.id)}
-                    className="inline-flex min-h-[40px] w-fit items-center gap-1.5 text-sm font-medium text-[#1E4E68] hover:underline whitespace-nowrap shrink-0"
-                  >
-                    <span>{t.enterSubject}</span>
-                    <ArrowRight className="h-4 w-4" aria-hidden="true" />
-                  </button>
-                ) : (
-                  <span className="text-xs font-medium text-[#6E7C8E]">{c.comingSoon}</span>
-                )}
-              </div>
-            );
-          })}
-        </div>
-      </div>
-
-      {/* Acces rapid */}
+      {/* Continuation & Summary */}
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
         <button
           type="button"
-          onClick={() => onNavigate('quizzes')}
+          onClick={() => onNavigate('tutor')}
           className="flex items-center justify-between gap-4 rounded-2xl border border-[#E2E6EC] bg-white p-5 text-left transition-colors hover:border-[#CBD2DC]"
         >
-          <div className="flex items-center gap-3.5">
-            <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#F0F2F5] text-[#1E4E68]">
-              <ClipboardCheck className="h-5 w-5" aria-hidden="true" />
-            </span>
-            <div>
-              <p className="text-sm font-semibold text-[#141923]">{t.quizzesTitle}</p>
-              <p className="text-xs text-[#6E7C8E] tabular-nums">
-                {interpolate(t.quizzesCompleted, { count: progress.quizAttemptsCount })}
-              </p>
-            </div>
+          <div className="min-w-0 space-y-0.5">
+            <p className="text-xs text-[#6E7C8E]">{t.continuationEyebrow}</p>
+            <p className="truncate text-sm font-semibold text-[#141923]">
+              {continuation ? continuation.topicTitle : t.readyTitle}
+            </p>
+            <p className="text-xs text-[#526071]">
+              {continuation
+                ? t.continuationResume
+                : uiLang === 'ru'
+                  ? 'Открой диалог с репетитором или прикрепи фото страницы.'
+                  : 'Deschide lecția cu meditatorul sau atașează fotografia unei pagini.'}
+            </p>
           </div>
           <ArrowRight className="h-4 w-4 shrink-0 text-[#6E7C8E]" aria-hidden="true" />
         </button>
 
         <button
           type="button"
-          onClick={() => onNavigate('errors')}
+          onClick={() => onNavigate('progress')}
           className="flex items-center justify-between gap-4 rounded-2xl border border-[#E2E6EC] bg-white p-5 text-left transition-colors hover:border-[#CBD2DC]"
         >
-          <div className="flex items-center gap-3.5">
-            <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#F0F2F5] text-[#1E4E68]">
-              <RotateCcw className="h-5 w-5" aria-hidden="true" />
-            </span>
-            <div>
-              <p className="text-sm font-semibold text-[#141923]">{t.errorsTitle}</p>
-              <p className="text-xs text-[#6E7C8E] tabular-nums">
-                {interpolate(t.errorsOpen, { count: progress.unresolvedErrorsCount })}
-              </p>
-            </div>
+          <div className="min-w-0 space-y-0.5">
+            <p className="text-xs text-[#6E7C8E]">
+              {uiLang === 'ru' ? 'Мой прогресс' : 'Progresul meu'}
+            </p>
+            <p className="text-sm font-semibold text-[#141923] tabular-nums">
+              {interpolate(t.quizzesCompleted, { count: progress.quizAttemptsCount })}
+              {progress.averageAccuracyPercent !== null
+                ? ` · ${progress.averageAccuracyPercent}%`
+                : ''}
+            </p>
+            <p className="text-xs text-[#526071] tabular-nums">
+              {interpolate(t.errorsOpen, { count: progress.unresolvedErrorsCount })}
+            </p>
           </div>
           <ArrowRight className="h-4 w-4 shrink-0 text-[#6E7C8E]" aria-hidden="true" />
         </button>

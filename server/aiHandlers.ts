@@ -40,8 +40,12 @@ export const DEFAULT_GEMINI_MODEL = 'gemini-3.5-flash-lite';
 export const GEMINI_MODEL = process.env.GEMINI_MODEL?.trim() || DEFAULT_GEMINI_MODEL;
 const MAX_CHUNKS_PER_REQUEST = 6;
 const MAX_CHUNK_TEXT_LENGTH = 9000;
+const MAX_SNIPPET_LENGTH = 8000;
+const MAX_TOPIC_LENGTH = 200;
 const MAX_QUESTION_LENGTH = 600;
-const MAX_BODY_BYTES = 1_500_000;
+const MAX_IMAGE_BASE64_LENGTH = 5_500_000;
+const MAX_BODY_BYTES = 6_200_000;
+const ALLOWED_IMAGE_MIME_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp']);
 const BROKEN_GLYPH_RE = /[\uFFFD\u25A0-\u25FF\uE000-\uF8FF]/g;
 const QUESTION_GARBAGE_RE = /\?(?:\s*\?){2,}/;
 const MIN_GEMINI_GAP_MS = 650;
@@ -375,6 +379,56 @@ function sanitizeIncomingChunks(raw: unknown): InputChunk[] {
   return cleaned;
 }
 
+interface SanitizedImageInput {
+  mimeType: 'image/jpeg' | 'image/png' | 'image/webp';
+  data: string;
+}
+
+function sanitizeImageInput(body: Record<string, unknown>): SanitizedImageInput | null {
+  const rawBase64 = typeof body.imageBase64 === 'string' ? body.imageBase64.trim() : '';
+  if (!rawBase64) return null;
+  let mimeRaw = typeof body.imageMimeType === 'string' ? body.imageMimeType.trim().toLowerCase() : '';
+  let data = rawBase64;
+  const dataUrlMatch = /^data:(image\/(?:jpeg|png|webp));base64,([A-Za-z0-9+/=\s]+)$/i.exec(rawBase64);
+  if (dataUrlMatch) {
+    mimeRaw = dataUrlMatch[1].toLowerCase();
+    data = dataUrlMatch[2].replace(/\s+/g, '');
+  } else {
+    data = rawBase64.replace(/\s+/g, '');
+  }
+  if (!ALLOWED_IMAGE_MIME_TYPES.has(mimeRaw)) return null;
+  if (data.length < 100 || data.length > MAX_IMAGE_BASE64_LENGTH) return null;
+  if (!/^[A-Za-z0-9+/=]+$/.test(data)) return null;
+  return {
+    mimeType: mimeRaw as 'image/jpeg' | 'image/png' | 'image/webp',
+    data,
+  };
+}
+
+function sanitizeSnippet(value: unknown): string {
+  if (typeof value !== 'string') return '';
+  return value.replace(BROKEN_GLYPH_RE, '').trim().slice(0, MAX_SNIPPET_LENGTH);
+}
+
+function sanitizeTopic(value: unknown): string {
+  if (typeof value !== 'string') return '';
+  return value.replace(/[\r\n\t]+/g, ' ').replace(BROKEN_GLYPH_RE, '').trim().slice(0, MAX_TOPIC_LENGTH);
+}
+
+function sanitizeHistory(raw: unknown): Array<{ role: 'student' | 'mentor'; content: string }> {
+  if (!Array.isArray(raw)) return [];
+  const list: Array<{ role: 'student' | 'mentor'; content: string }> = [];
+  for (const item of raw.slice(-6)) {
+    if (!item || typeof item !== 'object') continue;
+    const obj = item as Record<string, unknown>;
+    const role = obj.role === 'mentor' ? 'mentor' : obj.role === 'student' ? 'student' : null;
+    const content = typeof obj.content === 'string' ? obj.content.trim().slice(0, 1200) : '';
+    if (!role || !content) continue;
+    list.push({ role, content });
+  }
+  return list;
+}
+
 function formatChunksForPrompt(chunks: InputChunk[]): string {
   return chunks
     .map((chunk, idx) => {
@@ -389,28 +443,6 @@ function formatChunksForPrompt(chunks: InputChunk[]): string {
       return `[${header}]\n${chunk.text}`;
     })
     .join('\n\n---\n\n');
-}
-
-function buildNotInBaseResponse(
-  subjectId: SubjectId,
-  grade: GradeLevel,
-  uiLang: UiLanguage,
-  reasonRu: string,
-  customNameRu?: string,
-  customNameRo?: string,
-) {
-  const label = formatSubjectLabel(subjectId, grade, uiLang, customNameRu, customNameRo);
-  const answer =
-    uiLang === 'ru'
-      ? `В загруженной базе учебников для «${label}» пока нет подходящих чистых фрагментов по этому вопросу. Я не буду выдумывать факты, которых нет в учебнике. Попробуйте переформулировать вопрос или попросите родителя загрузить нужную тему.`
-      : `În baza de manuale încărcată pentru ${label} nu există încă fragmente relevante și curate pentru această întrebare. Nu pot inventa informații care lipsesc din manual. Încearcă să reformulezi întrebarea sau roagă părintele să adauge tema în baza de manuale.`;
-  return {
-    answer,
-    answerRo: answer,
-    sources: [] as CleanSourceRef[],
-    notInBase: true,
-    noteRu: reasonRu,
-  };
 }
 
 function extractHttpStatusAndMessage(
@@ -547,6 +579,115 @@ function getQuizSubjectGuidance(
     return `Materia ${subjectLabel}. Verifică formulele, definițiile, unitățile și pașii de rezolvare strict din fragmente. Folosește categorii potrivite: terminology, comprehension, carelessness sau other.`;
   }
   return `Materia ${subjectLabel}. Păstrează exact termenii și faptele din fragmente (inclusiv diacriticele ă, â, î, ș, ț). Folosește categorii potrivite: terminology, comprehension, carelessness sau other.`;
+}
+
+function buildTopicTutorSystemInstruction(
+  subjectId: SubjectId,
+  grade: GradeLevel,
+  uiLang: UiLanguage,
+  hasAttachment: boolean,
+  customNameRu?: string,
+  customNameRo?: string,
+): string {
+  const gradeGuide = getGradeAdaptationGuide(grade, uiLang);
+  const subjectLabel = formatSubjectLabel(subjectId, grade, uiLang, customNameRu, customNameRo);
+
+  if (uiLang === 'ru') {
+    return [
+      `Ты — EduMentor AI, спокойный, ясный и терпеливый репетитор по программе «Молдова — Национальный куррикулум (MEC)» для ученика ${grade} класса.`,
+      gradeGuide,
+      `Предмет: ${subjectLabel}.`,
+      'Обязательные правила:',
+      '1. Объясняй тему точно, понятно и структурированно (короткие абзацы, списки, ключевые термины, пример или мини-проверка в конце).',
+      hasAttachment
+        ? '2. Ученик прикрепил дополнительный фрагмент текста или фото страницы. Сначала разбери именно материал из прикреплённого фрагмента/фото, а при необходимости кратко дополни по программе MEC.'
+        : '2. Опирайся на содержание Национального куррикулума Республики Молдова (MEC) для указанного класса. Не выдумывай спорных фактов; если тема неясна, спокойно уточни её.',
+      '3. Ответ ученику (поле answer) пиши на русском языке, сохраняя оригинальные термины, названия произведений, формулы и румынские диакритики (ă, â, î, ș, ț) там, где это важно для учёбы в Молдове.',
+      '4. Не используй битые символы (■, □). Установи notInBase=false и sources=[].',
+      '5. В поле noteRu запиши короткую заметку (1–2 предложения) на русском для родителя.',
+    ].join('\n');
+  }
+
+  return [
+    `Ești EduMentor AI, un meditator calm, clar și răbdător aliniat la «Moldova — Curriculumul Național (MEC)» pentru un elev din clasa a ${ROMAN_GRADE[grade]}-a.`,
+    gradeGuide,
+    `Materia: ${subjectLabel}.`,
+    'Reguli obligatorii:',
+    '1. Explică tema clar, corect și structurat (paragrafe scurte, idei-cheie, un exemplu concret și, la nevoie, o întrebare scurtă de verificare).',
+    hasAttachment
+      ? '2. Elevul a atașat un fragment de text sau o fotografie a unei pagini. Bazează explicația în primul rând pe materialul atașat și completează scurt conform Curriculumului Național (MEC).'
+      : '2. Sprijină-te pe Curriculumul Național al Republicii Moldova (MEC) pentru clasa selectată. Nu inventa fapte; dacă cerința e neclară, cere politicos o clarificare.',
+    '3. Răspunde STRICT în limba română corectă, cu diacritice (ă, â, î, ș, ț, Ă, Â, Î, Ș, Ț).',
+    '4. Fără simboluri defecte (■, □). Setează notInBase=false și sources=[].',
+    '5. În noteRu scrie o notă scurtă (1–2 propoziții) în rusă pentru părinte.',
+  ].join('\n');
+}
+
+function buildTopicQuizSystemInstruction(
+  subjectId: SubjectId,
+  grade: GradeLevel,
+  uiLang: UiLanguage,
+  questionCount: number,
+  hasAttachment: boolean,
+  customNameRu?: string,
+  customNameRo?: string,
+): string {
+  const shortAnswerTarget = questionCount >= 7 ? '2' : '1–2';
+  const gradeGuide = getGradeAdaptationGuide(grade, uiLang);
+  const subjectLabel = formatSubjectLabel(subjectId, grade, uiLang, customNameRu, customNameRo);
+  const subjectGuidance = getQuizSubjectGuidance(subjectId, subjectLabel, uiLang);
+  const difficultyGuide =
+    grade <= 6
+      ? uiLang === 'ru'
+        ? 'Сложность вопросов: базовая и понятная (главные понятия, факты, простые примеры).'
+        : 'Dificultate: accesibilă (noțiuni de bază, fapte clare, exemple simple).'
+      : grade <= 8
+        ? uiLang === 'ru'
+          ? 'Сложность вопросов: средняя (причинно-следственные связи, применение правил и терминов).'
+          : 'Dificultate: medie (relații cauză–efect, aplicarea regulilor și termenilor).'
+        : uiLang === 'ru'
+          ? 'Сложность вопросов: повышенная, лицейская (анализ, точные определения, формулы, аргументация).'
+          : 'Dificultate: nivel de liceu (analiză, definiții precise, formule, argumentare).';
+
+  if (uiLang === 'ru') {
+    return [
+      `Сгенерируй ровно ${questionCount} коротких и РАЗНЫХ проверочных вопросов для ученика ${grade} класса по программе «Молдова — Национальный куррикулум (MEC)».`,
+      gradeGuide,
+      difficultyGuide,
+      hasAttachment
+        ? 'Ученик прикрепил фрагмент текста или фото страницы — составляй вопросы в первую очередь по этому материалу.'
+        : 'Составляй вопросы по указанной теме в рамках школьной программы MEC Республики Молдова.',
+      'Обязательные правила:',
+      `1. Баланс типов вопросов (для ${questionCount} вопросов):`,
+      '   - multiple_choice (4 чётких варианта, один верный);',
+      '   - true_false (чёткое утверждение Верно/Неверно);',
+      `   - short_answer — ровно ${shortAnswerTarget} коротких открытых вопроса (1–5 слов, год, формула или термин) с expectedAnswer, acceptedKeywords (2–5 ключевых слов/форм) и minKeywordsRequired (1 или 2).`,
+      '2. ЗАПРЕЩЕНЫ дубли: каждый вопрос проверяет отдельное понятие или факт.',
+      '3. Формулировки вопросов, вариантов и explanationRu пиши на русском языке (бережно сохраняя румынские термины/диакритики ă, â, î, ș, ț там, где это нужно). В explanationRo продублируй короткое пояснение на румынском.',
+      '4. Поставь sourcePage = 0, insufficientMaterial = false, materialNoteRo = "", materialNoteRu = "".',
+      `5. ${subjectGuidance}`,
+      '6. Заполни topicTitle названием выбранной темы.',
+    ].join('\n');
+  }
+
+  return [
+    `Generează exact ${questionCount} întrebări scurte și DISTINCTE pentru un elev din clasa a ${ROMAN_GRADE[grade]}-a, conform «Moldova — Curriculumul Național (MEC)».`,
+    gradeGuide,
+    difficultyGuide,
+    hasAttachment
+      ? 'Elevul a atașat un fragment de text sau o fotografie a unei pagini — formulează întrebările prioritar pe baza acestui material.'
+      : 'Formulează întrebările pe tema cerută, conform programei MEC din Republica Moldova.',
+    'Reguli obligatorii:',
+    `1. Echilibru între tipurile de întrebări (${questionCount} întrebări):`,
+    '   - multiple_choice (4 opțiuni clare, un singur răspuns corect);',
+    '   - true_false (afirmație clară Adevărat/Fals);',
+    `   - short_answer — exact ${shortAnswerTarget} întrebări scurte deschise (1–5 cuvinte, an, formulă sau termen), cu expectedAnswer, acceptedKeywords (2–5 cuvinte-cheie) și minKeywordsRequired (1 sau 2).`,
+    '2. INTERZIS dublurile: fiecare întrebare verifică un concept sau fapt diferit.',
+    '3. Limba întrebărilor, opțiunilor și explanationRo este STRICT română cu diacritice corecte (ă, â, î, ș, ț). explanationRu este 1 propoziție scurtă în rusă pentru părinte.',
+    '4. Setează sourcePage = 0, insufficientMaterial = false, materialNoteRo = "", materialNoteRu = "".',
+    `5. ${subjectGuidance}`,
+    '6. Completează topicTitle cu titlul temei.',
+  ].join('\n');
 }
 
 function buildTutorSystemInstruction(
@@ -723,8 +864,9 @@ function sanitizeQuizQuestions(
   uiLang: UiLanguage,
 ) {
   if (!Array.isArray(rawQuestions)) return [];
+  const hasChunks = chunks.length > 0;
   const validPages = new Set(chunks.map((c) => c.page));
-  const defaultPage = chunks[0]?.page ?? 1;
+  const defaultPage = hasChunks ? (chunks[0]?.page ?? 1) : 0;
   const result = [];
   const seenPrompts: string[] = [];
   const tfLabels = uiLang === 'ru' ? ['Верно', 'Неверно'] : ['Adevărat', 'Fals'];
@@ -747,14 +889,17 @@ function sanitizeQuizQuestions(
 
     const topicTitle = sanitizeOutputText(item.topicTitle, 160) || fallbackTopic;
     const rawPage = Number(item.sourcePage);
-    const sourcePage =
-      Number.isFinite(rawPage) && validPages.has(Math.round(rawPage))
+    const sourcePage = hasChunks
+      ? Number.isFinite(rawPage) && validPages.has(Math.round(rawPage))
         ? Math.round(rawPage)
-        : defaultPage;
+        : defaultPage
+      : 0;
     const explanationRo =
-      sanitizeOutputText(item.explanationRo, 450) || 'Verifică din nou fragmentul din manual.';
+      sanitizeOutputText(item.explanationRo, 450) ||
+      (hasChunks ? 'Verifică din nou fragmentul din manual.' : 'Revede noțiunile principale ale temei.');
     const explanationRu =
-      sanitizeOutputText(item.explanationRu, 450) || 'Проверьте соответствующий фрагмент учебника.';
+      sanitizeOutputText(item.explanationRu, 450) ||
+      (hasChunks ? 'Проверьте соответствующий фрагмент учебника.' : 'Повторите основные понятия темы.');
     const category = sanitizeCategory(item.category);
     const id = `q_${i + 1}_${Date.now().toString(36)}`;
 
@@ -871,23 +1016,13 @@ export async function handleTutorAsk(req: HttpRequestLike, res: HttpResponseLike
   }
 
   const cleanChunks = sanitizeIncomingChunks(body.chunks);
+  const topic = sanitizeTopic(body.topic ?? body.topicTitle);
+  const optionalSnippet = sanitizeSnippet(body.optionalSnippet);
+  const imageInput = sanitizeImageInput(body);
+  const history = sanitizeHistory(body.history);
   const customNameRu = sanitizeSubjectName(body.subjectNameRu ?? body.subjectName);
   const customNameRo = sanitizeSubjectName(body.subjectNameRo ?? body.subjectName);
-  if (cleanChunks.length === 0) {
-    sendJson(
-      res,
-      200,
-      buildNotInBaseResponse(
-        subjectId,
-        grade,
-        uiLang,
-        'Нет чистых фрагментов учебника по теме — ответ сформирован без обращения к Gemini.',
-        customNameRu,
-        customNameRo,
-      ),
-    );
-    return;
-  }
+  const useChunkMode = cleanChunks.length > 0 && !topic && !optionalSnippet && !imageInput;
 
   const ai = getAiClient();
   if (!ai) {
@@ -901,29 +1036,85 @@ export async function handleTutorAsk(req: HttpRequestLike, res: HttpResponseLike
     return;
   }
 
-  const contextBlock = formatChunksForPrompt(cleanChunks);
   const subjectLabel = formatSubjectLabel(subjectId, grade, uiLang, customNameRu, customNameRo);
+  const curriculumLabel =
+    uiLang === 'ru'
+      ? 'Молдова — Национальный куррикулум (MEC)'
+      : 'Moldova — Curriculumul Național (MEC)';
+  const hasAttachment = Boolean(optionalSnippet || imageInput);
+
+  const textParts: string[] = [
+    `Programa / Программа: ${curriculumLabel}`,
+    `Materie / Предмет: ${subjectLabel}`,
+    `Clasa / Класс: ${grade}`,
+    `Limba răspunsului / Язык ответа: ${uiLang === 'ru' ? 'Русский (с сохранением оригинальных терминов/цитат)' : 'Română'}`,
+  ];
+
+  if (topic) {
+    textParts.push(`Tema / Тема: ${topic}`);
+  }
+  if (history.length > 0) {
+    textParts.push(
+      '',
+      'Contextul conversației recente / Предыдущие сообщения:',
+      ...history.map((m) => `${m.role === 'student' ? 'Elev' : 'EduMentor'}: ${m.content}`),
+    );
+  }
+  textParts.push('', `Întrebarea elevului / Вопрос ученика: ${question}`);
+
+  if (cleanChunks.length > 0) {
+    textParts.push(
+      '',
+      useChunkMode
+        ? 'Fragmente curate din manual (singura sursă permisă):'
+        : 'Fragmente suplimentare din manual:',
+      formatChunksForPrompt(cleanChunks),
+    );
+  }
+  if (optionalSnippet) {
+    textParts.push(
+      '',
+      'Fragment / notiță adăugată de elev:',
+      optionalSnippet,
+    );
+  }
+  if (imageInput) {
+    textParts.push(
+      '',
+      'Elevul a atașat fotografia unei pagini sau a unui exercițiu. Analizează imaginea și răspunde clar.',
+    );
+  }
+
+  const promptText = textParts.join('\n');
+  const interactionInput = imageInput
+    ? [
+        {
+          type: 'image' as const,
+          mime_type: imageInput.mimeType,
+          data: imageInput.data,
+        },
+        {
+          type: 'text' as const,
+          text: promptText,
+        },
+      ]
+    : promptText;
 
   try {
     const interaction = await callGeminiWithBackoff(() =>
       ai.interactions.create({
         model: GEMINI_MODEL,
-        system_instruction: buildTutorSystemInstruction(
-          subjectId,
-          grade,
-          uiLang,
-          customNameRu,
-          customNameRo,
-        ),
-        input: [
-          `Materie / Предмет: ${subjectLabel}`,
-          `Clasa / Класс: ${grade}`,
-          `Limba răspunsului / Язык ответа: ${uiLang === 'ru' ? 'Русский (с сохранением оригинальных терминов/цитат)' : 'Română'}`,
-          `Întrebarea elevului / Вопрос ученика: ${question}`,
-          '',
-          'Fragmente curate din manual (singura sursă permisă):',
-          contextBlock,
-        ].join('\n'),
+        system_instruction: useChunkMode
+          ? buildTutorSystemInstruction(subjectId, grade, uiLang, customNameRu, customNameRo)
+          : buildTopicTutorSystemInstruction(
+              subjectId,
+              grade,
+              uiLang,
+              hasAttachment || cleanChunks.length > 0,
+              customNameRu,
+              customNameRo,
+            ),
+        input: interactionInput,
         response_format: {
           type: 'text',
           mime_type: 'application/json',
@@ -965,8 +1156,8 @@ export async function handleTutorAsk(req: HttpRequestLike, res: HttpResponseLike
       return;
     }
 
-    const notInBase = Boolean(parsed.notInBase);
-    const answer = sanitizeOutputText(parsed.answer ?? parsed.answerRo, 3500);
+    const notInBase = useChunkMode ? Boolean(parsed.notInBase) : false;
+    const answer = sanitizeOutputText(parsed.answer ?? parsed.answerRo, 4000);
     if (!answer) {
       sendJson(res, 502, {
         error:
@@ -978,9 +1169,9 @@ export async function handleTutorAsk(req: HttpRequestLike, res: HttpResponseLike
       return;
     }
 
-    const validPages = new Set(cleanChunks.map((c) => c.page));
     const sources: CleanSourceRef[] = [];
-    if (!notInBase && Array.isArray(parsed.sources)) {
+    if (cleanChunks.length > 0 && !notInBase && Array.isArray(parsed.sources)) {
+      const validPages = new Set(cleanChunks.map((c) => c.page));
       for (const s of parsed.sources) {
         if (!s || typeof s !== 'object') continue;
         const src = s as Record<string, unknown>;
@@ -995,7 +1186,7 @@ export async function handleTutorAsk(req: HttpRequestLike, res: HttpResponseLike
     }
 
     const finalSources =
-      !notInBase && sources.length === 0
+      cleanChunks.length > 0 && !notInBase && sources.length === 0
         ? cleanChunks.slice(0, 2).map((chunk) => ({
             chapter: chunk.chapter,
             topic: chunk.topic,
@@ -1053,13 +1244,19 @@ export async function handleQuizGenerate(
   }
 
   const cleanChunks = sanitizeIncomingChunks(body.chunks);
-  if (cleanChunks.length === 0) {
+  const optionalSnippet = sanitizeSnippet(body.optionalSnippet);
+  const imageInput = sanitizeImageInput(body);
+  const rawTopic = sanitizeTopic(body.topicTitle ?? body.topic);
+  const hasChunks = cleanChunks.length > 0;
+  const hasAttachment = Boolean(optionalSnippet || imageInput);
+
+  if (!hasChunks && !rawTopic && !hasAttachment) {
     sendJson(res, 400, {
       error:
         uiLang === 'ru'
-          ? 'Нет чистых фрагментов для генерации теста.'
-          : 'Nu există fragmente curate selectate pentru a genera testul.',
-      code: 'NO_CLEAN_CHUNKS',
+          ? 'Укажите тему урока или добавьте небольшой фрагмент.'
+          : 'Introdu tema lecției sau adaugă un scurt fragment.',
+      code: 'TOPIC_REQUIRED',
     });
     return;
   }
@@ -1079,36 +1276,78 @@ export async function handleQuizGenerate(
   const customNameRu = sanitizeSubjectName(body.subjectNameRu ?? body.subjectName);
   const customNameRo = sanitizeSubjectName(body.subjectNameRo ?? body.subjectName);
   const subjectLabel = formatSubjectLabel(subjectId, grade, uiLang, customNameRu, customNameRo);
+  const curriculumLabel =
+    uiLang === 'ru'
+      ? 'Молдова — Национальный куррикулум (MEC)'
+      : 'Moldova — Curriculumul Național (MEC)';
   const fallbackTopic =
-    (typeof body.topicTitle === 'string' && body.topicTitle.trim().slice(0, 160)) ||
-    cleanChunks[0].topic ||
-    cleanChunks[0].chapter ||
+    rawTopic ||
+    (hasChunks ? cleanChunks[0].topic || cleanChunks[0].chapter : '') ||
     subjectLabel;
 
-  const contextBlock = formatChunksForPrompt(cleanChunks);
+  const textParts: string[] = [
+    `Programa / Программа: ${curriculumLabel}`,
+    `Materie / Предмет: ${subjectLabel}`,
+    `Clasa / Класс: ${grade}`,
+    `Limba testului / Язык теста: ${uiLang === 'ru' ? 'Русский (с сохранением оригинальных терминов/цитат)' : 'Română'}`,
+    `Tema principală: ${fallbackTopic}`,
+    `Număr dorit de întrebări: ${questionCount}`,
+  ];
+  if (hasChunks) {
+    textParts.push(
+      '',
+      'Fragmente curate din manual:',
+      formatChunksForPrompt(cleanChunks),
+    );
+  }
+  if (optionalSnippet) {
+    textParts.push('', 'Fragment / notiță adăugată de elev:', optionalSnippet);
+  }
+  if (imageInput) {
+    textParts.push(
+      '',
+      'Elevul a atașat fotografia unei pagini. Bazează întrebările prioritar pe conținutul vizibil în imagine.',
+    );
+  }
+
+  const promptText = textParts.join('\n');
+  const interactionInput = imageInput
+    ? [
+        {
+          type: 'image' as const,
+          mime_type: imageInput.mimeType,
+          data: imageInput.data,
+        },
+        {
+          type: 'text' as const,
+          text: promptText,
+        },
+      ]
+    : promptText;
 
   try {
     const interaction = await callGeminiWithBackoff(() =>
       ai.interactions.create({
         model: GEMINI_MODEL,
-        system_instruction: buildQuizSystemInstruction(
-          subjectId,
-          grade,
-          uiLang,
-          questionCount,
-          customNameRu,
-          customNameRo,
-        ),
-        input: [
-          `Materie / Предмет: ${subjectLabel}`,
-          `Clasa / Класс: ${grade}`,
-          `Limba testului / Язык теста: ${uiLang === 'ru' ? 'Русский (с сохранением оригинальных терминов/цитат)' : 'Română'}`,
-          `Tema principală: ${fallbackTopic}`,
-          `Număr dorit de întrebări: ${questionCount}`,
-          '',
-          'Fragmente curate din manual (singura sursă permisă):',
-          contextBlock,
-        ].join('\n'),
+        system_instruction: hasChunks
+          ? buildQuizSystemInstruction(
+              subjectId,
+              grade,
+              uiLang,
+              questionCount,
+              customNameRu,
+              customNameRo,
+            )
+          : buildTopicQuizSystemInstruction(
+              subjectId,
+              grade,
+              uiLang,
+              questionCount,
+              hasAttachment,
+              customNameRu,
+              customNameRo,
+            ),
+        input: interactionInput,
         response_format: {
           type: 'text',
           mime_type: 'application/json',
@@ -1200,14 +1439,14 @@ export async function handleQuizGenerate(
     }
 
     const insufficientMaterial =
-      Boolean(parsed.insufficientMaterial) || questions.length < questionCount;
+      hasChunks && (Boolean(parsed.insufficientMaterial) || questions.length < questionCount);
     const materialNoteRo = insufficientMaterial
       ? sanitizeOutputText(parsed.materialNoteRo, 350) ||
-        `În fragmentele selectate au fost suficiente fapte pentru ${questions.length} din ${questionCount} întrebări. Pentru un test complet, adaugă mai multe fragmente din această temă în baza de manuale.`
+        `În fragmentele selectate au fost suficiente fapte pentru ${questions.length} din ${questionCount} întrebări.`
       : '';
     const materialNoteRu = insufficientMaterial
       ? sanitizeOutputText(parsed.materialNoteRu, 350) ||
-        `В выбранных фрагментах хватило фактов на ${questions.length} из ${questionCount} вопросов без выдумки и дублей. Подгрузите больше фрагментов по теме.`
+        `В выбранных фрагментах хватило фактов на ${questions.length} из ${questionCount} вопросов без выдумки и дублей.`
       : '';
 
     const title =

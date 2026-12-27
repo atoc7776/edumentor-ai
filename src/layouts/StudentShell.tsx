@@ -12,6 +12,7 @@ import { LogoLongPress } from '@/src/components/LogoLongPress';
 import { ModeToggle } from '@/src/components/ModeToggle';
 import { PWAInstallButton } from '@/src/components/PWAInstallButton';
 import type { StudentProfile } from '@/src/modules/profiles';
+import { MOLDOVA_CURRICULUM_SHORT, getLanguageBadgeLabel } from '@/src/shared/curriculum';
 import { UI_TEXT, formatGradeLabel, getStudentNavItems } from '@/src/shared/i18n';
 import type { StudentTabId, UiLanguage } from '@/src/shared/types';
 
@@ -99,7 +100,12 @@ export function StudentShell({
         <div className="space-y-2 border-t border-[#E2E6EC] p-4">
           <div className="min-w-0 px-2 pb-0.5">
             <p className="truncate text-sm font-semibold text-[#141923]">{profile.displayName}</p>
-            <p className="text-xs text-[#6E7C8E]">{formatGradeLabel(profile.grade, uiLang)}</p>
+            <p className="text-xs text-[#6E7C8E]">
+              {formatGradeLabel(profile.grade, uiLang)} · {getLanguageBadgeLabel(uiLang)}
+            </p>
+            <p className="truncate text-[11px] text-[#6E7C8E]">
+              {MOLDOVA_CURRICULUM_SHORT[uiLang]}
+            </p>
           </div>
           <button
             type="button"
@@ -158,7 +164,9 @@ export function StudentShell({
           <div className="flex min-w-0 items-center gap-2.5 text-sm">
             <span className="truncate font-semibold text-[#141923]">{profile.displayName}</span>
             <span className="text-[#CBD2DC]" aria-hidden="true">·</span>
-            <span className="truncate text-[#6E7C8E]">{formatGradeLabel(profile.grade, uiLang)}</span>
+            <span className="truncate text-[#6E7C8E]">
+              {formatGradeLabel(profile.grade, uiLang)} · {getLanguageBadgeLabel(uiLang)}
+            </span>
             <span className="text-[#CBD2DC]" aria-hidden="true">·</span>
             <span className="truncate text-[#526071]">{navLabels[activeTab].label}</span>
           </div>

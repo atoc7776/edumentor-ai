@@ -59,6 +59,8 @@ export function ProfileSwitcher({
                     <div className="flex items-center gap-1.5 text-xs text-[#526071] tabular-nums">
                       <span>{formatGradeLabel(profile.grade, locale)}</span>
                       <span aria-hidden="true">·</span>
+                      <span>{(profile.language ?? locale).toUpperCase()}</span>
+                      <span aria-hidden="true">·</span>
                       <span>{profile.pinHash ? c.pinActive : c.noPin}</span>
                       {isActive && (
                         <>

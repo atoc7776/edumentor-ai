@@ -14,6 +14,7 @@ export interface StudentProfile {
   displayName: string;
   grade: GradeLevel;
   language: StudentLanguage;
+  curriculum?: 'moldova_mec';
   activeSubjectIds?: SubjectId[];
   pinHash: PinHashRecord | null;
   createdAt: string;

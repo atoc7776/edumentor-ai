@@ -17,6 +17,7 @@ import { STORAGE_KEYS, readStorage, writeStorage } from '@/src/shared/storage';
 import { clampGradeLevel, type GradeLevel, type SubjectId } from '@/src/shared/types';
 import { BLUEPRINT_LIMITS, isValidFirestoreId, isValidSubjectId } from '@/src/shared/validation';
 import { countWords } from './chunker';
+import { normalizeChapterTextForSave } from './ocrCleanup';
 import type {
   ChunkDraft,
   TextbookChunkRecord,
@@ -310,6 +311,13 @@ export interface AddBatchResult {
   cloudCommittedCount: number;
   unsyncedIds: string[];
   partialError?: boolean;
+  removedDuplicateParagraphsCount?: number;
+  skippedDuplicateChunksCount?: number;
+}
+
+function buildChunkDuplicateKey(chapter: string, topic: string, page: number, text: string): string {
+  const compactText = text.replace(/\s+/g, ' ').trim();
+  return `${chapter}\u0000${topic}\u0000${page}\u0000${compactText}`;
 }
 
 export async function addTextbookChunksBatch(
@@ -325,35 +333,72 @@ export async function addTextbookChunksBatch(
 ): Promise<AddBatchResult> {
   const ownerId = options.parentUid ?? 'local';
   const existingChunks = listLocalTextbookChunks();
+  const bookExistingChunks = existingChunks.filter((c) => c.textbookId === textbookId);
   const baseIndex =
     typeof options.startingChunkIndex === 'number'
       ? options.startingChunkIndex
-      : existingChunks.filter((c) => c.textbookId === textbookId).length;
+      : bookExistingChunks.length;
   const now = new Date().toISOString();
 
-  const records: TextbookChunkRecord[] = drafts
-    .map((draft, idx) => {
-      const safeText = draft.text.trim().slice(0, BLUEPRINT_LIMITS.chunkTextMax);
-      const wordCount = Math.max(1, Math.min(countWords(safeText), 2500));
-      return {
-        id: createDocId('ch'),
-        parentUid: ownerId,
-        textbookId,
-        chapter: draft.chapter.trim().slice(0, BLUEPRINT_LIMITS.chunkChapterMax),
-        topic: draft.topic.trim().slice(0, BLUEPRINT_LIMITS.chunkTopicMax),
-        page: clampPage(draft.page),
-        text: safeText,
-        wordCount,
-        chunkIndex: baseIndex + idx,
-        needsReview: Boolean(draft.needsReview),
-        createdAt: now,
-        updatedAt: now,
-      };
-    })
-    .filter((item) => item.text.length > 0);
+  // Жёсткая защита от точных дублей при записи (не изменяя названия глав, заданные пользователем/JSON)
+  const seenKeys = new Set<string>(
+    bookExistingChunks.map((item) =>
+      buildChunkDuplicateKey(
+        item.chapter.trim(),
+        item.topic.trim(),
+        clampPage(item.page),
+        normalizeChapterTextForSave(item.text).text,
+      ),
+    ),
+  );
+
+  let removedDuplicateParagraphsCount = 0;
+  let skippedDuplicateChunksCount = 0;
+  const records: TextbookChunkRecord[] = [];
+
+  for (const draft of drafts) {
+    const normalized = normalizeChapterTextForSave(draft.text);
+    removedDuplicateParagraphsCount += normalized.removedDuplicateParagraphs;
+    const safeText = normalized.text.slice(0, BLUEPRINT_LIMITS.chunkTextMax);
+    if (safeText.length === 0) continue;
+
+    const exactChapter = draft.chapter.trim().slice(0, BLUEPRINT_LIMITS.chunkChapterMax);
+    const exactTopic = draft.topic.trim().slice(0, BLUEPRINT_LIMITS.chunkTopicMax);
+    const safePage = clampPage(draft.page);
+    const dedupKey = buildChunkDuplicateKey(exactChapter, exactTopic, safePage, safeText);
+
+    if (seenKeys.has(dedupKey)) {
+      skippedDuplicateChunksCount += 1;
+      continue;
+    }
+    seenKeys.add(dedupKey);
+
+    const wordCount = Math.max(1, Math.min(countWords(safeText), 2500));
+    records.push({
+      id: createDocId('ch'),
+      parentUid: ownerId,
+      textbookId,
+      chapter: exactChapter,
+      topic: exactTopic,
+      page: safePage,
+      text: safeText,
+      wordCount,
+      chunkIndex: baseIndex + records.length,
+      needsReview: Boolean(draft.needsReview),
+      createdAt: now,
+      updatedAt: now,
+    });
+  }
 
   if (records.length === 0) {
-    return { saved: [], synced: false, cloudCommittedCount: 0, unsyncedIds: [] };
+    return {
+      saved: [],
+      synced: false,
+      cloudCommittedCount: 0,
+      unsyncedIds: [],
+      removedDuplicateParagraphsCount,
+      skippedDuplicateChunksCount,
+    };
   }
 
   // Сначала всегда сохраняем черновик локально — ничего не потеряется при обрыве связи или закрытии вкладки
@@ -410,6 +455,8 @@ export async function addTextbookChunksBatch(
           cloudCommittedCount: committedCount,
           unsyncedIds,
           partialError: true,
+          removedDuplicateParagraphsCount,
+          skippedDuplicateChunksCount,
         };
       }
     }
@@ -418,6 +465,8 @@ export async function addTextbookChunksBatch(
       synced: true,
       cloudCommittedCount: committedCount,
       unsyncedIds: [],
+      removedDuplicateParagraphsCount,
+      skippedDuplicateChunksCount,
     };
   }
 
@@ -427,6 +476,8 @@ export async function addTextbookChunksBatch(
     synced: false,
     cloudCommittedCount: 0,
     unsyncedIds: records.map((item) => item.id),
+    removedDuplicateParagraphsCount,
+    skippedDuplicateChunksCount,
   };
 }
 
@@ -911,3 +962,94 @@ export async function deleteTextbooksForGrade(
     synced: allSynced,
   };
 }
+
+/**
+ * Безопасно удаляет все старые загруженные учебники и любые оставшиеся фрагменты (textbookChunks)
+ * текущего родителя из localStorage и Firestore.
+ * Профили детей, история тестов, сессий, ошибок и многолетняя статистика НЕ затрагиваются.
+ */
+export async function deleteAllTextbooksAndChunksForParent(
+  parentUid: string | null,
+  options: { syncCloud: boolean },
+): Promise<{ deletedBooksCount: number; deletedChunksCount: number; synced: boolean }> {
+  const ownerId = parentUid ?? 'local';
+  const allBooks = listLocalTextbooks();
+  const targetBooks = allBooks.filter((tb) => tb.parentUid === ownerId);
+  const targetBookIds = new Set(targetBooks.map((tb) => tb.id));
+
+  const allChunks = listLocalTextbookChunks();
+  const targetChunks = allChunks.filter(
+    (chunk) => chunk.parentUid === ownerId || targetBookIds.has(chunk.textbookId),
+  );
+  const targetChunkIds = new Set(targetChunks.map((chunk) => chunk.id));
+
+  saveLocalTextbooks(allBooks.filter((tb) => tb.parentUid !== ownerId));
+  saveLocalTextbookChunks(
+    allChunks.filter((chunk) => chunk.parentUid !== ownerId && !targetBookIds.has(chunk.textbookId)),
+  );
+  for (const bookId of targetBookIds) {
+    purgeQuizDefinitionsForTextbook(bookId, targetChunkIds);
+  }
+  if (parentUid) {
+    savePendingImportDraft(null);
+  }
+
+  let deletedBooksCount = targetBooks.length;
+  let deletedChunksCount = targetChunks.length;
+  let synced = false;
+
+  if (options.syncCloud && db && parentUid && isValidFirestoreId(parentUid)) {
+    const batchSize = 40;
+    try {
+      let cloudChunksDeleted = 0;
+      while (true) {
+        const snap = await getDocs(
+          query(
+            collection(db, 'textbookChunks'),
+            where('parentUid', '==', parentUid),
+            limit(batchSize),
+          ),
+        );
+        if (snap.empty) break;
+        const batch = writeBatch(db);
+        snap.docs.forEach((docSnap) => batch.delete(docSnap.ref));
+        await batch.commit();
+        cloudChunksDeleted += snap.docs.length;
+        if (snap.docs.length < batchSize) break;
+      }
+      deletedChunksCount = Math.max(deletedChunksCount, cloudChunksDeleted);
+    } catch (error) {
+      handleFirestoreError(error, OperationType.DELETE, 'textbookChunks');
+    }
+
+    try {
+      let cloudBooksDeleted = 0;
+      while (true) {
+        const snap = await getDocs(
+          query(
+            collection(db, 'textbooks'),
+            where('parentUid', '==', parentUid),
+            limit(batchSize),
+          ),
+        );
+        if (snap.empty) break;
+        const batch = writeBatch(db);
+        snap.docs.forEach((docSnap) => batch.delete(docSnap.ref));
+        await batch.commit();
+        cloudBooksDeleted += snap.docs.length;
+        if (snap.docs.length < batchSize) break;
+      }
+      deletedBooksCount = Math.max(deletedBooksCount, cloudBooksDeleted);
+      synced = true;
+    } catch (error) {
+      handleFirestoreError(error, OperationType.DELETE, 'textbooks');
+    }
+  }
+
+  return {
+    deletedBooksCount,
+    deletedChunksCount,
+    synced,
+  };
+}
+
