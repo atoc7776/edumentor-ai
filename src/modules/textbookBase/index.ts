@@ -1,6 +1,7 @@
 export * from './types';
 export * from './subjects';
 export * from './service';
+export * from './ocrCleanup';
 export * from './pdfExtractor';
 export * from './chunker';
 export * from './topicGrouper';

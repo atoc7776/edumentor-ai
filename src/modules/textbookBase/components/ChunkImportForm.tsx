@@ -87,6 +87,8 @@ interface QuickImportSummary {
   multiColPages: number;
   skippedPages: number;
   flaggedCount: number;
+  removedDuplicatesCount: number;
+  cleanedArtifactsCount: number;
 }
 
 const SAVE_WAVE_SIZE = 25;
@@ -372,6 +374,16 @@ export function ChunkImportForm({
 
         const multiColPages = result.extractedPages.filter((p) => p.multiColumnDetected).length;
         const topicStats = countUniqueTopicLabels(drafts);
+        let removedDuplicatesCount = 0;
+        let cleanedArtifactsCount = 0;
+        for (const page of result.extractedPages) {
+          removedDuplicatesCount +=
+            (page.ocrCleanupStats?.removedDuplicateLines ?? 0) +
+            (page.ocrCleanupStats?.removedDuplicatePhrases ?? 0);
+          cleanedArtifactsCount +=
+            (page.ocrCleanupStats?.cleanedOcrArtifacts ?? 0) +
+            (page.ocrCleanupStats?.maskedOcrArtifacts ?? 0);
+        }
 
         setQuickSummary({
           fileName: file.name,
@@ -386,6 +398,8 @@ export function ChunkImportForm({
           multiColPages,
           skippedPages: result.emptyPageNumbers.length,
           flaggedCount: flaggedTotal,
+          removedDuplicatesCount,
+          cleanedArtifactsCount,
         });
       } finally {
         setPipelineProgress(null);
@@ -1100,6 +1114,32 @@ export function ChunkImportForm({
                       {uiLang === 'ru'
                         ? `Часть учебника (${quickSummary.unsyncedDraftCount}) сохранена как локальный черновик. Нажмите «Догрузить в Firestore» выше, чтобы завершить синхронизацию.`
                         : `O parte din manual (${quickSummary.unsyncedDraftCount}) este păstrată ca ciornă locală. Apasă „Încarcă în Firestore” mai sus pentru a finaliza.`}
+                    </p>
+                  )}
+                  {(quickSummary.removedDuplicatesCount > 0 ||
+                    quickSummary.cleanedArtifactsCount > 0) && (
+                    <p className="text-[#2B5A47] tabular-nums">
+                      {uiLang === 'ru'
+                        ? `Локальная очистка OCR: ${[
+                            quickSummary.removedDuplicatesCount > 0
+                              ? `удалено повторов: ${quickSummary.removedDuplicatesCount}`
+                              : null,
+                            quickSummary.cleanedArtifactsCount > 0
+                              ? `очищено/скрыто артефактов: ${quickSummary.cleanedArtifactsCount}`
+                              : null,
+                          ]
+                            .filter(Boolean)
+                            .join(' · ')}.`
+                        : `Curățare locală OCR: ${[
+                            quickSummary.removedDuplicatesCount > 0
+                              ? `dubluri eliminate: ${quickSummary.removedDuplicatesCount}`
+                              : null,
+                            quickSummary.cleanedArtifactsCount > 0
+                              ? `artefacte curățate/ascunse: ${quickSummary.cleanedArtifactsCount}`
+                              : null,
+                          ]
+                            .filter(Boolean)
+                            .join(' · ')}.`}
                     </p>
                   )}
                   {quickSummary.flaggedCount > 0 && (

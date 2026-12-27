@@ -1,5 +1,13 @@
 import { BLUEPRINT_LIMITS } from '@/src/shared/validation';
-import { countBrokenGlyphs, normalizeExtractedText } from './pdfExtractor';
+import { countBrokenGlyphs, normalizeExtractedTextWithStats } from './pdfExtractor';
+import {
+  OCR_MASK_TOKEN,
+  createEmptyOcrCleanupStats,
+  deduplicateOverlappingLinesBetweenPages,
+  mergeOcrCleanupStats,
+  normalizePunctuationAndBrackets,
+  type OcrCleanupStats,
+} from './ocrCleanup';
 import type { ChunkDraft, ExtractedPdfPage, TextbookChunkRecord } from './types';
 
 export const MIN_CHUNK_CHARS = 50;
@@ -46,7 +54,8 @@ const WIDE_INLINE_GAP_RE = /\p{L}[ \t]{4,}\p{L}/u;
  * Проверяет, содержит ли фрагмент связный учебный текст (а не обрывок < 50 символов, квадраты или «?»).
  */
 export function isCoherentChunkText(text: string): boolean {
-  const trimmed = text.trim();
+  const withoutMasks = text.split(OCR_MASK_TOKEN).join(' ');
+  const trimmed = withoutMasks.trim();
   if (trimmed.length < MIN_CHUNK_CHARS) return false;
 
   const alnumCount = trimmed.replace(/[^\p{L}\p{N}]+/gu, '').length;
@@ -110,28 +119,33 @@ export function analyzeChunkQuality(
   },
 ): ChunkQualityReport {
   const trimmed = text.trim();
-  const brokenGlyphCount = countBrokenGlyphs(trimmed);
-  const questionMatches = trimmed.match(REPEATED_QUESTION_MARKS_RE);
+  const withoutMasks = trimmed.split(OCR_MASK_TOKEN).join(' ');
+  const maskedOcrCount = trimmed.split(OCR_MASK_TOKEN).length - 1;
+  const brokenGlyphCount = countBrokenGlyphs(withoutMasks);
+  const questionMatches = withoutMasks.match(REPEATED_QUESTION_MARKS_RE);
   const questionClusterCount = questionMatches ? questionMatches.length : 0;
   const sourceBroken = meta?.sourceBrokenGlyphCount ?? 0;
   const sourceReplacement = meta?.sourceReplacementGlyphCount ?? 0;
   const multiColumnDetected = Boolean(meta?.multiColumnDetected);
 
-  const tooShort = trimmed.length < MIN_CHUNK_CHARS;
-  const alnumCount = trimmed.replace(/[^\p{L}\p{N}]+/gu, '').length;
-  const nonWsCount = trimmed.replace(/\s+/g, '').length;
-  const letterWords = trimmed.match(/\p{L}{2,}/gu) ?? [];
+  const tooShort = withoutMasks.trim().length < MIN_CHUNK_CHARS;
+  const alnumCount = withoutMasks.replace(/[^\p{L}\p{N}]+/gu, '').length;
+  const nonWsCount = withoutMasks.replace(/\s+/g, '').length;
+  const letterWords = withoutMasks.match(/\p{L}{2,}/gu) ?? [];
   const lowTextRatio =
     nonWsCount === 0 || alnumCount / nonWsCount < 0.5 || letterWords.length < 6;
-  const mixedColumnSuspect = detectMixedColumnSuspect(trimmed, multiColumnDetected);
+  const mixedColumnSuspect = detectMixedColumnSuspect(withoutMasks, multiColumnDetected);
 
   const reasons: string[] = [];
   if (brokenGlyphCount > 0) {
     reasons.push(`остались битые символы (${brokenGlyphCount})`);
   }
-  if (sourceReplacement >= 2) {
+  if (maskedOcrCount >= 3) {
+    reasons.push(`скрыто нечитаемых OCR-вставок (${maskedOcrCount})`);
+  }
+  if (sourceReplacement >= 2 && maskedOcrCount === 0) {
     reasons.push(`на исходной странице PDF были символы замены (${sourceReplacement})`);
-  } else if (sourceBroken >= 4) {
+  } else if (sourceBroken >= 6) {
     reasons.push(`много служебных квадратов/буллитов до чистки (${sourceBroken})`);
   }
   if (questionClusterCount >= 1) {
@@ -193,7 +207,7 @@ export function hasEncodingArtifacts(
 }
 
 function cleanChunkSurface(text: string): string {
-  return text
+  return normalizePunctuationAndBrackets(text)
     .replace(/[ \t]+\n/g, '\n')
     .replace(/\n[ \t]+/g, '\n')
     .replace(/\n{3,}/g, '\n\n')
@@ -251,6 +265,9 @@ export function buildTextbookChunksFromPages(
   const topic = options.topic.trim().slice(0, BLUEPRINT_LIMITS.chunkTopicMax);
 
   const tokens: PageToken[] = [];
+  const pageStatsByNumber = new Map<number, OcrCleanupStats>();
+  let prevPageCleanedText = '';
+
   for (const entry of pages) {
     const rawBrokenOnInput = alreadyNormalized
       ? entry.rawBrokenGlyphCount ?? countBrokenGlyphs(entry.text)
@@ -258,9 +275,37 @@ export function buildTextbookChunksFromPages(
     const rawReplacementOnInput = alreadyNormalized
       ? entry.rawReplacementGlyphCount ?? 0
       : 0;
-    const cleaned = alreadyNormalized ? entry.text.trim() : normalizeExtractedText(entry.text);
+
+    let cleaned: string;
+    const entryStats = createEmptyOcrCleanupStats();
+    if (alreadyNormalized) {
+      cleaned = entry.text.trim();
+      if (entry.ocrCleanupStats) {
+        mergeOcrCleanupStats(entryStats, entry.ocrCleanupStats);
+      }
+    } else {
+      const normalized = normalizeExtractedTextWithStats(entry.text);
+      cleaned = normalized.text;
+      mergeOcrCleanupStats(entryStats, normalized.stats);
+    }
+
     if (!cleaned) continue;
+
+    // Отбрасываем «эхо» строк на стыке двух соседних страниц (например, дублирующий заголовок/последняя строка)
+    if (prevPageCleanedText) {
+      const seamDedup = deduplicateOverlappingLinesBetweenPages(prevPageCleanedText, cleaned);
+      if (seamDedup.removedCount > 0) {
+        cleaned = seamDedup.text.trim();
+        entryStats.removedDuplicateLines += seamDedup.removedCount;
+      }
+    }
+    if (!cleaned) continue;
+    prevPageCleanedText = cleaned;
+
     const safePage = Math.max(1, Math.min(Math.round(entry.pageNumber), BLUEPRINT_LIMITS.chunkPageMax));
+    const existingStats = pageStatsByNumber.get(safePage) ?? createEmptyOcrCleanupStats();
+    mergeOcrCleanupStats(existingStats, entryStats);
+    pageStatsByNumber.set(safePage, existingStats);
 
     const lines = cleaned.split('\n');
     for (let lineIdx = 0; lineIdx < lines.length; lineIdx += 1) {
@@ -325,10 +370,15 @@ export function buildTextbookChunksFromPages(
       let sourceBrokenGlyphCount = 0;
       let sourceReplacementGlyphCount = 0;
       let multiColumnDetected = false;
-      for (const pageMeta of seenPages.values()) {
+      const chunkCleanupStats = createEmptyOcrCleanupStats();
+      for (const [pageNo, pageMeta] of seenPages.entries()) {
         sourceBrokenGlyphCount += pageMeta.broken;
         sourceReplacementGlyphCount += pageMeta.replacement;
         if (pageMeta.multiCol) multiColumnDetected = true;
+        const pStats = pageStatsByNumber.get(pageNo);
+        if (pStats) {
+          mergeOcrCleanupStats(chunkCleanupStats, pStats);
+        }
       }
 
       const report = analyzeChunkQuality(text, {
@@ -349,6 +399,7 @@ export function buildTextbookChunksFromPages(
         sourceBrokenGlyphCount,
         multiColumnDetected,
         reviewReasons: report.reasons,
+        ocrCleanupStats: chunkCleanupStats,
       });
       chunkIndex += 1;
     }

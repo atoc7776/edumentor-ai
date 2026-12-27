@@ -1,4 +1,5 @@
 import type { GradeLevel, StudentLanguage, SubjectId, SubjectStatus } from '@/src/shared/types';
+import type { OcrCleanupStats } from './ocrCleanup';
 
 export interface SubjectDefinition {
   id: SubjectId;
@@ -107,6 +108,7 @@ export interface ChunkDraft {
   sourceBrokenGlyphCount?: number;
   multiColumnDetected?: boolean;
   reviewReasons?: string[];
+  ocrCleanupStats?: OcrCleanupStats;
 }
 
 export interface PdfOutlineEntry {
@@ -131,6 +133,8 @@ export interface ExtractedPdfPage {
   multiColumnDetected?: boolean;
   /** Локально найденные кандидаты в заголовки на странице (только для этапа импорта). */
   headingCandidates?: PdfHeadingCandidate[];
+  /** Статистика локальной очистки OCR (дубли строк/фраз и мусорные вставки). */
+  ocrCleanupStats?: OcrCleanupStats;
 }
 
 export type PdfExtractionResult =

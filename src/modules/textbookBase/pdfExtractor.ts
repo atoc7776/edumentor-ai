@@ -6,6 +6,18 @@ import type {
   PdfHeadingCandidate,
   PdfOutlineEntry,
 } from './types';
+import {
+  OCR_MASK_TOKEN,
+  cleanInlineOcrArtifactsInText,
+  collapseGluedAndPhraseEchoes,
+  createEmptyOcrCleanupStats,
+  deduplicateAdjacentLines,
+  deduplicateAdjacentSentences,
+  deduplicateDuplicateSpans,
+  mergeOcrCleanupStats,
+  normalizePunctuationAndBrackets,
+  type OcrCleanupStats,
+} from './ocrCleanup';
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
 
@@ -83,14 +95,18 @@ function countReplacementGlyphs(text: string): number {
 }
 
 /**
- * Однократная нормализация текста ПРИ ИМПОРТЕ / СОХРАНЕНИИ.
- * Никогда не вызывается при чтении или рендере уже сохранённых записей.
+ * Однократная нормализация текста ПРИ ИМПОРТЕ / СОХРАНЕНИИ с возвратом статистики очистки OCR.
  * Сохраняет все валидные румынские диакритики: ă, â, î, ș, ț (и заглавные Ă, Â, Î, Ș, Ț).
  */
-export function normalizeExtractedText(raw: string): string {
+export function normalizeExtractedTextWithStats(raw: string): {
+  text: string;
+  stats: OcrCleanupStats;
+} {
+  const stats = createEmptyOcrCleanupStats();
+
   let text = raw
     // Убираем невидимые управляющие символы, BOM
-    .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F\u200B-\u200D\uFEFF]/g, '')
+    .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F\u200B-\u200F\u202A-\u202E\u2060-\u206F\uFEFF]/g, '')
     .replace(/\u00a0/g, ' ')
     .replace(/\u2028|\u2029/g, '\n')
     .replace(/\r\n/g, '\n')
@@ -107,9 +123,16 @@ export function normalizeExtractedText(raw: string): string {
     .replace(/\u0163/g, 'ț')
     .replace(/\u0162/g, 'Ț')
     // Буллиты/квадраты заменяем на аккуратный перенос строки и маркер списка
-    .replace(BULLET_GLYPHS_RE, '\n- ')
-    // Удаляем оставшиеся символы подмены и битые PUA-глифы без вставки пробела внутрь слов
-    .replace(STRAY_BROKEN_GLYPHS_RE, '');
+    .replace(BULLET_GLYPHS_RE, '\n- ');
+
+  // Скрываем/помечаем одиночные «мусорные» OCR-вставки внутри абзацев, не удаляя весь раздел
+  const artifactPass = cleanInlineOcrArtifactsInText(text);
+  text = artifactPass.text;
+  stats.cleanedOcrArtifacts += artifactPass.cleanedCount;
+  stats.maskedOcrArtifacts += artifactPass.maskedCount;
+
+  // Подчищаем любые оставшиеся редкие символы подмены/PUA
+  text = text.replace(STRAY_BROKEN_GLYPHS_RE, '');
 
   // Склеиваем переносы слов через дефис на границе строки: "Emi-\nnescu" -> "Eminescu", "li-\nteratură" -> "literatură"
   // Сохраняем румынские связки вроде "s-au", "într-un", "dintr-o", "printr-o".
@@ -134,36 +157,60 @@ export function normalizeExtractedText(raw: string): string {
     },
   );
 
-  // Убираем пробелы перед знаками препинания и внутри скобок, схлопываем лишние пробелы
-  text = text
-    .replace(/[ \t]+([.,;:!?])/g, '$1')
-    .replace(/[ \t]+\)/g, ')')
-    .replace(/\([ \t]+/g, '(')
-    .replace(/[ \t]{2,}/g, ' ')
-    .replace(/ *\n */g, '\n');
+  // Нормализуем пробелы вокруг знаков препинания и скобок
+  text = normalizePunctuationAndBrackets(text);
 
-  // Убираем пустые и мусорные строки (одни "?", "-", пунктуация без связного текста)
-  const cleanedLines = text
+  // Убираем пустые и мусорные строки (одни "?", "-", пунктуация или одиночный маркер […] без текста)
+  const filteredLines = text
     .split('\n')
     .map((line) => line.replace(/^(?:-\s*){2,}/, '- ').trim())
     .filter((line) => {
       if (!line) return false;
-      const alnumCount = line.replace(/[^\p{L}\p{N}]+/gu, '').length;
+      const withoutMasks = line.split(OCR_MASK_TOKEN).join(' ');
+      const alnumCount = withoutMasks.replace(/[^\p{L}\p{N}]+/gu, '').length;
       if (alnumCount === 0) return false;
-      if (alnumCount === 1 && !/^\d+$/.test(line)) return false;
-      if (/^[\s\-?.!•·,;:]+$/.test(line)) return false;
-      if (/\?(?:\s*\?){2,}/.test(line)) return false;
+      if (alnumCount === 1 && !/^\d+$/.test(withoutMasks.trim())) return false;
+      if (/^[\s\-?.!•·,;:]+$/.test(withoutMasks)) return false;
+      if (/\?(?:\s*\?){2,}/.test(withoutMasks)) return false;
       return true;
-    });
+    })
+    .map((line) => {
+      const phraseEcho = collapseGluedAndPhraseEchoes(line);
+      stats.removedDuplicatePhrases += phraseEcho.removedCount;
+      const sentEcho = deduplicateAdjacentSentences(phraseEcho.text);
+      stats.removedDuplicatePhrases += sentEcho.removedCount;
+      return normalizePunctuationAndBrackets(sentEcho.text).trim();
+    })
+    .filter(Boolean);
 
-  return cleanedLines
-    .join('\n')
-    .replace(/\n{3,}/g, '\n\n')
-    .trim();
+  // Убираем дублирующиеся и почти идентичные соседние строки (включая A, B, A, B)
+  const lineEcho = deduplicateAdjacentLines(filteredLines);
+  stats.removedDuplicateLines += lineEcho.removedCount;
+
+  return {
+    text: lineEcho.lines
+      .join('\n')
+      .replace(/\n{3,}/g, '\n\n')
+      .trim(),
+    stats,
+  };
 }
 
-function joinSegmentSpans(spans: PositionedSpan[]): LineSegment {
-  const sorted = [...spans].sort((a, b) => a.x - b.x);
+/**
+ * Однократная нормализация текста ПРИ ИМПОРТЕ / СОХРАНЕНИИ.
+ * Никогда не вызывается при чтении или рендере уже сохранённых записей.
+ * Сохраняет все валидные румынские диакритики: ă, â, î, ș, ț (и заглавные Ă, Â, Î, Ș, Ț).
+ */
+export function normalizeExtractedText(raw: string): string {
+  return normalizeExtractedTextWithStats(raw).text;
+}
+
+function joinSegmentSpans(spans: PositionedSpan[]): {
+  segment: LineSegment;
+  removedDuplicateSpans: number;
+} {
+  const sortedRaw = [...spans].sort((a, b) => a.x - b.x);
+  const { spans: sorted, removedCount: removedDuplicateSpans } = deduplicateDuplicateSpans(sortedRaw);
   let text = '';
   let prevEndX: number | null = null;
   let prevStr = '';
@@ -196,11 +243,14 @@ function joinSegmentSpans(spans: PositionedSpan[]): LineSegment {
   }
 
   return {
-    y: sorted[0].y,
-    minX,
-    maxX,
-    fontSize: sumFont / sorted.length,
-    text,
+    segment: {
+      y: sorted[0].y,
+      minX,
+      maxX,
+      fontSize: sumFont / sorted.length,
+      text,
+    },
+    removedDuplicateSpans,
   };
 }
 
@@ -215,6 +265,7 @@ function reconstructPageText(items: unknown[]): {
   rawReplacementGlyphCount: number;
   multiColumnDetected: boolean;
   headingCandidates: PdfHeadingCandidate[];
+  ocrCleanupStats: OcrCleanupStats;
 } {
   let rawCombined = '';
   const spans: PositionedSpan[] = [];
@@ -254,6 +305,7 @@ function reconstructPageText(items: unknown[]): {
       rawReplacementGlyphCount,
       multiColumnDetected: false,
       headingCandidates: [],
+      ocrCleanupStats: createEmptyOcrCleanupStats(),
     };
   }
 
@@ -278,6 +330,7 @@ function reconstructPageText(items: unknown[]): {
 
   // Внутри каждой строки режем широкие разрывы (> 3 * fontSize) на отдельные колоночные сегменты
   const segments: LineSegment[] = [];
+  const pageStats = createEmptyOcrCleanupStats();
   for (const row of rowGroups) {
     const sortedRow = [...row].sort((a, b) => a.x - b.x);
     let currentGroup: PositionedSpan[] = [sortedRow[0]];
@@ -288,13 +341,17 @@ function reconstructPageText(items: unknown[]): {
       const gap = curr.x - prev.endX;
       const splitGapThreshold = Math.max(24, Math.max(prev.fontSize, curr.fontSize) * 2.8);
       if (gap > splitGapThreshold) {
-        segments.push(joinSegmentSpans(currentGroup));
+        const joined = joinSegmentSpans(currentGroup);
+        segments.push(joined.segment);
+        pageStats.removedDuplicatePhrases += joined.removedDuplicateSpans;
         currentGroup = [curr];
       } else {
         currentGroup.push(curr);
       }
     }
-    segments.push(joinSegmentSpans(currentGroup));
+    const joined = joinSegmentSpans(currentGroup);
+    segments.push(joined.segment);
+    pageStats.removedDuplicatePhrases += joined.removedDuplicateSpans;
   }
 
   // Оцениваем границы страницы и пытаемся безопасно определить двухколоночную вёрстку
@@ -397,12 +454,15 @@ function reconstructPageText(items: unknown[]): {
   }
 
   const rawJoined = orderedSegments.map((seg) => seg.text).join('\n');
+  const normalized = normalizeExtractedTextWithStats(rawJoined);
+  mergeOcrCleanupStats(pageStats, normalized.stats);
   return {
-    text: normalizeExtractedText(rawJoined),
+    text: normalized.text,
     rawBrokenGlyphCount,
     rawReplacementGlyphCount,
     multiColumnDetected,
     headingCandidates,
+    ocrCleanupStats: pageStats,
   };
 }
 
@@ -547,6 +607,7 @@ export async function extractTextFromPdfFile(
         rawReplacementGlyphCount,
         multiColumnDetected,
         headingCandidates,
+        ocrCleanupStats,
       } = reconstructPageText(content.items);
       const meaningfulChars = countMeaningfulChars(text);
       meaningfulCharsTotal += meaningfulChars;
@@ -561,6 +622,7 @@ export async function extractTextFromPdfFile(
           rawReplacementGlyphCount,
           multiColumnDetected,
           headingCandidates,
+          ocrCleanupStats,
         });
         totalWords += countWords(text);
       }
