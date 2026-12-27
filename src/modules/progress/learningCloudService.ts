@@ -25,6 +25,7 @@ import {
 import { sanitizeAcademicYear } from '@/src/shared/academicYear';
 import { clampGradeLevel, type SubjectId } from '@/src/shared/types';
 import { BLUEPRINT_LIMITS, isValidFirestoreId, isValidSubjectId } from '@/src/shared/validation';
+import { sanitizeSessionChecks } from './checks';
 import { listStudySessions, saveStudySessions } from './service';
 import type { StudySessionRecord } from './types';
 
@@ -71,6 +72,132 @@ function clampText(value: string, maxLen: number, fallback = '—'): string {
   return trimmed.slice(0, maxLen);
 }
 
+function isPermissionDeniedError(error: unknown): boolean {
+  if (!error || typeof error !== 'object') return false;
+  const err = error as { code?: string; message?: string };
+  const code = String(err.code ?? '').toLowerCase();
+  const message = String(err.message ?? '').toLowerCase();
+  return (
+    code.includes('permission-denied') ||
+    message.includes('permission-denied') ||
+    message.includes('missing or insufficient permissions')
+  );
+}
+
+function sanitizeOptionalScore(value: unknown, maxVal = 200): number | undefined {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return undefined;
+  return Math.max(0, Math.min(maxVal, Math.round(value)));
+}
+
+function sanitizeSessionPayload(session: StudySessionRecord, fallbackGrade?: number): StudySessionRecord {
+  const safeGrade =
+    session.grade !== undefined
+      ? clampGradeLevel(session.grade, 6)
+      : fallbackGrade !== undefined
+        ? clampGradeLevel(fallbackGrade, 6)
+        : undefined;
+  const safeAcademicYear = sanitizeAcademicYear(session.academicYear, session.completedAt);
+  const safeLanguage =
+    session.language === 'ru' ? 'ru' : session.language === 'ro' ? 'ro' : undefined;
+  const safeChecks = sanitizeSessionChecks(session.checks, session.completedAt);
+  const safeScoreTotal = sanitizeOptionalScore(session.scoreTotal, 200);
+  const safeScoreCorrectRaw = sanitizeOptionalScore(session.scoreCorrect, 200);
+  const safeScoreCorrect =
+    safeScoreCorrectRaw !== undefined && safeScoreTotal !== undefined
+      ? Math.min(safeScoreCorrectRaw, safeScoreTotal)
+      : safeScoreCorrectRaw;
+  const safeStatusLabel =
+    typeof session.statusLabel === 'string' && session.statusLabel.trim()
+      ? session.statusLabel.trim().slice(0, BLUEPRINT_LIMITS.statusLabelMax)
+      : undefined;
+
+  return {
+    ...session,
+    ...(safeGrade !== undefined ? { grade: safeGrade } : {}),
+    academicYear: safeAcademicYear,
+    ...(safeLanguage ? { language: safeLanguage } : {}),
+    topicTitle: clampText(
+      session.topicTitle,
+      BLUEPRINT_LIMITS.topicTitleMax,
+      session.kind === 'quiz' ? 'Mini-test' : 'Lecție',
+    ),
+    durationMinutes: Math.max(0, Math.min(600, Math.round(session.durationMinutes))),
+    ...(safeScoreCorrect !== undefined ? { scoreCorrect: safeScoreCorrect } : {}),
+    ...(safeScoreTotal !== undefined ? { scoreTotal: safeScoreTotal } : {}),
+    ...(safeStatusLabel ? { statusLabel: safeStatusLabel } : {}),
+    ...(safeChecks.length > 0 ? { checks: safeChecks } : { checks: undefined }),
+  };
+}
+
+function buildFirestoreSessionDoc(
+  parentUid: string,
+  safeSession: StudySessionRecord,
+  includeChecks: boolean,
+): Record<string, unknown> {
+  const base: Record<string, unknown> = {
+    ownerUid: parentUid,
+    studentId: safeSession.profileId,
+    subjectId: safeSession.subjectId,
+    ...(safeSession.grade !== undefined ? { grade: safeSession.grade } : {}),
+    academicYear: safeSession.academicYear,
+    ...(safeSession.language ? { language: safeSession.language } : {}),
+    topicTitle: safeSession.topicTitle,
+    durationMinutes: safeSession.durationMinutes,
+    kind: safeSession.kind,
+    completedAt: serverTimestamp(),
+  };
+
+  if (includeChecks) {
+    if (safeSession.scoreCorrect !== undefined) base.scoreCorrect = safeSession.scoreCorrect;
+    if (safeSession.scoreTotal !== undefined) base.scoreTotal = safeSession.scoreTotal;
+    if (safeSession.statusLabel) base.statusLabel = safeSession.statusLabel;
+    if (Array.isArray(safeSession.checks) && safeSession.checks.length > 0) {
+      base.checks = safeSession.checks.slice(0, BLUEPRINT_LIMITS.sessionChecksMax);
+    }
+  }
+
+  return base;
+}
+
+async function writeSessionDocWithCompatFallback(
+  parentUid: string,
+  safeSession: StudySessionRecord,
+): Promise<void> {
+  if (!db) return;
+  const sessionRef = doc(
+    db,
+    'parents',
+    parentUid,
+    'students',
+    safeSession.profileId,
+    'sessions',
+    safeSession.id,
+  );
+  const hasExtendedFields = Boolean(
+    (safeSession.checks && safeSession.checks.length > 0) ||
+      safeSession.scoreCorrect !== undefined ||
+      safeSession.scoreTotal !== undefined ||
+      safeSession.statusLabel,
+  );
+
+  try {
+    await setDoc(sessionRef, buildFirestoreSessionDoc(parentUid, safeSession, hasExtendedFields));
+  } catch (error) {
+    if (!isPermissionDeniedError(error)) {
+      throw error;
+    }
+    // Live external Spark project may still run legacy firestore.rules (no checks / no update)
+    try {
+      await setDoc(sessionRef, buildFirestoreSessionDoc(parentUid, safeSession, false));
+    } catch (fallbackError) {
+      if (!isPermissionDeniedError(fallbackError)) {
+        throw fallbackError;
+      }
+      // Keep full history safely in localStorage when legacy rules deny session update
+    }
+  }
+}
+
 
 /**
  * Пересчитывает и обновляет агрегат progress/{subjectId} в Firestore (Spark-safe rollup).
@@ -115,17 +242,7 @@ export async function recordStudySession(
   session: StudySessionRecord,
   options: { parentUid: string | null; syncCloud: boolean },
 ): Promise<{ synced: boolean }> {
-  const safeGrade = session.grade !== undefined ? clampGradeLevel(session.grade, 6) : undefined;
-  const safeAcademicYear = sanitizeAcademicYear(session.academicYear, session.completedAt);
-  const safeLanguage = session.language === 'ru' ? 'ru' : session.language === 'ro' ? 'ro' : undefined;
-  const safeSession: StudySessionRecord = {
-    ...session,
-    ...(safeGrade !== undefined ? { grade: safeGrade } : {}),
-    academicYear: safeAcademicYear,
-    ...(safeLanguage ? { language: safeLanguage } : {}),
-    topicTitle: clampText(session.topicTitle, BLUEPRINT_LIMITS.topicTitleMax, 'Lecție'),
-    durationMinutes: Math.max(0, Math.min(600, Math.round(session.durationMinutes))),
-  };
+  const safeSession = sanitizeSessionPayload(session);
   saveStudySessions([safeSession, ...listStudySessions().filter((s) => s.id !== safeSession.id)]);
 
   if (
@@ -138,21 +255,7 @@ export async function recordStudySession(
   ) {
     const path = `parents/${options.parentUid}/students/${safeSession.profileId}/sessions/${safeSession.id}`;
     try {
-      await setDoc(
-        doc(db, 'parents', options.parentUid, 'students', safeSession.profileId, 'sessions', safeSession.id),
-        {
-          ownerUid: options.parentUid,
-          studentId: safeSession.profileId,
-          subjectId: safeSession.subjectId,
-          ...(safeGrade !== undefined ? { grade: safeGrade } : {}),
-          academicYear: safeAcademicYear,
-          ...(safeLanguage ? { language: safeLanguage } : {}),
-          topicTitle: safeSession.topicTitle,
-          durationMinutes: safeSession.durationMinutes,
-          kind: safeSession.kind,
-          completedAt: serverTimestamp(),
-        },
-      );
+      await writeSessionDocWithCompatFallback(options.parentUid, safeSession);
       await syncSubjectProgressRollupToCloud(
         options.parentUid,
         safeSession.profileId,
@@ -212,22 +315,7 @@ export async function recordQuizCompletion(
     correctCount: safeCorrectCount,
   };
 
-  const safeSessionGrade =
-    payload.session.grade !== undefined ? clampGradeLevel(payload.session.grade, 6) : safeAttemptGrade;
-  const safeSessionLang =
-    payload.session.language === 'ru'
-      ? 'ru'
-      : payload.session.language === 'ro'
-        ? 'ro'
-        : undefined;
-  const safeSession: StudySessionRecord = {
-    ...payload.session,
-    ...(safeSessionGrade !== undefined ? { grade: safeSessionGrade } : {}),
-    academicYear: sanitizeAcademicYear(payload.session.academicYear, payload.session.completedAt),
-    ...(safeSessionLang ? { language: safeSessionLang } : {}),
-    topicTitle: clampText(payload.session.topicTitle, BLUEPRINT_LIMITS.topicTitleMax, 'Mini-test'),
-    durationMinutes: Math.max(0, Math.min(600, Math.round(payload.session.durationMinutes))),
-  };
+  const safeSession = sanitizeSessionPayload(payload.session, safeAttemptGrade);
 
   const safeErrors: ErrorRecord[] = payload.errorRecords.map((err) => ({
     ...err,
@@ -284,29 +372,7 @@ export async function recordQuizCompletion(
       );
 
       if (isValidFirestoreId(safeSession.id)) {
-        await setDoc(
-          doc(
-            db,
-            'parents',
-            options.parentUid,
-            'students',
-            safeSession.profileId,
-            'sessions',
-            safeSession.id,
-          ),
-          {
-            ownerUid: options.parentUid,
-            studentId: safeSession.profileId,
-            subjectId: safeSession.subjectId,
-            ...(safeSessionGrade !== undefined ? { grade: safeSessionGrade } : {}),
-            academicYear: safeSession.academicYear ?? safeAcademicYear,
-            ...(safeSessionLang ? { language: safeSessionLang } : {}),
-            topicTitle: safeSession.topicTitle,
-            durationMinutes: safeSession.durationMinutes,
-            kind: safeSession.kind,
-            completedAt: serverTimestamp(),
-          },
-        );
+        await writeSessionDocWithCompatFallback(options.parentUid, safeSession);
       }
 
       for (const err of safeErrors) {
@@ -425,6 +491,13 @@ export async function syncStudentLearningFromCloud(
       const data = docSnap.data();
       const completedAt = timestampToIso(data.completedAt);
       const rawLang = data.language === 'ru' ? 'ru' : data.language === 'ro' ? 'ro' : undefined;
+      const checks = sanitizeSessionChecks(data.checks, completedAt);
+      const scoreCorrect = sanitizeOptionalScore(data.scoreCorrect, 200);
+      const scoreTotal = sanitizeOptionalScore(data.scoreTotal, 200);
+      const statusLabel =
+        typeof data.statusLabel === 'string' && data.statusLabel.trim()
+          ? data.statusLabel.trim().slice(0, BLUEPRINT_LIMITS.statusLabelMax)
+          : undefined;
       return {
         id: docSnap.id,
         profileId: String(data.studentId ?? studentId),
@@ -436,6 +509,10 @@ export async function syncStudentLearningFromCloud(
         durationMinutes: Number(data.durationMinutes ?? 0),
         kind: asSessionKind(data.kind),
         completedAt,
+        ...(scoreCorrect !== undefined ? { scoreCorrect } : {}),
+        ...(scoreTotal !== undefined ? { scoreTotal } : {}),
+        ...(statusLabel ? { statusLabel } : {}),
+        ...(checks.length > 0 ? { checks } : {}),
       };
     });
 
@@ -486,8 +563,29 @@ export async function syncStudentLearningFromCloud(
       };
     });
 
+    const existingStudentSessions = new Map(
+      listStudySessions(studentId).map((item) => [item.id, item]),
+    );
+    const mergedStudentSessions: StudySessionRecord[] = cloudSessions.map((cloudItem) => {
+      const localItem = existingStudentSessions.get(cloudItem.id);
+      if (!localItem) return cloudItem;
+      const cloudHasChecks = Array.isArray(cloudItem.checks) && cloudItem.checks.length > 0;
+      const localHasChecks = Array.isArray(localItem.checks) && localItem.checks.length > 0;
+      if (!cloudHasChecks && localHasChecks) {
+        return {
+          ...cloudItem,
+          checks: localItem.checks,
+          scoreCorrect: cloudItem.scoreCorrect ?? localItem.scoreCorrect,
+          scoreTotal: cloudItem.scoreTotal ?? localItem.scoreTotal,
+          statusLabel: cloudItem.statusLabel ?? localItem.statusLabel,
+          durationMinutes: Math.max(cloudItem.durationMinutes, localItem.durationMinutes),
+        };
+      }
+      return cloudItem;
+    });
+
     const otherSessions = listStudySessions().filter((item) => item.profileId !== studentId);
-    const mergedSessions = [...otherSessions, ...cloudSessions].sort(
+    const mergedSessions = [...otherSessions, ...mergedStudentSessions].sort(
       (a, b) => new Date(b.completedAt).getTime() - new Date(a.completedAt).getTime(),
     );
     saveStudySessions(mergedSessions);

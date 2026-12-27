@@ -1,7 +1,15 @@
 import type { TextbookChunkRecord } from '@/src/modules/textbookBase';
 import { fetchWithAiRateLimit } from '@/src/shared/aiRateLimit';
+import type { CurriculumAlignment } from '@/src/shared/curriculumAlignment';
 import type { GradeLevel, SubjectId, UiLanguage } from '@/src/shared/types';
 import type { TutorSourceRef } from './types';
+
+export interface MiniCheckEvaluation {
+  isMiniCheckAnswer: boolean;
+  question: string;
+  verdict: 'correct' | 'partial' | 'incorrect';
+  feedback: string;
+}
 
 export interface TutorAskResponse {
   answer: string;
@@ -9,6 +17,8 @@ export interface TutorAskResponse {
   notInBase: boolean;
   sources: TutorSourceRef[];
   noteRu?: string;
+  curriculumAlignment?: CurriculumAlignment;
+  miniCheckEvaluation?: MiniCheckEvaluation;
 }
 
 export type TutorErrorKind = 'network' | 'timeout' | 'rate_limit' | 'auth_key' | 'server';
@@ -188,5 +198,12 @@ export async function askTutorApi(params: {
     notInBase: Boolean(data.notInBase),
     sources: Array.isArray(data.sources) ? data.sources : [],
     noteRu: typeof data.noteRu === 'string' ? data.noteRu : undefined,
+    curriculumAlignment: data.curriculumAlignment,
+    miniCheckEvaluation:
+      data.miniCheckEvaluation &&
+      typeof data.miniCheckEvaluation === 'object' &&
+      data.miniCheckEvaluation.isMiniCheckAnswer === true
+        ? data.miniCheckEvaluation
+        : undefined,
   };
 }

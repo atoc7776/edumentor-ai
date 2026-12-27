@@ -315,6 +315,18 @@ export const DEMO_STUDY_SESSIONS: StudySessionRecord[] = [
     durationMinutes: 12,
     kind: 'lesson',
     completedAt: '2026-02-09T17:00:00.000Z',
+    scoreCorrect: 1,
+    scoreTotal: 1,
+    statusLabel: 'Mini-verificări: 1/1',
+    checks: [
+      {
+        question: 'Ce a fost pus în centrul culturii în perioada umanismului?',
+        childAnswer: 'Omul și valoarea lui, educația și știința.',
+        verdict: 'correct',
+        feedback: 'Corect! Umanismul a readus omul și dezvoltarea prin cultură în centrul atenției.',
+        timestamp: '2026-02-09T17:08:00.000Z',
+      },
+    ],
   },
   {
     id: 'demo_sess_2',

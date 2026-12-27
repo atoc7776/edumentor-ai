@@ -35,7 +35,6 @@ import {
   formatGradeShort,
   getErrorCategoryLabel,
   getParentNavItems,
-  getSessionKindLabel,
   interpolate,
 } from '@/src/shared/i18n';
 import type { ParentSectionId, UiLanguage } from '@/src/shared/types';
@@ -44,6 +43,7 @@ import type { ParentDashboardSnapshot } from '../types';
 import { MultiYearProgressView } from './MultiYearProgressView';
 import { ParentReviewNotes } from './ParentReviewNotes';
 import { ParentSettings } from './ParentSettings';
+import { SessionHistoryList } from './SessionHistoryList';
 
 interface ParentCabinetProps {
   section: ParentSectionId;
@@ -491,26 +491,13 @@ export function ParentCabinet({
             description={t.emptyHistoryDesc}
           />
         ) : (
-          <div className="divide-y divide-[#E2E6EC] rounded-2xl border border-[#E2E6EC] bg-white">
-            {snapshot.sessionHistory.map((item) => (
-              <div
-                key={item.id}
-                className="flex flex-wrap items-center justify-between gap-2 px-6 py-4"
-              >
-                <div>
-                  <p className="text-sm font-semibold text-[#141923]">{item.topicTitle}</p>
-                  <p className="text-xs text-[#6E7C8E]">
-                    {getSessionKindLabel(item.kind, uiLang)} ·{' '}
-                    {formatGradeShort(item.grade ?? effectiveGrade, uiLang)} ·{' '}
-                    {item.completedAt.slice(0, 10)}
-                  </p>
-                </div>
-                <p className="text-xs font-medium text-[#526071] tabular-nums">
-                  {item.durationMinutes} {t.minUnit}
-                </p>
-              </div>
-            ))}
-          </div>
+          <SessionHistoryList
+            sessions={snapshot.sessionHistory}
+            uiLang={uiLang}
+            ownerUid={ownerUid}
+            fallbackGrade={effectiveGrade}
+            minUnit={t.minUnit}
+          />
         ))}
 
       {section === 'problem_topics' && (() => {

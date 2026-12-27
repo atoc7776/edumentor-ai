@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
 import {
+  AlertTriangle,
   ClipboardCheck,
   ImagePlus,
   ListChecks,
@@ -11,7 +12,14 @@ import {
   X,
 } from 'lucide-react';
 import { InspectionNote } from '@/src/components/InspectionNote';
-import { recordStudySession } from '@/src/modules/progress';
+import {
+  computeChecksTotals,
+  extractFallbackMiniCheck,
+  listStudySessions,
+  recordStudySession,
+  sanitizeSessionCheck,
+  sanitizeSessionChecks,
+} from '@/src/modules/progress';
 import {
   getSubjectApiLabels,
   listSubjects,
@@ -25,6 +33,11 @@ import {
   getLanguageBadgeLabel,
   getSuggestedTopicsForSubject,
 } from '@/src/shared/curriculum';
+import {
+  detectTopicGradeMismatch,
+  formatCurriculumGrade,
+  type CurriculumAlignment,
+} from '@/src/shared/curriculumAlignment';
 import { getDemoTutorSessions } from '@/src/shared/demoData';
 import {
   compressImageFileForAi,
@@ -102,6 +115,27 @@ function createId(prefix: string): string {
   return `${prefix}_${Date.now()}_${Math.random().toString(36).slice(2, 9)}`;
 }
 
+function stripRedundantMismatchPrefix(
+  content: string,
+  alignment?: CurriculumAlignment,
+): string {
+  if (!alignment) return content;
+  const trimmed = content.trim();
+  const lines = trimmed.split(/\n{2,}/);
+  if (lines.length >= 2) {
+    const first = lines[0].toLowerCase();
+    if (
+      first.startsWith('пометка (') ||
+      first.startsWith('notă (') ||
+      first.includes('вне программы') ||
+      first.includes('în afara programei')
+    ) {
+      return lines.slice(1).join('\n\n').trim();
+    }
+  }
+  return trimmed;
+}
+
 export function TutorWorkspace({
   profileId,
   grade,
@@ -120,7 +154,10 @@ export function TutorWorkspace({
 }: TutorWorkspaceProps) {
   const t = UI_TEXT[uiLang].tutor;
   const demoText = UI_TEXT[uiLang].demo;
-  const gradeLabel = formatGradeLabel(grade, uiLang);
+  const [tempGradeOverride, setTempGradeOverride] = useState<GradeLevel | null>(null);
+  const effectiveGrade: GradeLevel = tempGradeOverride ?? grade;
+  const gradeLabel = formatGradeLabel(effectiveGrade, uiLang);
+  const profileGradeLabel = formatGradeLabel(grade, uiLang);
   const langBadge = getLanguageBadgeLabel(uiLang);
   const curriculumLabel = MOLDOVA_CURRICULUM_LABEL[uiLang];
   const effectiveParentUid = isDemoMode ? null : parentUid;
@@ -129,8 +166,8 @@ export function TutorWorkspace({
   const allSubjects = useMemo(() => listSubjects(effectiveParentUid), [effectiveParentUid]);
 
   const suggestedTopics = useMemo(
-    () => getSuggestedTopicsForSubject(subjectId, grade, uiLang),
-    [subjectId, grade, uiLang],
+    () => getSuggestedTopicsForSubject(subjectId, effectiveGrade, uiLang),
+    [subjectId, effectiveGrade, uiLang],
   );
 
   const [topicInput, setTopicInput] = useState(initialTopic);
@@ -156,8 +193,20 @@ export function TutorWorkspace({
   const [optionalSnippet, setOptionalSnippet] = useState('');
   const [attachedImage, setAttachedImage] = useState<CompressedImageAttachment | null>(null);
   const [attachmentError, setAttachmentError] = useState<string | null>(null);
+  const [highlightSuggestions, setHighlightSuggestions] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const suggestionsRef = useRef<HTMLDivElement | null>(null);
   const autoAskedRef = useRef(false);
+
+  const topicPreviewMismatch = useMemo(
+    () =>
+      detectTopicGradeMismatch({
+        subjectId,
+        grade: effectiveGrade,
+        topic: topicInput,
+      }),
+    [subjectId, effectiveGrade, topicInput],
+  );
 
   const activeSession = sessions.find((s) => s.id === activeSessionId) ?? null;
 
@@ -176,6 +225,8 @@ export function TutorWorkspace({
     }
     setQuestion('');
     setFailedState(null);
+    setTempGradeOverride(null);
+    setHighlightSuggestions(false);
   }, [isDemoMode, profileId, subjectId, uiLang, grade, initialTopic, autoAskInitialTopic]);
 
   const allowedSubjectSet = useMemo(
@@ -217,10 +268,18 @@ export function TutorWorkspace({
   );
 
   const runAsk = useCallback(
-    async (rawQuestion: string, options?: { topicOverride?: string; forceNewSession?: boolean }) => {
+    async (
+      rawQuestion: string,
+      options?: {
+        topicOverride?: string;
+        forceNewSession?: boolean;
+        gradeOverride?: GradeLevel;
+      },
+    ) => {
       if (isDemoMode) return;
       const trimmed = rawQuestion.trim();
       const resolvedTopic = (options?.topicOverride ?? topicInput).trim();
+      const requestGrade = options?.gradeOverride ?? effectiveGrade;
       if (trimmed.length < 2 || isAsking) return;
 
       setFailedState(null);
@@ -248,7 +307,7 @@ export function TutorWorkspace({
           subjectId,
           subjectNameRu: subjectLabels.subjectNameRu,
           subjectNameRo: subjectLabels.subjectNameRo,
-          grade,
+          grade: requestGrade,
           uiLang,
           question: trimmed,
           topic: resolvedTopic || undefined,
@@ -268,6 +327,7 @@ export function TutorWorkspace({
           notInBase: false,
           sources: apiReply.sources,
           noteRu: apiReply.noteRu,
+          curriculumAlignment: apiReply.curriculumAlignment,
         };
 
         const derivedTopic =
@@ -295,18 +355,69 @@ export function TutorWorkspace({
         setQuestion('');
 
         const sessionNow = new Date().toISOString();
+        const studySessionId = `sess_${nextSession.id}`.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 120);
+        const existingStudySession = listStudySessions(profileId).find(
+          (item) => item.id === studySessionId,
+        );
+        const previousChecks = sanitizeSessionChecks(existingStudySession?.checks, sessionNow);
+
+        // Find the last mentor message before this student reply (for fallback mini-check detection)
+        const previousMentorMsg = targetSession
+          ? [...targetSession.messages].reverse().find((m) => m.role === 'mentor')
+          : undefined;
+
+        let newCheck = null;
+        if (apiReply.miniCheckEvaluation?.isMiniCheckAnswer) {
+          newCheck = sanitizeSessionCheck(
+            {
+              question: apiReply.miniCheckEvaluation.question || previousMentorMsg?.content.slice(-300) || derivedTopic,
+              childAnswer: trimmed,
+              verdict: apiReply.miniCheckEvaluation.verdict,
+              feedback: apiReply.miniCheckEvaluation.feedback || apiReply.answer,
+              timestamp: sessionNow,
+            },
+            sessionNow,
+          );
+        } else if (previousMentorMsg) {
+          newCheck = extractFallbackMiniCheck({
+            previousMentorText: previousMentorMsg.content,
+            studentAnswer: trimmed,
+            mentorReplyText: apiReply.answer,
+            timestamp: sessionNow,
+          });
+        }
+
+        const nextChecks = newCheck
+          ? sanitizeSessionChecks([...previousChecks, newCheck], sessionNow)
+          : previousChecks;
+        const totals = computeChecksTotals(nextChecks);
+        const statusLabel =
+          totals.total > 0
+            ? uiLang === 'ru'
+              ? `Мини-проверок: ${totals.correct}/${totals.total}`
+              : `Mini-verificări: ${totals.correct}/${totals.total}`
+            : undefined;
+
         void recordStudySession(
           {
-            id: createId('sess'),
+            id: studySessionId,
             profileId,
             subjectId,
             grade,
             academicYear: getAcademicYearForDate(sessionNow),
             language: uiLang,
             topicTitle: derivedTopic.slice(0, 160),
-            durationMinutes: 3,
+            durationMinutes: Math.min(600, (existingStudySession?.durationMinutes ?? 0) + 3),
             kind: 'lesson',
             completedAt: sessionNow,
+            ...(nextChecks.length > 0
+              ? {
+                  checks: nextChecks,
+                  scoreCorrect: totals.correct,
+                  scoreTotal: totals.total,
+                  statusLabel,
+                }
+              : {}),
           },
           { parentUid, syncCloud },
         ).catch(() => {});
@@ -338,6 +449,7 @@ export function TutorWorkspace({
     [
       activeSession,
       attachedImage,
+      effectiveGrade,
       effectiveParentUid,
       grade,
       isAsking,
@@ -366,15 +478,37 @@ export function TutorWorkspace({
     void runAsk(prompt, { topicOverride: initialTopic.trim(), forceNewSession: true });
   }, [autoAskInitialTopic, grade, gradeLabel, initialTopic, isDemoMode, onClearInitialTopic, runAsk, uiLang]);
 
-  const handleExplainTopic = (topicOverride?: string) => {
+  const handleExplainTopic = (topicOverride?: string, gradeOverride?: GradeLevel) => {
     const resolved = (topicOverride ?? topicInput).trim();
+    const targetGrade = gradeOverride ?? effectiveGrade;
+    const targetGradeLabel = formatGradeLabel(targetGrade, uiLang);
     if (!resolved || isAsking || isDemoMode) return;
     setTopicInput(resolved);
+    setHighlightSuggestions(false);
     const prompt =
       uiLang === 'ru'
-        ? `Объясни понятно тему «${resolved}» по программе ${grade} класса.`
-        : `Explică clar tema „${resolved}” conform programei pentru ${gradeLabel}.`;
-    void runAsk(prompt, { topicOverride: resolved, forceNewSession: true });
+        ? `Объясни понятно тему «${resolved}» по программе ${targetGrade} класса.`
+        : `Explică clar tema „${resolved}” conform programei pentru ${targetGradeLabel}.`;
+    void runAsk(prompt, {
+      topicOverride: resolved,
+      forceNewSession: true,
+      gradeOverride: targetGrade,
+    });
+  };
+
+  const handleSwitchGradeForTopic = (targetGrade: GradeLevel, topicText?: string) => {
+    setTempGradeOverride(targetGrade);
+    setHighlightSuggestions(false);
+    const resolved = (topicText ?? (topicInput.trim() || activeSession?.topicTitle || '')).trim();
+    if (resolved && !isDemoMode) {
+      handleExplainTopic(resolved, targetGrade);
+    }
+  };
+
+  const handlePickCurrentGradeTopic = () => {
+    setTopicInput('');
+    setHighlightSuggestions(true);
+    suggestionsRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
   };
 
   const handleAsk = (event: FormEvent) => {
@@ -428,6 +562,24 @@ export function TutorWorkspace({
               ? `Выбери предмет и тему — объясню материал для ${gradeLabel}. При желании можно добавить фрагмент текста или фото страницы.`
               : `Alege materia și tema — explic materia pentru ${gradeLabel}. Opțional poți adăuga un fragment de text sau fotografia unei pagini.`}
           </p>
+          {tempGradeOverride !== null && tempGradeOverride !== grade && (
+            <div className="inline-flex flex-wrap items-center gap-2 rounded-lg border border-[#BFD3DF] bg-[#E9F0F4] px-3 py-1.5 text-xs text-[#173E53]">
+              <span>
+                {uiLang === 'ru'
+                  ? `Временный просмотр для ${gradeLabel} (в профиле: ${profileGradeLabel})`
+                  : `Vizualizare temporară pentru ${gradeLabel} (în profil: ${profileGradeLabel})`}
+              </span>
+              <button
+                type="button"
+                onClick={() => setTempGradeOverride(null)}
+                className="font-semibold underline hover:text-[#141923]"
+              >
+                {uiLang === 'ru'
+                  ? `Вернуться в ${grade} класс`
+                  : `Înapoi la ${profileGradeLabel}`}
+              </button>
+            </div>
+          )}
         </div>
 
         <div className="flex flex-wrap items-center gap-1 rounded-xl border border-[#E2E6EC] bg-[#F0F2F5] p-1">
@@ -492,18 +644,86 @@ export function TutorWorkspace({
               </button>
             </div>
 
-            <div className="flex flex-wrap gap-1.5">
-              {suggestedTopics.map((suggestion) => (
-                <button
-                  key={suggestion}
-                  type="button"
-                  disabled={isAsking || isDemoMode}
-                  onClick={() => handleExplainTopic(suggestion)}
-                  className="rounded-lg border border-[#E2E6EC] bg-[#FAFBFC] px-2.5 py-1 text-xs font-medium text-[#526071] transition-colors hover:border-[#1E4E68]/50 hover:text-[#141923] disabled:opacity-50"
-                >
-                  {suggestion}
-                </button>
-              ))}
+            {topicPreviewMismatch && (
+              <div
+                role="status"
+                className="rounded-xl border border-[#E5C9A8] bg-[#FAF3EA] px-4 py-3 text-xs text-[#5C3409] space-y-2"
+              >
+                <div className="flex items-start gap-2">
+                  <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-[#8F4F0E]" aria-hidden="true" />
+                  <div className="space-y-0.5">
+                    <p className="font-semibold text-[#8F4F0E]">
+                      {uiLang === 'ru' ? topicPreviewMismatch.badgeRu : topicPreviewMismatch.badgeRo}
+                      {' · '}
+                      {uiLang === 'ru'
+                        ? topicPreviewMismatch.recommendedGradeLabelRu
+                        : topicPreviewMismatch.recommendedGradeLabelRo}
+                    </p>
+                    <p className="leading-relaxed">
+                      {uiLang === 'ru'
+                        ? topicPreviewMismatch.messageRu
+                        : topicPreviewMismatch.messageRo}
+                    </p>
+                  </div>
+                </div>
+                <div className="flex flex-wrap gap-2 pl-6">
+                  {topicPreviewMismatch.recommendedGrade !== null && (
+                    <button
+                      type="button"
+                      disabled={isAsking || isDemoMode}
+                      onClick={() =>
+                        handleSwitchGradeForTopic(
+                          topicPreviewMismatch.recommendedGrade!,
+                          topicInput,
+                        )
+                      }
+                      className="min-h-[32px] rounded-lg bg-[#8F4F0E] px-3 py-1 text-xs font-semibold text-white transition-colors hover:bg-[#703D0A] disabled:opacity-50"
+                    >
+                      {uiLang === 'ru'
+                        ? `Переключиться на ${formatCurriculumGrade(topicPreviewMismatch.recommendedGrade, 'ru')}`
+                        : `Treci la ${formatCurriculumGrade(topicPreviewMismatch.recommendedGrade, 'ro')}`}
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    disabled={isAsking || isDemoMode}
+                    onClick={handlePickCurrentGradeTopic}
+                    className="min-h-[32px] rounded-lg border border-[#8F4F0E]/30 bg-white px-3 py-1 text-xs font-semibold text-[#5C3409] transition-colors hover:bg-[#FDF6EC] disabled:opacity-50"
+                  >
+                    {uiLang === 'ru'
+                      ? `Выбрать тему ${effectiveGrade} класса`
+                      : `Alege o temă pentru ${gradeLabel}`}
+                  </button>
+                </div>
+              </div>
+            )}
+
+            <div
+              ref={suggestionsRef}
+              className={`space-y-1.5 rounded-xl transition-colors ${
+                highlightSuggestions ? 'border border-[#1E4E68]/40 bg-[#F4F8FA] p-2.5' : ''
+              }`}
+            >
+              {highlightSuggestions && (
+                <p className="text-[11px] font-semibold text-[#1E4E68]">
+                  {uiLang === 'ru'
+                    ? `Темы по программе ${gradeLabel}:`
+                    : `Teme conform programei pentru ${gradeLabel}:`}
+                </p>
+              )}
+              <div className="flex flex-wrap gap-1.5">
+                {suggestedTopics.map((suggestion) => (
+                  <button
+                    key={suggestion}
+                    type="button"
+                    disabled={isAsking || isDemoMode}
+                    onClick={() => handleExplainTopic(suggestion)}
+                    className="rounded-lg border border-[#E2E6EC] bg-[#FAFBFC] px-2.5 py-1 text-xs font-medium text-[#526071] transition-colors hover:border-[#1E4E68]/50 hover:text-[#141923] disabled:opacity-50"
+                  >
+                    {suggestion}
+                  </button>
+                ))}
+              </div>
             </div>
           </div>
 
@@ -573,13 +793,75 @@ export function TutorWorkspace({
                     }`}
                   >
                     <div
-                      className={`max-w-[92%] space-y-2 rounded-2xl px-4 py-3 text-sm leading-relaxed sm:max-w-[85%] ${
+                      className={`max-w-[92%] space-y-2.5 rounded-2xl px-4 py-3 text-sm leading-relaxed sm:max-w-[85%] ${
                         msg.role === 'student'
                           ? 'bg-[#1E4E68] text-white'
                           : 'border border-[#E2E6EC] bg-[#FAFBFC] text-[#141923]'
                       }`}
                     >
-                      <p className="whitespace-pre-line">{msg.content}</p>
+                      {msg.role === 'mentor' && msg.curriculumAlignment && (
+                        <div className="space-y-2 rounded-xl border border-[#E5C9A8] bg-[#FAF3EA] px-3.5 py-2.5 text-xs text-[#5C3409]">
+                          <div className="flex items-start gap-2">
+                            <AlertTriangle
+                              className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#8F4F0E]"
+                              aria-hidden="true"
+                            />
+                            <div className="space-y-0.5">
+                              <p className="font-semibold text-[#8F4F0E]">
+                                {uiLang === 'ru'
+                                  ? msg.curriculumAlignment.badgeRu
+                                  : msg.curriculumAlignment.badgeRo}
+                                {' · '}
+                                {uiLang === 'ru'
+                                  ? msg.curriculumAlignment.recommendedGradeLabelRu
+                                  : msg.curriculumAlignment.recommendedGradeLabelRo}
+                              </p>
+                              <p className="leading-relaxed">
+                                {uiLang === 'ru'
+                                  ? msg.curriculumAlignment.messageRu
+                                  : msg.curriculumAlignment.messageRo}
+                              </p>
+                            </div>
+                          </div>
+                          {!isDemoMode && (
+                            <div className="flex flex-wrap gap-2 pl-5">
+                              {msg.curriculumAlignment.recommendedGrade !== null && (
+                                <button
+                                  type="button"
+                                  disabled={isAsking}
+                                  onClick={() =>
+                                    handleSwitchGradeForTopic(
+                                      msg.curriculumAlignment!.recommendedGrade!,
+                                      activeSession?.topicTitle || topicInput,
+                                    )
+                                  }
+                                  className="rounded-md bg-[#8F4F0E] px-2.5 py-1 text-[11px] font-semibold text-white transition-colors hover:bg-[#703D0A] disabled:opacity-50"
+                                >
+                                  {uiLang === 'ru'
+                                    ? `Переключиться на ${formatCurriculumGrade(msg.curriculumAlignment.recommendedGrade, 'ru')}`
+                                    : `Treci la ${formatCurriculumGrade(msg.curriculumAlignment.recommendedGrade, 'ro')}`}
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                disabled={isAsking}
+                                onClick={handlePickCurrentGradeTopic}
+                                className="rounded-md border border-[#8F4F0E]/30 bg-white px-2.5 py-1 text-[11px] font-semibold text-[#5C3409] transition-colors hover:bg-[#FDF6EC] disabled:opacity-50"
+                              >
+                                {uiLang === 'ru'
+                                  ? `Выбрать тему ${effectiveGrade} класса`
+                                  : `Alege tema clasei (${effectiveGrade})`}
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                      )}
+
+                      <p className="whitespace-pre-line">
+                        {msg.role === 'mentor'
+                          ? stripRedundantMismatchPrefix(msg.content, msg.curriculumAlignment)
+                          : msg.content}
+                      </p>
 
                       {msg.role === 'mentor' && msg.sources && msg.sources.some((s) => s.page > 0) && (
                         <div className="border-t border-[#E2E6EC] pt-2 text-xs text-[#6E7C8E] tabular-nums">

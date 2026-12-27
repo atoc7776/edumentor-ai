@@ -1,4 +1,5 @@
 import type { ErrorCategory } from '@/src/modules/errorAnalysis';
+import type { CurriculumAlignment } from '@/src/shared/curriculumAlignment';
 import type { GradeLevel, SubjectId } from '@/src/shared/types';
 
 export type QuizQuestionType = 'multiple_choice' | 'true_false' | 'short_answer';
@@ -34,6 +35,7 @@ export interface QuizDefinition {
   insufficientMaterial?: boolean;
   materialNoteRo?: string;
   materialNoteRu?: string;
+  curriculumAlignment?: CurriculumAlignment;
   questions: QuizQuestion[];
   createdAt: string;
 }

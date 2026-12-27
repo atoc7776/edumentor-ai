@@ -1,5 +1,15 @@
 import type { GradeLevel, SubjectId } from '@/src/shared/types';
 
+export type CheckVerdict = 'correct' | 'partial' | 'incorrect';
+
+export interface SessionCheckRecord {
+  question: string;
+  childAnswer: string;
+  verdict: CheckVerdict;
+  feedback: string;
+  timestamp: string;
+}
+
 export interface StudySessionRecord {
   id: string;
   profileId: string;
@@ -11,6 +21,10 @@ export interface StudySessionRecord {
   durationMinutes: number;
   kind: 'lesson' | 'task' | 'quiz' | 'review';
   completedAt: string;
+  scoreCorrect?: number;
+  scoreTotal?: number;
+  statusLabel?: string;
+  checks?: SessionCheckRecord[];
 }
 
 export interface SubjectProgressSummary {

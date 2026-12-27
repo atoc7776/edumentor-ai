@@ -1,5 +1,12 @@
 import type { IncomingMessage } from 'node:http';
 import { GoogleGenAI } from '@google/genai';
+import {
+  detectTopicGradeMismatch,
+  ensureMismatchPrefixInAnswer,
+  sanitizeAiCurriculumAlignment,
+  type CurriculumAlignment,
+  type QuizCurriculumScope,
+} from '../src/shared/curriculumAlignment.ts';
 
 export type SubjectId = string;
 export type UiLanguage = 'ru' | 'ro';
@@ -588,15 +595,25 @@ function buildTopicTutorSystemInstruction(
   hasAttachment: boolean,
   customNameRu?: string,
   customNameRo?: string,
+  detectedMismatch?: CurriculumAlignment | null,
 ): string {
   const gradeGuide = getGradeAdaptationGuide(grade, uiLang);
   const subjectLabel = formatSubjectLabel(subjectId, grade, uiLang, customNameRu, customNameRo);
+
+  const mismatchDirectiveRu = detectedMismatch
+    ? `ВАЖНО (УЖЕ ОБНАРУЖЕНО НЕСООТВЕТСТВИЕ КЛАССУ): тема относится обычно к «${detectedMismatch.recommendedGradeLabelRu}», а ученик сейчас выбрал ${grade} класс. НЕ делай вид, что это стандартная тема ${grade} класса! Начни ответ с короткой спокойной пометки «вне программы ${grade} класса», укажи, что тему обычно изучают в ${detectedMismatch.recommendedGradeLabelRu}, и дай краткое, понятное по возрасту объяснение.`
+    : `Обязательно проверь соответствие темы ${grade} классу по программе «Молдова — Национальный куррикулум (MEC), 1–12 классы» (1–4 нач. школа; 5–6 древний/средний мир, дроби, клетка, основы физики; 7–9 новое время, Вторая мировая в 9 кл., химия с 7 кл., квадратные уравнения и теорема Пифагора; 10–12 лицей/BAC: XX–XXI вв. углублённо, логарифмы, производные, интегралы, ДНК/генетика, органическая химия, квантовая физика). Если тема ЯВНО относится к другому этапу (например, «Сталинградская битва» для 6 класса), НЕ поддакивай и НЕ притворяйся, что это тема ${grade} класса: начни ответ с короткой пометки «вне программы ${grade} класса», укажи подходящие классы и дай краткое возрастное объяснение. В JSON заполни curriculumCheck (inCurrentGrade, recommendedGrades[], noteRu, noteRo).`;
+
+  const mismatchDirectiveRo = detectedMismatch
+    ? `IMPORTANT (NEPOTRIVIRE DE CLASĂ DETECTATĂ): tema se studiază de obicei în «${detectedMismatch.recommendedGradeLabelRo}», iar elevul a selectat clasa a ${ROMAN_GRADE[grade]}-a. NU pretinde că este o temă standard a clasei a ${ROMAN_GRADE[grade]}-a! Începe răspunsul cu o notă scurtă și calmă „în afara programei clasei a ${ROMAN_GRADE[grade]}-a”, menționează clasele potrivite și oferă o explicație scurtă pe înțelesul vârstei.`
+    : `Verifică obligatoriu dacă tema corespunde clasei a ${ROMAN_GRADE[grade]}-a conform «Moldova — Curriculumul Național (MEC), clasele I–XII» (I–IV primar; V–VI antichitate/evul mediu, fracții, celulă, noțiuni de fizică; VII–IX epoca modernă, Al Doilea Război Mondial în clasa a IX-a, chimia începe în cl. a VII-a, ecuații de gradul II, Pitagora; X–XII liceu/BAC: istorie contemporană aprofundată, logaritmi, derivate, integrale, ADN/genetică, chimie organică, fizică cuantică). Dacă tema aparține CLAR altei etape (de ex. „Bătălia de la Stalingrad” în clasa a VI-a), NU pretinde că este temă standard a clasei: începe răspunsul cu mențiunea „în afara programei clasei a ${ROMAN_GRADE[grade]}-a”, indică clasele potrivite și oferă o explicație scurtă și accesibilă. Completează câmpul curriculumCheck (inCurrentGrade, recommendedGrades[], noteRu, noteRo).`;
 
   if (uiLang === 'ru') {
     return [
       `Ты — EduMentor AI, спокойный, ясный и терпеливый репетитор по программе «Молдова — Национальный куррикулум (MEC)» для ученика ${grade} класса.`,
       gradeGuide,
       `Предмет: ${subjectLabel}.`,
+      mismatchDirectiveRu,
       'Обязательные правила:',
       '1. Объясняй тему точно, понятно и структурированно (короткие абзацы, списки, ключевые термины, пример или мини-проверка в конце).',
       hasAttachment
@@ -605,6 +622,7 @@ function buildTopicTutorSystemInstruction(
       '3. Ответ ученику (поле answer) пиши на русском языке, сохраняя оригинальные термины, названия произведений, формулы и румынские диакритики (ă, â, î, ș, ț) там, где это важно для учёбы в Молдове.',
       '4. Не используй битые символы (■, □). Установи notInBase=false и sources=[].',
       '5. В поле noteRu запиши короткую заметку (1–2 предложения) на русском для родителя.',
+      '6. Если текущее сообщение ученика является ответом на мини-проверку/вопрос из предыдущего сообщения репетитора, заполни miniCheckEvaluation: { isMiniCheckAnswer: true, question: "текст вопроса", verdict: "correct" | "partial" | "incorrect", feedback: "короткий разбор ответа" }. Если это обычный новый вопрос по теме, поставь isMiniCheckAnswer: false.',
     ].join('\n');
   }
 
@@ -612,6 +630,7 @@ function buildTopicTutorSystemInstruction(
     `Ești EduMentor AI, un meditator calm, clar și răbdător aliniat la «Moldova — Curriculumul Național (MEC)» pentru un elev din clasa a ${ROMAN_GRADE[grade]}-a.`,
     gradeGuide,
     `Materia: ${subjectLabel}.`,
+    mismatchDirectiveRo,
     'Reguli obligatorii:',
     '1. Explică tema clar, corect și structurat (paragrafe scurte, idei-cheie, un exemplu concret și, la nevoie, o întrebare scurtă de verificare).',
     hasAttachment
@@ -620,6 +639,7 @@ function buildTopicTutorSystemInstruction(
     '3. Răspunde STRICT în limba română corectă, cu diacritice (ă, â, î, ș, ț, Ă, Â, Î, Ș, Ț).',
     '4. Fără simboluri defecte (■, □). Setează notInBase=false și sources=[].',
     '5. În noteRu scrie o notă scurtă (1–2 propoziții) în rusă pentru părinte.',
+    '6. Dacă mesajul elevului răspunde la o mini-verificare/întrebare din mesajul anterior al meditatorului, completează miniCheckEvaluation: { isMiniCheckAnswer: true, question: "textul întrebării", verdict: "correct" | "partial" | "incorrect", feedback: "explicație scurtă" }. Altfel setează isMiniCheckAnswer: false.',
   ].join('\n');
 }
 
@@ -631,11 +651,17 @@ function buildTopicQuizSystemInstruction(
   hasAttachment: boolean,
   customNameRu?: string,
   customNameRo?: string,
+  options?: {
+    quizScope?: QuizCurriculumScope;
+    detectedMismatch?: CurriculumAlignment | null;
+  },
 ): string {
   const shortAnswerTarget = questionCount >= 7 ? '2' : '1–2';
   const gradeGuide = getGradeAdaptationGuide(grade, uiLang);
   const subjectLabel = formatSubjectLabel(subjectId, grade, uiLang, customNameRu, customNameRo);
   const subjectGuidance = getQuizSubjectGuidance(subjectId, subjectLabel, uiLang);
+  const quizScope = options?.quizScope ?? 'requested_topic';
+  const detectedMismatch = options?.detectedMismatch ?? null;
   const difficultyGuide =
     grade <= 6
       ? uiLang === 'ru'
@@ -649,14 +675,28 @@ function buildTopicQuizSystemInstruction(
           ? 'Сложность вопросов: повышенная, лицейская (анализ, точные определения, формулы, аргументация).'
           : 'Dificultate: nivel de liceu (analiză, definiții precise, formule, argumentare).';
 
+  const scopeDirectiveRu =
+    quizScope === 'current_grade_course'
+      ? `РЕЖИМ КУРСА: ученик попросил создать тест по АКТУАЛЬНОЙ программе ${grade} класса (MEC Молдовы) по предмету «${subjectLabel}» вместо темы вне программы. Игнорируй несоответствующую тему и составь вопросы строго по основным темам ${grade} класса! Укажи подходящее название теста в поле title.`
+      : detectedMismatch
+        ? `ВНИМАНИЕ: запрошенная тема относится обычно к «${detectedMismatch.recommendedGradeLabelRu}» (вне программы ${grade} класса). Ученик выбрал краткий тест именно по запрошенной теме — составь простые, возрастные и понятные вопросы для ${grade} класса без излишней сложности.`
+        : 'Составляй вопросы по указанной теме в рамках школьной программы MEC Республики Молдова.';
+
+  const scopeDirectiveRo =
+    quizScope === 'current_grade_course'
+      ? `MOD CURS ACTUAL: elevul a ales un test din programa ACTUALĂ a clasei a ${ROMAN_GRADE[grade]}-a (MEC Moldova) la «${subjectLabel}» în locul temei din afara clasei. Ignoră tema nepotrivită și creează întrebări strict din temele clasei a ${ROMAN_GRADE[grade]}-a! Scrie un titlu potrivit în câmpul title.`
+      : detectedMismatch
+        ? `ATENȚIE: tema cerută aparține de obicei «${detectedMismatch.recommendedGradeLabelRo}» (în afara programei clasei a ${ROMAN_GRADE[grade]}-a). Elevul a ales un test pe această temă — formulează întrebări accesibile și adaptate vârstei.`
+        : 'Formulează întrebările pe tema cerută, conform programei MEC din Republica Moldova.';
+
   if (uiLang === 'ru') {
     return [
       `Сгенерируй ровно ${questionCount} коротких и РАЗНЫХ проверочных вопросов для ученика ${grade} класса по программе «Молдова — Национальный куррикулум (MEC)».`,
       gradeGuide,
       difficultyGuide,
-      hasAttachment
+      hasAttachment && quizScope !== 'current_grade_course'
         ? 'Ученик прикрепил фрагмент текста или фото страницы — составляй вопросы в первую очередь по этому материалу.'
-        : 'Составляй вопросы по указанной теме в рамках школьной программы MEC Республики Молдова.',
+        : scopeDirectiveRu,
       'Обязательные правила:',
       `1. Баланс типов вопросов (для ${questionCount} вопросов):`,
       '   - multiple_choice (4 чётких варианта, один верный);',
@@ -674,9 +714,9 @@ function buildTopicQuizSystemInstruction(
     `Generează exact ${questionCount} întrebări scurte și DISTINCTE pentru un elev din clasa a ${ROMAN_GRADE[grade]}-a, conform «Moldova — Curriculumul Național (MEC)».`,
     gradeGuide,
     difficultyGuide,
-    hasAttachment
+    hasAttachment && quizScope !== 'current_grade_course'
       ? 'Elevul a atașat un fragment de text sau o fotografie a unei pagini — formulează întrebările prioritar pe baza acestui material.'
-      : 'Formulează întrebările pe tema cerută, conform programei MEC din Republica Moldova.',
+      : scopeDirectiveRo,
     'Reguli obligatorii:',
     `1. Echilibru între tipurile de întrebări (${questionCount} întrebări):`,
     '   - multiple_choice (4 opțiuni clare, un singur răspuns corect);',
@@ -981,6 +1021,33 @@ function sanitizeQuizQuestions(
   return result;
 }
 
+interface CleanMiniCheckEvaluation {
+  isMiniCheckAnswer: boolean;
+  question: string;
+  verdict: 'correct' | 'partial' | 'incorrect';
+  feedback: string;
+}
+
+function sanitizeMiniCheckEvaluation(raw: unknown): CleanMiniCheckEvaluation | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const obj = raw as Record<string, unknown>;
+  if (obj.isMiniCheckAnswer !== true) return undefined;
+  const question = sanitizeOutputText(obj.question, 600);
+  const feedback = sanitizeOutputText(obj.feedback, 1000);
+  if (!question && !feedback) return undefined;
+  const rawVerdict = obj.verdict;
+  const verdict: CleanMiniCheckEvaluation['verdict'] =
+    rawVerdict === 'correct' || rawVerdict === 'partial' || rawVerdict === 'incorrect'
+      ? rawVerdict
+      : 'partial';
+  return {
+    isMiniCheckAnswer: true,
+    question,
+    verdict,
+    feedback,
+  };
+}
+
 export async function handleTutorAsk(req: HttpRequestLike, res: HttpResponseLike): Promise<void> {
   if (!ensurePostMethod(req, res)) return;
 
@@ -1023,6 +1090,9 @@ export async function handleTutorAsk(req: HttpRequestLike, res: HttpResponseLike
   const customNameRu = sanitizeSubjectName(body.subjectNameRu ?? body.subjectName);
   const customNameRo = sanitizeSubjectName(body.subjectNameRo ?? body.subjectName);
   const useChunkMode = cleanChunks.length > 0 && !topic && !optionalSnippet && !imageInput;
+  const ruleMismatch = useChunkMode
+    ? null
+    : detectTopicGradeMismatch({ subjectId, grade, topic, question });
 
   const ai = getAiClient();
   if (!ai) {
@@ -1113,6 +1183,7 @@ export async function handleTutorAsk(req: HttpRequestLike, res: HttpResponseLike
               hasAttachment || cleanChunks.length > 0,
               customNameRu,
               customNameRo,
+              ruleMismatch,
             ),
         input: interactionInput,
         response_format: {
@@ -1136,6 +1207,32 @@ export async function handleTutorAsk(req: HttpRequestLike, res: HttpResponseLike
                 },
               },
               noteRu: { type: 'string' },
+              curriculumCheck: {
+                type: 'object',
+                properties: {
+                  inCurrentGrade: { type: 'boolean' },
+                  recommendedGrades: {
+                    type: 'array',
+                    items: { type: 'integer' },
+                  },
+                  noteRu: { type: 'string' },
+                  noteRo: { type: 'string' },
+                },
+                required: ['inCurrentGrade', 'recommendedGrades', 'noteRu', 'noteRo'],
+              },
+              miniCheckEvaluation: {
+                type: 'object',
+                properties: {
+                  isMiniCheckAnswer: { type: 'boolean' },
+                  question: { type: 'string' },
+                  verdict: {
+                    type: 'string',
+                    enum: ['correct', 'partial', 'incorrect'],
+                  },
+                  feedback: { type: 'string' },
+                },
+                required: ['isMiniCheckAnswer', 'question', 'verdict', 'feedback'],
+              },
             },
             required: ['answer', 'notInBase', 'sources', 'noteRu'],
           },
@@ -1157,7 +1254,7 @@ export async function handleTutorAsk(req: HttpRequestLike, res: HttpResponseLike
     }
 
     const notInBase = useChunkMode ? Boolean(parsed.notInBase) : false;
-    const answer = sanitizeOutputText(parsed.answer ?? parsed.answerRo, 4000);
+    let answer = sanitizeOutputText(parsed.answer ?? parsed.answerRo, 4000);
     if (!answer) {
       sendJson(res, 502, {
         error:
@@ -1167,6 +1264,13 @@ export async function handleTutorAsk(req: HttpRequestLike, res: HttpResponseLike
         code: 'EMPTY_AI_RESPONSE',
       });
       return;
+    }
+
+    const curriculumAlignment = useChunkMode
+      ? null
+      : ruleMismatch ?? sanitizeAiCurriculumAlignment(parsed.curriculumCheck, grade);
+    if (curriculumAlignment) {
+      answer = ensureMismatchPrefixInAnswer(answer, curriculumAlignment, uiLang);
     }
 
     const sources: CleanSourceRef[] = [];
@@ -1195,6 +1299,8 @@ export async function handleTutorAsk(req: HttpRequestLike, res: HttpResponseLike
         : sources.slice(0, 4);
 
     const noteRu = testMode ? sanitizeOutputText(parsed.noteRu, 500) : '';
+    const miniCheckEvaluation =
+      history.length > 0 ? sanitizeMiniCheckEvaluation(parsed.miniCheckEvaluation) : undefined;
 
     sendJson(res, 200, {
       answer,
@@ -1202,6 +1308,8 @@ export async function handleTutorAsk(req: HttpRequestLike, res: HttpResponseLike
       notInBase,
       sources: finalSources,
       noteRu: noteRu || undefined,
+      curriculumAlignment: curriculumAlignment ?? undefined,
+      miniCheckEvaluation,
     });
   } catch (error) {
     const mapped = extractHttpStatusAndMessage(error, uiLang);
@@ -1247,8 +1355,13 @@ export async function handleQuizGenerate(
   const optionalSnippet = sanitizeSnippet(body.optionalSnippet);
   const imageInput = sanitizeImageInput(body);
   const rawTopic = sanitizeTopic(body.topicTitle ?? body.topic);
+  const quizScope: QuizCurriculumScope =
+    body.quizScope === 'current_grade_course' ? 'current_grade_course' : 'requested_topic';
   const hasChunks = cleanChunks.length > 0;
   const hasAttachment = Boolean(optionalSnippet || imageInput);
+  const quizRuleMismatch = hasChunks
+    ? null
+    : detectTopicGradeMismatch({ subjectId, grade, topic: rawTopic });
 
   if (!hasChunks && !rawTopic && !hasAttachment) {
     sendJson(res, 400, {
@@ -1346,6 +1459,10 @@ export async function handleQuizGenerate(
               hasAttachment,
               customNameRu,
               customNameRo,
+              {
+                quizScope,
+                detectedMismatch: quizRuleMismatch,
+              },
             ),
         input: interactionInput,
         response_format: {
@@ -1459,6 +1576,9 @@ export async function handleQuizGenerate(
       insufficientMaterial,
       materialNoteRo: materialNoteRo || undefined,
       materialNoteRu: materialNoteRu || undefined,
+      quizScope,
+      curriculumAlignment:
+        quizScope === 'requested_topic' && quizRuleMismatch ? quizRuleMismatch : undefined,
     });
   } catch (error) {
     const mapped = extractHttpStatusAndMessage(error, uiLang);

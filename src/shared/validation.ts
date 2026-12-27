@@ -28,6 +28,11 @@ export const BLUEPRINT_LIMITS = {
   academicYearMin: 4,
   academicYearMax: 16,
   weakTopicsMax: 20,
+  sessionChecksMax: 30,
+  checkQuestionMax: 600,
+  checkChildAnswerMax: 800,
+  checkFeedbackMax: 1000,
+  statusLabelMax: 80,
 } as const;
 
 export const BLUEPRINT_PATTERNS = {

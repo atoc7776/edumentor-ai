@@ -195,6 +195,25 @@ service cloud.firestore {
       );
     }
 
+    function hasValidOptionalSessionChecks(data) {
+      return !('checks' in data) || (
+        data.checks is list
+        && data.checks.size() <= 30
+        && (
+          data.checks.size() == 0
+          || (
+            data.checks[0] is map
+            && data.checks[0].keys().hasOnly(['question', 'childAnswer', 'verdict', 'feedback', 'timestamp'])
+            && data.checks[0].question is string && data.checks[0].question.size() <= 600
+            && data.checks[0].childAnswer is string && data.checks[0].childAnswer.size() <= 800
+            && data.checks[0].verdict is string && data.checks[0].verdict in ['correct', 'partial', 'incorrect']
+            && data.checks[0].feedback is string && data.checks[0].feedback.size() <= 1000
+            && data.checks[0].timestamp is string && data.checks[0].timestamp.size() <= 40
+          )
+        )
+      );
+    }
+
     function isValidStudySession(data, parentUid, studentId) {
       return data.keys().hasAll([
           'ownerUid',
@@ -215,7 +234,11 @@ service cloud.firestore {
           'topicTitle',
           'durationMinutes',
           'kind',
-          'completedAt'
+          'completedAt',
+          'scoreCorrect',
+          'scoreTotal',
+          'statusLabel',
+          'checks'
         ])
         && isValidId(data.ownerUid) && data.ownerUid == parentUid && data.ownerUid == request.auth.uid
         && isValidId(data.studentId) && data.studentId == studentId
@@ -226,7 +249,11 @@ service cloud.firestore {
         && data.topicTitle is string && data.topicTitle.size() >= 1 && data.topicTitle.size() <= 160
         && data.durationMinutes is int && data.durationMinutes >= 0 && data.durationMinutes <= 600
         && data.kind is string && data.kind in ['lesson', 'task', 'quiz', 'review']
-        && data.completedAt is timestamp;
+        && data.completedAt is timestamp
+        && (!('scoreCorrect' in data) || (data.scoreCorrect is int && data.scoreCorrect >= 0 && data.scoreCorrect <= 200))
+        && (!('scoreTotal' in data) || (data.scoreTotal is int && data.scoreTotal >= 0 && data.scoreTotal <= 200))
+        && (!('statusLabel' in data) || (data.statusLabel is string && data.statusLabel.size() <= 80))
+        && hasValidOptionalSessionChecks(data);
     }
 
     function isValidQuizAttempt(data, parentUid, studentId) {
@@ -563,7 +590,25 @@ service cloud.firestore {
             && incoming().completedAt == request.time
             && studentExists(parentUid, studentId);
 
-          allow update: if false;
+          allow update: if isVerifiedOwner(parentUid)
+            && isValidId(parentUid)
+            && isValidId(studentId)
+            && isValidId(sessionId)
+            && isValidStudySession(incoming(), parentUid, studentId)
+            && incoming().ownerUid == existing().ownerUid
+            && incoming().studentId == existing().studentId
+            && incoming().subjectId == existing().subjectId
+            && incoming().kind == existing().kind
+            && incoming().completedAt == request.time
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'topicTitle',
+              'durationMinutes',
+              'completedAt',
+              'scoreCorrect',
+              'scoreTotal',
+              'statusLabel',
+              'checks'
+            ]);
           allow delete: if isVerifiedOwner(parentUid) && isValidId(parentUid) && isValidId(studentId) && isValidId(sessionId);
         }
 

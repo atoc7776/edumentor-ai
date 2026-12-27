@@ -1,3 +1,4 @@
+import type { CurriculumAlignment } from '@/src/shared/curriculumAlignment';
 import type { SubjectId } from '@/src/shared/types';
 
 export interface TutorSourceRef {
@@ -14,6 +15,7 @@ export interface TutorMessage {
   sources?: TutorSourceRef[];
   notInBase?: boolean;
   noteRu?: string;
+  curriculumAlignment?: CurriculumAlignment;
   matchedChunkIds?: string[];
   matchedScores?: Array<{ id: string; page: number; score: number; terms: string[] }>;
 }

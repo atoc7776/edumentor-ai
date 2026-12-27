@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type ChangeEvent } from 'react';
 import {
+  AlertTriangle,
   CheckCircle2,
   ImagePlus,
   Loader2,
@@ -10,7 +11,11 @@ import {
   XCircle,
 } from 'lucide-react';
 import { InspectionNote } from '@/src/components/InspectionNote';
-import { recordQuizCompletion } from '@/src/modules/progress';
+import {
+  recordQuizCompletion,
+  sanitizeSessionChecks,
+  type SessionCheckRecord,
+} from '@/src/modules/progress';
 import {
   getSubjectApiLabels,
   listSubjects,
@@ -24,6 +29,11 @@ import {
   getLanguageBadgeLabel,
   getSuggestedTopicsForSubject,
 } from '@/src/shared/curriculum';
+import {
+  detectTopicGradeMismatch,
+  formatCurriculumGrade,
+  type QuizCurriculumScope,
+} from '@/src/shared/curriculumAlignment';
 import { DEMO_QUIZ_ATTEMPTS, getDemoQuizzes } from '@/src/shared/demoData';
 import {
   compressImageFileForAi,
@@ -92,7 +102,10 @@ export function QuizzesView({
 }: QuizzesViewProps) {
   const t = UI_TEXT[uiLang].quizzes;
   const demoText = UI_TEXT[uiLang].demo;
-  const gradeLabel = formatGradeLabel(grade, uiLang);
+  const [tempGradeOverride, setTempGradeOverride] = useState<GradeLevel | null>(null);
+  const effectiveGrade: GradeLevel = tempGradeOverride ?? grade;
+  const gradeLabel = formatGradeLabel(effectiveGrade, uiLang);
+  const profileGradeLabel = formatGradeLabel(grade, uiLang);
   const langBadge = getLanguageBadgeLabel(uiLang);
   const curriculumLabel = MOLDOVA_CURRICULUM_LABEL[uiLang];
   const effectiveParentUid = isDemoMode ? null : parentUid;
@@ -100,17 +113,33 @@ export function QuizzesView({
   const subjectShort = resolveSubjectShortTitle(subjectId, uiLang, effectiveParentUid);
   const allSubjects = useMemo(() => listSubjects(effectiveParentUid), [effectiveParentUid]);
   const suggestedTopics = useMemo(
-    () => getSuggestedTopicsForSubject(subjectId, grade, uiLang),
-    [subjectId, grade, uiLang],
+    () => getSuggestedTopicsForSubject(subjectId, effectiveGrade, uiLang),
+    [subjectId, effectiveGrade, uiLang],
   );
 
   const [topicInput, setTopicInput] = useState(initialTopicTitle ?? '');
+  const [quizScope, setQuizScope] = useState<QuizCurriculumScope>('requested_topic');
+  const [scopePromptOpen, setScopePromptOpen] = useState(false);
+  const [highlightSuggestions, setHighlightSuggestions] = useState(false);
   const [questionCount, setQuestionCount] = useState<5 | 7 | 10>(7);
   const [attachmentOpen, setAttachmentOpen] = useState(false);
   const [optionalSnippet, setOptionalSnippet] = useState('');
   const [attachedImage, setAttachedImage] = useState<CompressedImageAttachment | null>(null);
   const [attachmentError, setAttachmentError] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const suggestionsRef = useRef<HTMLDivElement | null>(null);
+
+  const detectedMismatch = useMemo(
+    () =>
+      initialChunks && initialChunks.length > 0
+        ? null
+        : detectTopicGradeMismatch({
+            subjectId,
+            grade: effectiveGrade,
+            topic: topicInput,
+          }),
+    [effectiveGrade, initialChunks, subjectId, topicInput],
+  );
 
   const [isGenerating, setIsGenerating] = useState(false);
   const [genError, setGenError] = useState<string | null>(null);
@@ -153,6 +182,10 @@ export function QuizzesView({
     } else {
       setTopicInput('');
     }
+    setTempGradeOverride(null);
+    setQuizScope('requested_topic');
+    setScopePromptOpen(false);
+    setHighlightSuggestions(false);
   }, [isDemoMode, profileId, subjectId, uiLang, initialTopicTitle]);
 
   const allowedSubjectSet = useMemo(
@@ -211,9 +244,31 @@ export function QuizzesView({
       Boolean(attachedImage) ||
       Boolean(initialChunks && initialChunks.length > 0));
 
-  const handleGenerateQuiz = async () => {
+  const handleGenerateQuiz = async (options?: {
+    scopeOverride?: QuizCurriculumScope;
+    gradeOverride?: GradeLevel;
+    bypassScopeConfirm?: boolean;
+  }) => {
     if (!canGenerate) return;
 
+    const targetGrade = options?.gradeOverride ?? effectiveGrade;
+    const mismatchForTarget =
+      initialChunks && initialChunks.length > 0
+        ? null
+        : detectTopicGradeMismatch({
+            subjectId,
+            grade: targetGrade,
+            topic: topicInput,
+          });
+
+    // Always clarify before generating an out-of-grade quiz unless user already picked a choice
+    if (mismatchForTarget && !options?.bypassScopeConfirm && !options?.scopeOverride) {
+      setScopePromptOpen(true);
+      return;
+    }
+
+    const chosenScope: QuizCurriculumScope = options?.scopeOverride ?? quizScope;
+    setScopePromptOpen(false);
     setIsGenerating(true);
     setGenError(null);
     setSaveNotice(null);
@@ -227,11 +282,12 @@ export function QuizzesView({
         subjectId,
         subjectNameRu: subjectLabels.subjectNameRu,
         subjectNameRo: subjectLabels.subjectNameRo,
-        grade,
+        grade: targetGrade,
         uiLang,
         questionCount,
         topicTitle: resolvedTopic,
         curriculum: 'moldova_mec',
+        quizScope: chosenScope,
         optionalSnippet: optionalSnippet.trim() || undefined,
         imageBase64: attachedImage?.base64,
         imageMimeType: attachedImage?.mimeType,
@@ -241,7 +297,7 @@ export function QuizzesView({
       const definition: QuizDefinition = {
         id: createId('quiz'),
         subjectId,
-        grade,
+        grade: targetGrade,
         studentId: profileId,
         language: uiLang,
         title: generated.title || resolvedTopic,
@@ -251,6 +307,7 @@ export function QuizzesView({
         insufficientMaterial: generated.insufficientMaterial,
         materialNoteRo: generated.materialNoteRo,
         materialNoteRu: generated.materialNoteRu,
+        curriculumAlignment: generated.curriculumAlignment,
         questions: generated.questions,
         createdAt: new Date().toISOString(),
       };
@@ -326,6 +383,39 @@ export function QuizzesView({
       completedAt: now,
     };
 
+    const questionById = new Map(activeQuiz.questions.map((q) => [q.id, q]));
+    const quizChecks: SessionCheckRecord[] = sanitizeSessionChecks(
+      summary.results.map((r) => {
+        const q = questionById.get(r.questionId);
+        const explanation =
+          uiLang === 'ru'
+            ? r.explanationRu || r.explanationRo
+            : r.explanationRo || r.explanationRu;
+        const feedback = r.isCorrect
+          ? explanation
+          : uiLang === 'ru'
+            ? `Верный ответ: ${r.expectedAnswerDisplay}. ${explanation}`.trim()
+            : `Răspuns corect: ${r.expectedAnswerDisplay}. ${explanation}`.trim();
+        const verdict: SessionCheckRecord['verdict'] = r.isCorrect
+          ? 'correct'
+          : r.matchedKeywords.length > 0
+            ? 'partial'
+            : 'incorrect';
+        return {
+          question: q?.prompt ?? r.expectedAnswerDisplay,
+          childAnswer: r.studentAnswerDisplay || '—',
+          verdict,
+          feedback,
+          timestamp: now,
+        };
+      }),
+      now,
+    );
+    const quizStatusLabel =
+      uiLang === 'ru'
+        ? `Тест: ${summary.correctCount}/${summary.totalQuestions} (${summary.accuracyPercent}%)`
+        : `Test: ${summary.correctCount}/${summary.totalQuestions} (${summary.accuracyPercent}%)`;
+
     try {
       const { synced } = await recordQuizCompletion(
         {
@@ -341,6 +431,10 @@ export function QuizzesView({
             durationMinutes: elapsedMinutes,
             kind: 'quiz',
             completedAt: now,
+            scoreCorrect: summary.correctCount,
+            scoreTotal: summary.totalQuestions,
+            statusLabel: quizStatusLabel,
+            checks: quizChecks,
           },
           errorRecords: summary.errorRecords.map((err) => ({
             ...err,
@@ -378,6 +472,24 @@ export function QuizzesView({
               ? 'Введи тему или выбери из списка — тест из 5, 7 или 10 вопросов будет создан сразу, без загрузки PDF.'
               : 'Introdu tema sau alege din listă — un test de 5, 7 sau 10 întrebări va fi generat imediat, fără încărcare PDF.'}
           </p>
+          {tempGradeOverride !== null && tempGradeOverride !== grade && (
+            <div className="inline-flex flex-wrap items-center gap-2 rounded-lg border border-[#BFD3DF] bg-[#E9F0F4] px-3 py-1.5 text-xs text-[#173E53]">
+              <span>
+                {uiLang === 'ru'
+                  ? `Временный режим: ${gradeLabel} (в профиле: ${profileGradeLabel})`
+                  : `Mod temporar: ${gradeLabel} (în profil: ${profileGradeLabel})`}
+              </span>
+              <button
+                type="button"
+                onClick={() => setTempGradeOverride(null)}
+                className="font-semibold underline hover:text-[#141923]"
+              >
+                {uiLang === 'ru'
+                  ? `Вернуться в ${grade} класс`
+                  : `Înapoi la ${profileGradeLabel}`}
+              </button>
+            </div>
+          )}
         </div>
 
         <div className="flex flex-wrap items-center gap-1 rounded-xl border border-[#E2E6EC] bg-[#F0F2F5] p-1">
@@ -441,6 +553,28 @@ export function QuizzesView({
               {uiLang === 'ru' ? 'Новый тест по другой теме' : 'Test nou pe altă temă'}
             </button>
           </div>
+
+          {activeQuiz.curriculumAlignment && (
+            <div className="flex items-start gap-2.5 rounded-2xl border border-[#E5C9A8] bg-[#FAF3EA] px-5 py-3.5 text-xs text-[#5C3409]">
+              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-[#8F4F0E]" aria-hidden="true" />
+              <div className="space-y-0.5">
+                <p className="font-semibold text-[#8F4F0E]">
+                  {uiLang === 'ru'
+                    ? activeQuiz.curriculumAlignment.badgeRu
+                    : activeQuiz.curriculumAlignment.badgeRo}
+                  {' · '}
+                  {uiLang === 'ru'
+                    ? activeQuiz.curriculumAlignment.recommendedGradeLabelRu
+                    : activeQuiz.curriculumAlignment.recommendedGradeLabelRo}
+                </p>
+                <p className="leading-relaxed">
+                  {uiLang === 'ru'
+                    ? activeQuiz.curriculumAlignment.messageRu
+                    : activeQuiz.curriculumAlignment.messageRo}
+                </p>
+              </div>
+            </div>
+          )}
 
           {gradingSummary && (
             <div className="rounded-2xl border border-[#E2E6EC] bg-white p-6">
@@ -686,26 +820,177 @@ export function QuizzesView({
                 className="min-h-[46px] w-full rounded-xl border border-[#CBD2DC] bg-[#FAFBFC] px-4 py-2.5 text-sm text-[#141923] placeholder:text-[#8A94A3] outline-none focus:border-[#1E4E68] focus:bg-white disabled:opacity-60"
               />
 
-              <div className="flex flex-wrap gap-1.5">
-                {suggestedTopics.map((suggestion) => {
-                  const selected = topicInput.trim() === suggestion;
-                  return (
+              <div
+                ref={suggestionsRef}
+                className={`space-y-1.5 rounded-xl transition-colors ${
+                  highlightSuggestions ? 'border border-[#1E4E68]/40 bg-[#F4F8FA] p-2.5' : ''
+                }`}
+              >
+                {highlightSuggestions && (
+                  <p className="text-[11px] font-semibold text-[#1E4E68]">
+                    {uiLang === 'ru'
+                      ? `Темы курса ${gradeLabel}:`
+                      : `Teme din programa pentru ${gradeLabel}:`}
+                  </p>
+                )}
+                <div className="flex flex-wrap gap-1.5">
+                  {suggestedTopics.map((suggestion) => {
+                    const selected = topicInput.trim() === suggestion;
+                    return (
+                      <button
+                        key={suggestion}
+                        type="button"
+                        disabled={isGenerating || isDemoMode}
+                        onClick={() => {
+                          setTopicInput(suggestion);
+                          setHighlightSuggestions(false);
+                          setScopePromptOpen(false);
+                        }}
+                        className={`rounded-lg border px-2.5 py-1 text-left text-xs font-medium transition-colors ${
+                          selected
+                            ? 'border-[#1E4E68] bg-[#E9F0F4] text-[#173E53]'
+                            : 'border-[#E2E6EC] bg-[#FAFBFC] text-[#526071] hover:border-[#1E4E68]/50 hover:text-[#141923]'
+                        }`}
+                      >
+                        {suggestion}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {detectedMismatch && (
+                <div
+                  role="status"
+                  className={`space-y-3 rounded-xl border px-4 py-3.5 text-xs text-[#5C3409] transition-shadow ${
+                    scopePromptOpen
+                      ? 'border-[#8F4F0E] bg-[#FDF6EC] ring-2 ring-[#8F4F0E]/20'
+                      : 'border-[#E5C9A8] bg-[#FAF3EA]'
+                  }`}
+                >
+                  <div className="flex items-start gap-2">
+                    <AlertTriangle
+                      className="mt-0.5 h-4 w-4 shrink-0 text-[#8F4F0E]"
+                      aria-hidden="true"
+                    />
+                    <div className="space-y-0.5">
+                      <p className="font-semibold text-[#8F4F0E]">
+                        {uiLang === 'ru' ? detectedMismatch.badgeRu : detectedMismatch.badgeRo}
+                        {' · '}
+                        {uiLang === 'ru'
+                          ? detectedMismatch.recommendedGradeLabelRu
+                          : detectedMismatch.recommendedGradeLabelRo}
+                      </p>
+                      <p className="leading-relaxed">
+                        {scopePromptOpen
+                          ? uiLang === 'ru'
+                            ? 'Перед созданием теста выбери один из двух вариантов ниже:'
+                            : 'Înainte de a genera testul, alege una dintre cele două opțiuni de mai jos:'
+                          : uiLang === 'ru'
+                            ? 'Уточни, для какого курса составить вопросы:'
+                            : 'Clarifică pentru ce curs vrei să fie întrebările:'}
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 gap-2 pl-6 sm:grid-cols-2">
                     <button
-                      key={suggestion}
                       type="button"
                       disabled={isGenerating || isDemoMode}
-                      onClick={() => setTopicInput(suggestion)}
-                      className={`rounded-lg border px-2.5 py-1 text-left text-xs font-medium transition-colors ${
-                        selected
-                          ? 'border-[#1E4E68] bg-[#E9F0F4] text-[#173E53]'
-                          : 'border-[#E2E6EC] bg-[#FAFBFC] text-[#526071] hover:border-[#1E4E68]/50 hover:text-[#141923]'
+                      onClick={() => {
+                        setQuizScope('requested_topic');
+                        if (scopePromptOpen) {
+                          void handleGenerateQuiz({
+                            scopeOverride: 'requested_topic',
+                            bypassScopeConfirm: true,
+                          });
+                        }
+                      }}
+                      className={`rounded-lg border px-3 py-2 text-left transition-colors ${
+                        quizScope === 'requested_topic'
+                          ? 'border-[#8F4F0E] bg-white font-semibold text-[#5C3409]'
+                          : 'border-[#E5C9A8] bg-[#FDF6EC] text-[#5C3409] hover:bg-white'
                       }`}
                     >
-                      {suggestion}
+                      <span className="block text-xs font-semibold">
+                        {uiLang === 'ru' ? 'По теме из запроса' : 'Din tema cerută'}
+                      </span>
+                      <span className="block text-[11px] font-normal text-[#8F4F0E]">
+                        {uiLang === 'ru'
+                          ? `Кратко, с пометкой «вне программы ${effectiveGrade} класса»`
+                          : `Accesibil, cu mențiunea „în afara programei”`}
+                      </span>
                     </button>
-                  );
-                })}
-              </div>
+
+                    <button
+                      type="button"
+                      disabled={isGenerating || isDemoMode}
+                      onClick={() => {
+                        setQuizScope('current_grade_course');
+                        if (scopePromptOpen) {
+                          void handleGenerateQuiz({
+                            scopeOverride: 'current_grade_course',
+                            bypassScopeConfirm: true,
+                          });
+                        }
+                      }}
+                      className={`rounded-lg border px-3 py-2 text-left transition-colors ${
+                        quizScope === 'current_grade_course'
+                          ? 'border-[#1E4E68] bg-white font-semibold text-[#173E53]'
+                          : 'border-[#E5C9A8] bg-[#FDF6EC] text-[#5C3409] hover:bg-white'
+                      }`}
+                    >
+                      <span className="block text-xs font-semibold">
+                        {uiLang === 'ru'
+                          ? `По курсу ${effectiveGrade} класса`
+                          : `Din programa clasei (${effectiveGrade})`}
+                      </span>
+                      <span className="block text-[11px] font-normal text-[#6E7C8E]">
+                        {uiLang === 'ru'
+                          ? 'Актуальные темы MEC выбранного класса'
+                          : 'Teme actuale MEC ale clasei selectate'}
+                      </span>
+                    </button>
+                  </div>
+
+                  <div className="flex flex-wrap gap-2 pl-6">
+                    {detectedMismatch.recommendedGrade !== null && (
+                      <button
+                        type="button"
+                        disabled={isGenerating || isDemoMode}
+                        onClick={() => {
+                          setTempGradeOverride(detectedMismatch.recommendedGrade);
+                          setQuizScope('requested_topic');
+                          setScopePromptOpen(false);
+                        }}
+                        className="rounded-lg bg-[#8F4F0E] px-3 py-1.5 text-[11px] font-semibold text-white transition-colors hover:bg-[#703D0A] disabled:opacity-50"
+                      >
+                        {uiLang === 'ru'
+                          ? `Переключиться на ${formatCurriculumGrade(detectedMismatch.recommendedGrade, 'ru')}`
+                          : `Treci la ${formatCurriculumGrade(detectedMismatch.recommendedGrade, 'ro')}`}
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      disabled={isGenerating || isDemoMode}
+                      onClick={() => {
+                        setTopicInput('');
+                        setScopePromptOpen(false);
+                        setHighlightSuggestions(true);
+                        suggestionsRef.current?.scrollIntoView({
+                          behavior: 'smooth',
+                          block: 'center',
+                        });
+                      }}
+                      className="rounded-lg border border-[#8F4F0E]/30 bg-white px-3 py-1.5 text-[11px] font-semibold text-[#5C3409] transition-colors hover:bg-[#FDF6EC] disabled:opacity-50"
+                    >
+                      {uiLang === 'ru'
+                        ? `Выбрать тему ${effectiveGrade} класса`
+                        : `Alege o temă pentru ${gradeLabel}`}
+                    </button>
+                  </div>
+                </div>
+              )}
             </div>
 
             {!isDemoMode && (

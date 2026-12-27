@@ -1,5 +1,6 @@
 import type { TextbookChunkRecord } from '@/src/modules/textbookBase';
 import { fetchWithAiRateLimit } from '@/src/shared/aiRateLimit';
+import type { CurriculumAlignment, QuizCurriculumScope } from '@/src/shared/curriculumAlignment';
 import type { GradeLevel, SubjectId, UiLanguage } from '@/src/shared/types';
 import type { QuizQuestion } from './types';
 
@@ -9,6 +10,8 @@ export interface GenerateQuizResponse {
   insufficientMaterial: boolean;
   materialNoteRo?: string;
   materialNoteRu?: string;
+  quizScope?: QuizCurriculumScope;
+  curriculumAlignment?: CurriculumAlignment;
 }
 
 const REQUEST_TIMEOUT_MS = 60000;
@@ -62,6 +65,7 @@ export async function generateQuizApi(params: {
   optionalSnippet?: string;
   imageBase64?: string;
   imageMimeType?: string;
+  quizScope?: QuizCurriculumScope;
 }): Promise<GenerateQuizResponse> {
   const { uiLang } = params;
   if (typeof navigator !== 'undefined' && navigator.onLine === false) {
@@ -95,6 +99,7 @@ export async function generateQuizApi(params: {
           optionalSnippet: params.optionalSnippet,
           imageBase64: params.imageBase64,
           imageMimeType: params.imageMimeType,
+          quizScope: params.quizScope ?? 'requested_topic',
           chunks: (params.chunks ?? []).map((chunk) => ({
             id: chunk.id,
             chapter: chunk.chapter,
@@ -143,5 +148,7 @@ export async function generateQuizApi(params: {
     insufficientMaterial: Boolean(data.insufficientMaterial),
     materialNoteRo: typeof data.materialNoteRo === 'string' ? data.materialNoteRo : undefined,
     materialNoteRu: typeof data.materialNoteRu === 'string' ? data.materialNoteRu : undefined,
+    quizScope: data.quizScope,
+    curriculumAlignment: data.curriculumAlignment,
   };
 }
