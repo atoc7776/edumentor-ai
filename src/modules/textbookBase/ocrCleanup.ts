@@ -79,6 +79,266 @@ const NON_WORD_CHAR_RE = /[^\p{L}\p{N}]+/gu;
 const ABBREVIATIONS_WITH_DOT_RE =
   /(?:^|[\s(])(?:т\.д|т\.п|и\s+т\.д|и\s+т\.п|др|пр|гг|вв|стр|рис|табл|см|ср|см\.рис|d\.Hr|î\.Hr|etc|pag|fig|nr|vol|ex|sec|cap|art|prof|acad|a\.a|î\.a|л\.с)\.$/i;
 
+// Известные научные/технологические слова и бренды со смешанным регистром, которые нельзя «выравнивать»
+const SAFE_MIXED_CASE_WORDS = new Set([
+  'ph',
+  'mrna',
+  'trna',
+  'rrna',
+  'cdna',
+  'kwh',
+  'mah',
+  'kcal',
+  'iphone',
+  'ipad',
+  'ipod',
+  'macos',
+  'ios',
+  'ebay',
+  'ebook',
+  'email',
+  'youtube',
+  'javascript',
+  'typescript',
+  'powerpoint',
+  'linkedin',
+  'macbook',
+  'playstation',
+  'photoshop',
+  'biotech',
+  'onedrive',
+  'wikipedia',
+  'github',
+  'wordpress',
+  'geogebra',
+  'libreoffice',
+  'edumentor',
+  'mcdonald',
+  'mcdonalds',
+  'phd',
+  'ghz',
+  'mhz',
+  'khz',
+  'dbm',
+]);
+
+// Распространённые единицы измерения (RU/RO/Lat) для чистки артефактов вида «200г% – 200 г»
+const UNIT_TOKENS_PATTERN =
+  'ккал|кдж|ммоль|мкг|кгц|мгц|квт|мвт|мин|сек|моль|кал|дж|гц|дб|вт|кг|мг|мл|см|мм|км|мкм|нм|гр|шт|ед|г|л|ч|с|м|kcal|cal|kj|kw|mw|khz|mhz|mol|min|sec|kg|mg|ml|cm|mm|km|gr|hz|db|°c|°с';
+
+// Единицы, перед которыми можно безопасно добавить пробел после числа даже без дубля (кроме одиночных лат. букв типа 5m)
+const SPACE_SAFE_UNITS = new Set([
+  'ккал',
+  'кдж',
+  'ммоль',
+  'мкг',
+  'кгц',
+  'мгц',
+  'квт',
+  'мвт',
+  'мин',
+  'сек',
+  'моль',
+  'кал',
+  'дж',
+  'гц',
+  'дб',
+  'вт',
+  'кг',
+  'мг',
+  'мл',
+  'см',
+  'мм',
+  'км',
+  'мкм',
+  'нм',
+  'гр',
+  'г',
+  'л',
+  'ч',
+  'kcal',
+  'cal',
+  'kj',
+  'kw',
+  'mw',
+  'khz',
+  'mhz',
+  'mol',
+  'min',
+  'sec',
+  'kg',
+  'mg',
+  'ml',
+  'cm',
+  'mm',
+  'km',
+  'gr',
+  'hz',
+  'db',
+]);
+
+// Частицы/местоимения/предлоги, после которых слитый дефис к длинной основе (достаточ-вы) — почти наверняка разрыв OCR
+const BROKEN_HYPHEN_RIGHT_STANDALONE_WORDS = new Set([
+  'вы',
+  'мы',
+  'ты',
+  'он',
+  'она',
+  'они',
+  'оно',
+  'не',
+  'ни',
+  'на',
+  'по',
+  'из',
+  'от',
+  'до',
+  'за',
+  'во',
+  'со',
+  'об',
+  'ко',
+  'же',
+  'ли',
+  'бы',
+  'но',
+  'да',
+  'pe',
+  'de',
+  'la',
+  'cu',
+  'în',
+  'in',
+  'din',
+  'nu',
+  'și',
+  'si',
+  'se',
+  'ce',
+  'că',
+  'eu',
+  'tu',
+  'el',
+  'ea',
+  'ei',
+  'vă',
+  'va',
+]);
+
+// Слова слева от дефиса, которые образуют законные составные конструкции и не должны разрываться
+const VALID_HYPHEN_LEFT_WORDS = new Set([
+  'какой',
+  'какая',
+  'какое',
+  'какие',
+  'какого',
+  'какому',
+  'каком',
+  'какую',
+  'каких',
+  'каким',
+  'какими',
+  'кто',
+  'что',
+  'кого',
+  'кому',
+  'чему',
+  'чего',
+  'где',
+  'когда',
+  'куда',
+  'откуда',
+  'как',
+  'чуть',
+  'едва',
+  'один',
+  'друг',
+  'все',
+  'всё',
+  'таки',
+  'давным',
+  'крест',
+  'пол',
+  'полу',
+  'мини',
+  'макси',
+  'микро',
+  'макро',
+  'мульти',
+  'анти',
+  'ультра',
+  'супер',
+  'мега',
+  'гипер',
+  'экс',
+  'вице',
+  'контр',
+  'обер',
+  'штаб',
+  'веб',
+  'онлайн',
+  'офлайн',
+  'интернет',
+  'бизнес',
+  'мастер',
+  'экспресс',
+  'пресс',
+  'блок',
+  'видео',
+  'аудио',
+  'фото',
+  'авто',
+  'био',
+  'гео',
+  'эко',
+  'техно',
+  'теле',
+  'радио',
+  'кино',
+  'аэро',
+  'агро',
+  'истр',
+  'древне',
+  'старо',
+  'ново',
+  'двух',
+  'трёх',
+  'трех',
+  'четырёх',
+  'четырех',
+  'много',
+  'мало',
+  'полу',
+  'северо',
+  'юго',
+  'западно',
+  'восточно',
+  'într',
+  'dintr',
+  'printr',
+  'prim',
+  'după',
+  'dupa',
+  'floarea',
+  'bună',
+  'buna',
+  'sud',
+  'nord',
+  'est',
+  'vest',
+  'socio',
+  'psyho',
+  'româno',
+  'romano',
+  'moldo',
+  'franco',
+  'anglo',
+  'ruso',
+]);
+
+// Безопасные дефисные приставки/соединительные окончания (научно-, учебно-, социально-, светло-)
+const VALID_HYPHEN_CONNECTOR_END_RE = /(?:о|е|ико|ово|ско|цко|ьно|шно|чно|вно|тно|дно|зно|рно|лно|мной)$/i;
+
 function normalizeCompareKey(text: string): string {
   return text
     .toLowerCase()
@@ -448,16 +708,11 @@ export function collapseGluedAndPhraseEchoes(rawLine: string): {
     if (!changed) break;
   }
 
-  // 2) Склеенные дубли без пробела (напр. "фразаАфразаА", "Глава1Глава1", "CapitolulCapitolul")
+  // 2) Склеенные дубли без пробела (напр. "фразаАфразаА", "следуетследует", "Глава1Глава1", "CapitolulCapitolul")
   const wordGluedRe = /([\p{L}\p{N}]{5,60})\1+/gu;
   text = text.replace(wordGluedRe, (fullMatch, unit: string) => {
     // Пропускаем чисто числовые повторы вроде "1919" / "2020" / "100100"
     if (/^\d+$/.test(unit)) return fullMatch;
-    // Для коротких однословных повторов требуем явный шов (смена регистра или цифра внутри),
-    // чтобы не затронуть нормальные слова вроде "баба", "мама", "хаха"
-    const hasInternalSeam =
-      /\p{Ll}\p{Lu}/u.test(unit) || /\p{Lu}\p{Ll}/u.test(unit.slice(1)) || /\d/.test(unit);
-    if (!hasInternalSeam && unit.length < 8) return fullMatch;
     // Защита от искусственных повторов одной-двух букв ("ахахах")
     const uniqueChars = new Set(unit.toLowerCase()).size;
     if (uniqueChars < 3) return fullMatch;
@@ -688,6 +943,277 @@ export function deduplicateOverlappingLinesBetweenPages(
   return { text: nextLines.slice(startIdx).join('\n'), removedCount };
 }
 
+function isUpperChar(ch: string): boolean {
+  return /\p{Lu}/u.test(ch);
+}
+
+function isLowerChar(ch: string): boolean {
+  return /\p{Ll}/u.test(ch);
+}
+
+function isCyrillicText(text: string): boolean {
+  return /[а-яёА-ЯЁ]/.test(text);
+}
+
+function countCaseTransitions(str: string): number {
+  let transitions = 0;
+  let prev: 'u' | 'l' | null = null;
+  for (const ch of str) {
+    const kind = isUpperChar(ch) ? 'u' : isLowerChar(ch) ? 'l' : null;
+    if (!kind) continue;
+    if (prev && prev !== kind) {
+      transitions += 1;
+    }
+    prev = kind;
+  }
+  return transitions;
+}
+
+function countUpperChars(str: string): number {
+  let count = 0;
+  for (const ch of str) {
+    if (isUpperChar(ch)) count += 1;
+  }
+  return count;
+}
+
+function normalizeSingleWordOcrGlitch(word: string): { word: string; changed: boolean } {
+  if (word.length < 4) return { word, changed: false };
+  if (SAFE_MIXED_CASE_WORDS.has(word.toLowerCase())) return { word, changed: false };
+  // Пропускаем чисто заглавные аббревиатуры (СССР, ДНК, РНК, ЮНЕСКО, ADN, SUA)
+  if (/^[\p{Lu}]{2,}$/u.test(word)) return { word, changed: false };
+  // Пропускаем чисто строчные слова
+  if (/^[\p{Ll}]+$/u.test(word)) return { word, changed: false };
+  // Пропускаем слова с цифрами (например, 5А, B12, CO2)
+  if (/\d/.test(word)) return { word, changed: false };
+  // Пропускаем нормальные слова с одной заглавной в начале (Пищевая, Ужин, România)
+  if (/^\p{Lu}\p{Ll}+$/u.test(word)) return { word, changed: false };
+
+  // 1) Прилипшая одиночная строчная буква перед словом с заглавной («пПищевая» -> «Пищевая»)
+  const strayLeadMatch = word.match(/^(\p{Ll})(\p{Lu}\p{Ll}{2,})$/u);
+  if (strayLeadMatch) {
+    return { word: strayLeadMatch[2], changed: true };
+  }
+
+  // 2) Эхо окончания со сломанным регистром («УжинжиН» -> «Ужин», «ОбедбеД» -> «Обед»)
+  for (let headLen = word.length - 2; headLen >= 3; headLen -= 1) {
+    const head = word.slice(0, headLen);
+    const tail = word.slice(headLen);
+    if (!/^\p{Lu}?\p{Ll}{2,}$/u.test(head)) continue;
+    if (tail.length < 2 || tail.length > Math.min(head.length, 6)) continue;
+    if (countUpperChars(tail) === 0) continue;
+
+    const headLower = head.toLowerCase();
+    const tailLower = tail.toLowerCase();
+    if (headLower.endsWith(tailLower) || (tailLower.length >= 3 && headLower.slice(1).includes(tailLower))) {
+      return { word: head, changed: true };
+    }
+  }
+
+  // 3) Хаотичный мусорный хвост в смешанном регистре («перекусУЕеЛШо» -> «перекус», «перекусАБВГ» -> «перекус»)
+  const mixedTailMatch = word.match(/^(\p{Lu}?\p{Ll}{3,})(\p{Lu}[\p{L}]{2,})$/u);
+  if (mixedTailMatch) {
+    const head = mixedTailMatch[1];
+    const tail = mixedTailMatch[2];
+    const upperInTail = countUpperChars(tail);
+    const transitionsInTail = countCaseTransitions(tail);
+    const isAllUpperTail = /^[\p{Lu}]{3,}$/u.test(tail);
+    const isChaoticMixedTail = upperInTail >= 2 && transitionsInTail >= 2;
+    const isGluedAllCapsTail =
+      isAllUpperTail && head.length >= 4 && !isUpperChar(head[0]);
+
+    if (isChaoticMixedTail || isGluedAllCapsTail) {
+      return { word: head, changed: true };
+    }
+  }
+
+  // 4) Одиночная прилипшая заглавная буква в конце слова («ужинН» -> «ужин», «белокК» -> «белок», «ПищеваяА» -> «Пищевая»)
+  const strayTailMatch = word.match(/^(\p{Lu}?\p{Ll}{3,})(\p{Lu})$/u);
+  if (strayTailMatch) {
+    const head = strayTailMatch[1];
+    const tail = strayTailMatch[2];
+    const lastHeadChar = head[head.length - 1];
+    const sameLetterEcho = lastHeadChar.toLowerCase() === tail.toLowerCase();
+    const isCyrillicPair = isCyrillicText(head) && isCyrillicText(tail);
+    const isLatinVitaminLike = /^[ABCDEKPMNXYZ]$/u.test(tail) && !isCyrillicText(tail);
+    if (sameLetterEcho || (head.length >= 5 && isCyrillicPair) || (head.length >= 6 && !isLatinVitaminLike)) {
+      return { word: head, changed: true };
+    }
+  }
+
+  // 5) Одиночная сбитая заглавная буква внутри кириллического/румынского слова («ПищЕвая» -> «Пищевая»)
+  const internalCapMatch = word.match(/^(\p{Lu}?\p{Ll}{2,})(\p{Lu})(\p{Ll}{2,})$/u);
+  if (internalCapMatch) {
+    const [, left, mid, right] = internalCapMatch;
+    if (isCyrillicText(word) || ROMANIAN_DIACRITICS_RE.test(word)) {
+      return { word: `${left}${mid.toLowerCase()}${right}`, changed: true };
+    }
+  }
+
+  return { word, changed: false };
+}
+
+/**
+ * Правило 1: Убирает случайные одиночные «прилипшие» буквы в начале/конце слов и выравнивает регистр
+ * («пПищевая» -> «Пищевая», «УжинжиН» -> «Ужин», «перекусУЕеЛШо» -> «перекус»),
+ * сохраняя аббревиатуры и корректные имена собственные.
+ */
+export function normalizeWordGlitchesAndCase(rawLine: string): {
+  text: string;
+  cleanedCount: number;
+} {
+  if (!rawLine) return { text: rawLine, cleanedCount: 0 };
+
+  let cleanedCount = 0;
+  const text = rawLine.replace(/[\p{L}\d]+/gu, (token) => {
+    const res = normalizeSingleWordOcrGlitch(token);
+    if (res.changed) {
+      cleanedCount += 1;
+      return res.word;
+    }
+    return token;
+  });
+
+  return { text, cleanedCount };
+}
+
+/**
+ * Правило 2: Убирает повторы слов, фраз и подписей через разделители (: – — - / ;) или скобки,
+ * например:
+ * - «(рис. 1.12) : рис. 1.12) :» -> «(рис. 1.12)»
+ * - «Завтрак: Завтрак» -> «Завтрак»
+ * - «белки (белки)» -> «белки»
+ */
+export function deduplicateDelimiterEchoes(rawLine: string): {
+  text: string;
+  removedCount: number;
+} {
+  if (!rawLine || rawLine.length < 6) return { text: rawLine, removedCount: 0 };
+
+  let text = rawLine;
+  let removedCount = 0;
+
+  // 1) Повторяющиеся подписи/ссылки вида «(рис. 1.12) : рис. 1.12) :», «(fig. 2.3) – fig. 2.3)»
+  const captionRe =
+    /(\(\s*(?:рис|табл|схема|диагр|фото|илл|fig|tab|tabelul|schema)\.?\s*\d+(?:[.,–-]\d+)*\s*\))(?:\s*[:;–—\-/]+\s*\(?\s*(?:рис|табл|схема|диагр|фото|илл|fig|tab|tabelul|schema)\.?\s*\d+(?:[.,–-]\d+)*\s*\)?\s*[:;–—\-/]*)+/giu;
+
+  text = text.replace(captionRe, (fullMatch, firstCap: string) => {
+    const firstKey = compactCompareKey(firstCap);
+    // Проверяем, что после первой подписи действительно идёт повтор той же подписи (с теми же цифрами)
+    const rest = fullMatch.slice(firstCap.length);
+    const digitsFirst = extractDigitSignature(firstCap);
+    const digitsRest = extractDigitSignature(rest);
+    if (!digitsFirst || !digitsRest.startsWith(digitsFirst)) {
+      return fullMatch;
+    }
+    const restNormalized = compactCompareKey(rest);
+    if (restNormalized.includes(firstKey)) {
+      removedCount += 1;
+      return firstCap;
+    }
+    return fullMatch;
+  });
+
+  // 2) Повторы одной и той же фразы/слова через двоеточие, тире, точку с запятой, слэш или пробельный дефис
+  // Не трогаем плотные дефисы вроде «едва-едва» или «чуть-чуть», а также математические выражения
+  const sepEchoRe =
+    /([^\n:;–—()[\]{}]{3,60}?)\s*(?:[:;–—/]|(?:\s-\s))\s*\1(?=\s*(?:$|[,.;:!?()[\]{}–—-]))/giu;
+
+  for (let pass = 0; pass < 2; pass += 1) {
+    let changed = false;
+    text = text.replace(sepEchoRe, (fullMatch, rawUnit: string) => {
+      const unit = rawUnit.trim();
+      if (!unit || MATH_OPERATOR_RE.test(unit)) return fullMatch;
+      const letters = (unit.match(/\p{L}/gu) ?? []).length;
+      if (letters < 3) return fullMatch;
+      // Не схлопываем числовые диапазоны и дроби (напр. 1 : 1, 2/2)
+      if (/^\d+(?:[.,]\d+)?$/.test(unit)) return fullMatch;
+      changed = true;
+      removedCount += 1;
+      return unit;
+    });
+    if (!changed) break;
+  }
+
+  // 3) Дублирование слова/фразы прямо внутри скобок сразу после себя: «белки (белки)» -> «белки»
+  const parenEchoRe = /([\p{L}]{4,}(?:[ \t]+[\p{L}]{2,}){0,3})\s*\(\s*\1\s*\)/giu;
+  text = text.replace(parenEchoRe, (fullMatch, unit: string) => {
+    if (MATH_OPERATOR_RE.test(unit)) return fullMatch;
+    removedCount += 1;
+    return unit;
+  });
+
+  return { text, removedCount };
+}
+
+/**
+ * Правило 3: Чистит артефакты единиц измерения и битых дефисных разрывов после OCR:
+ * - «200г% – 200 г» -> «200 г»
+ * - «150мл%» -> «150 мл»
+ * - «200г» -> «200 г»
+ * - «достаточ-вы думасте» -> «достаточ… вы думасте» (без потери смысла)
+ */
+export function cleanUnitAndPunctuationArtifacts(raw: string): {
+  text: string;
+  cleanedCount: number;
+} {
+  if (!raw) return { text: raw, cleanedCount: 0 };
+
+  let text = raw;
+  let cleanedCount = 0;
+
+  // 1) Битый повтор значения с единицей и артефактом вроде «200г% – 200 г», «150 мл% — 150 мл», «50кг* : 50 кг»
+  const unitDupRe = new RegExp(
+    `(\\d+(?:[.,]\\d+)?)\\s*(${UNIT_TOKENS_PATTERN})(?:\\s*[%°*~^|?]+)?\\s*[–—\\-:;=/]+\\s*\\1\\s*\\2(?:\\s*[%°*~^|?]+)?(?![\\p{L}\\p{N}])`,
+    'giu',
+  );
+  text = text.replace(unitDupRe, (_fullMatch, num: string, unit: string) => {
+    cleanedCount += 1;
+    return `${num} ${unit}`;
+  });
+
+  // 2) Одиночная единица измерения с прилипшим мусорным «%»/«*»/«^»/«~» («200г%» -> «200 г»)
+  const unitNoiseRe = new RegExp(
+    `(\\d+(?:[.,]\\d+)?)\\s*(${UNIT_TOKENS_PATTERN})\\s*[%*~^|]+(?![\\p{L}\\p{N}])`,
+    'giu',
+  );
+  text = text.replace(unitNoiseRe, (_fullMatch, num: string, unit: string) => {
+    cleanedCount += 1;
+    return `${num} ${unit}`;
+  });
+
+  // 3) Выравниваем слитные число+единица для безопасных единиц («200г» -> «200 г», «150мл» -> «150 мл»)
+  const compactUnitRe = new RegExp(
+    `(\\d+(?:[.,]\\d+)?)(${UNIT_TOKENS_PATTERN})(?![\\p{L}\\p{N}])`,
+    'giu',
+  );
+  text = text.replace(compactUnitRe, (fullMatch, num: string, unit: string) => {
+    if (!SPACE_SAFE_UNITS.has(unit.toLowerCase())) {
+      return fullMatch;
+    }
+    cleanedCount += 1;
+    return `${num} ${unit}`;
+  });
+
+  // 4) Сглаживаем разорванные дефисом слова, прилипшие к отдельному местоимению/предлогу («достаточ-вы думасте» -> «достаточ… вы думасте»)
+  const brokenHyphenRe = /([\p{L}]{4,})-([\p{Ll}]{1,3})(?![\p{L}\p{N}])/gu;
+  text = text.replace(brokenHyphenRe, (fullMatch, left: string, right: string) => {
+    const leftLower = left.toLowerCase();
+    const rightLower = right.toLowerCase();
+    if (!BROKEN_HYPHEN_RIGHT_STANDALONE_WORDS.has(rightLower)) return fullMatch;
+    if (VALID_HYPHEN_LEFT_WORDS.has(leftLower)) return fullMatch;
+    if (VALID_HYPHEN_CONNECTOR_END_RE.test(leftLower)) return fullMatch;
+    // Не трогаем румынские клитики и формы на дефисе (напр. «spune-mi», «dându-vă», «făcând-o», «ducându-se»)
+    if (/^(?:se|vă|va|nu|ne|le|eu|tu|el|ea|ei|cu|la|de|pe|in|în|si|și|ce|că|din)$/i.test(rightLower) && !isCyrillicText(left)) {
+      return fullMatch;
+    }
+    cleanedCount += 1;
+    return `${left}… ${right}`;
+  });
+
+  return { text, cleanedCount };
+}
+
 /**
  * Нормализует пробелы вокруг знаков препинания и скобок, не ломая дроби, время, формулы и сокращения.
  */
@@ -697,6 +1223,9 @@ export function normalizePunctuationAndBrackets(raw: string): string {
     .replace(/[ \t]+([.,;:!?…)\]\}])/g, '$1')
     // Убираем пробелы сразу после открывающих скобок
     .replace(/([(\[{])[ \t]+/g, '$1')
+    // Схлопываем случайные двойные знаки препинания после чистки дублей (": :", ", .", "; .")
+    .replace(/([:;])\s*\1+/g, '$1')
+    .replace(/[,;:]\s*([.!?])/g, '$1')
     // Ставим пробел перед "(", если перед ним обычное слово >= 3 букв или знак препинания (сохраняем f(x), sin(x), P(A))
     .replace(/([\p{L}]{3,})\(/gu, (fullMatch, word: string) => {
       if (MATH_FUNCTION_NAMES.has(word.toLowerCase())) {

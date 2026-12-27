@@ -9,13 +9,16 @@ import type {
 import {
   OCR_MASK_TOKEN,
   cleanInlineOcrArtifactsInText,
+  cleanUnitAndPunctuationArtifacts,
   collapseGluedAndPhraseEchoes,
   createEmptyOcrCleanupStats,
   deduplicateAdjacentLines,
   deduplicateAdjacentSentences,
+  deduplicateDelimiterEchoes,
   deduplicateDuplicateSpans,
   mergeOcrCleanupStats,
   normalizePunctuationAndBrackets,
+  normalizeWordGlitchesAndCase,
   type OcrCleanupStats,
 } from './ocrCleanup';
 
@@ -157,6 +160,11 @@ export function normalizeExtractedTextWithStats(raw: string): {
     },
   );
 
+  // Чистим артефакты единиц измерения («200г% – 200 г» -> «200 г») и битые дефисы («достаточ-вы» -> «достаточ… вы»)
+  const unitPass = cleanUnitAndPunctuationArtifacts(text);
+  text = unitPass.text;
+  stats.cleanedOcrArtifacts += unitPass.cleanedCount;
+
   // Нормализуем пробелы вокруг знаков препинания и скобок
   text = normalizePunctuationAndBrackets(text);
 
@@ -175,9 +183,17 @@ export function normalizeExtractedTextWithStats(raw: string): {
       return true;
     })
     .map((line) => {
+      // 1) Склеенные дубли («следуетследует» -> «следует», «А Б А Б» -> «А Б»)
       const phraseEcho = collapseGluedAndPhraseEchoes(line);
       stats.removedDuplicatePhrases += phraseEcho.removedCount;
-      const sentEcho = deduplicateAdjacentSentences(phraseEcho.text);
+      // 2) Повторы через разделители и скобки («(рис. 1.12) : рис. 1.12) :» -> «(рис. 1.12)»)
+      const delimEcho = deduplicateDelimiterEchoes(phraseEcho.text);
+      stats.removedDuplicatePhrases += delimEcho.removedCount;
+      // 3) Прилипшие буквы и сбитый регистр («пПищевая» -> «Пищевая», «УжинжиН» -> «Ужин», «перекусУЕеЛШо» -> «перекус»)
+      const wordCasePass = normalizeWordGlitchesAndCase(delimEcho.text);
+      stats.cleanedOcrArtifacts += wordCasePass.cleanedCount;
+      // 4) Дублирующиеся соседние предложения
+      const sentEcho = deduplicateAdjacentSentences(wordCasePass.text);
       stats.removedDuplicatePhrases += sentEcho.removedCount;
       return normalizePunctuationAndBrackets(sentEcho.text).trim();
     })
