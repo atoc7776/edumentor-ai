@@ -52,9 +52,29 @@ const TOC_LINE_RE =
   /^(.{4,105}?)(?:\s*[._·•…]{2,}\s*|\s{2,})(\d{1,4})\s*$/;
 
 const IGNORED_HEADING_RE =
-  /^(?:exerci[țt]ii|aplica[țt]ii|[îi]ntreb[ăa]ri|evaluare|re[țt]ine|dic[țt]ionar|vocabular|observ[ăa]|analizeaz[ăa]|r[ăa]spunde|descoper[ăa]|tem[ăa]\s+pentru\s+acas[ăa]|studiu\s+de\s+caz|fig\.?|tabelul|sursa|вопросы|задания|упражнения|запомни|словарь|выводы|проверь\s+себя|домашнее\s+задание|рис\.?|таблица|isbn|copyright|http|www\.|cuprins|sumar|содержание|оглавление|ministerul|editura)\b/i;
+  /^(?:exerci[țt]ii|aplica[țt]ii|[îi]ntreb[ăa]ri|evaluare|re[țt]ine|dic[țt]ionar|vocabular|observ[ăa]|analizeaz[ăa]|r[ăa]spunde|descoper[ăa]|tem[ăa]\s+pentru\s+acas[ăa]|studiu\s+de\s+caz|fig\.?|figura|tabelul|tab\.?|schema|sursa|вопросы|задания|упражнения|запомни|словарь|выводы|проверь\s+себя|домашнее\s+задание|рис\.?|рисунок|таблица|схема|диаграмма|ответьте|назовите|объясните|сравните|перечислите|определите|выполните|заполните|рассчитайте|решите|прочитайте|подумайте|вспомните|повторите|выберите|подчеркните|запишите|isbn|copyright|http|www\.|cuprins|sumar|содержание|оглавление|ministerul|editura)(?=$|[:!.,\s–—-])/i;
 
-const TRAILING_SENTENCE_RE = /[;?!]$/;
+// Ссылки на рисунки/схемы/таблицы в скобках внутри заголовка — явный признак вырванного куска текста
+const PAREN_FIGURE_REF_RE =
+  /\(\s*(?:см\.?\s*)?(?:рис|рисунок|схема|схеме|схемы|табл|таблица|диагр|фото|fig|figura|schema|tabelul)\b[^)]*\)/i;
+
+// Обрывки фраз, начинающиеся с союза/предлога/наречия-хвоста
+const DANGLING_START_WORD_RE =
+  /^(?:и|а|но|или|что|чтобы|который|которая|которое|которые|поэтому|также|только|после|перед|между|через|если|когда|хотя|потому|где|куда|откуда|при\s+этом|в\s+том\s+числе|și|si|sau|dar|că|ca|care|numai|doar|după|dupa|înainte|în|între|prin|dacă|daca|când|cand|deși|unde|astfel|de\s+asemenea)\s+/i;
+
+const TRAILING_SENTENCE_RE = /[;?!,…]$/;
+
+function hasBalancedParens(text: string): boolean {
+  let depth = 0;
+  for (const ch of text) {
+    if (ch === '(') depth += 1;
+    else if (ch === ')') {
+      depth -= 1;
+      if (depth < 0) return false;
+    }
+  }
+  return depth === 0;
+}
 
 function normalizeKey(text: string): string {
   return text
@@ -77,21 +97,46 @@ export function cleanHeadingTitle(raw: string): string {
 }
 
 export function isPlausibleHeading(raw: string): boolean {
-  const title = cleanHeadingTitle(raw);
+  const trimmedRaw = raw.trim();
+  if (!trimmedRaw) return false;
+  // Отсекаем строки, начинающиеся с оторванной пунктуации или многоточия
+  if (/^[….,;:)\]]/.test(trimmedRaw)) return false;
+
+  const title = cleanHeadingTitle(trimmedRaw);
   if (title.length < 4 || title.length > 105) return false;
   if (TRAILING_SENTENCE_RE.test(title)) return false;
-  // Отсекаем строки, похожие на обычные длинные предложения (много слов и точка в конце)
+  if (!hasBalancedParens(title)) return false;
+  if (title.includes('…') || title.includes('[…]')) return false;
+  // Заголовки не должны содержать вырванные ссылки вида «(схема 1.2)», «(рис. 3)»
+  if (PAREN_FIGURE_REF_RE.test(title)) return false;
+
+  // Отсекаем строки со строчной буквы (оторванные хвосты слов/фраз вроде «мическую обработку»)
+  if (/^\p{Ll}/u.test(title)) return false;
+
+  // Отсекаем фразы, заканчивающиеся точкой, кроме коротких явных «Глава N. ...» / «Тема N. ...»
   const words = title.split(/\s+/).filter(Boolean);
-  if (words.length === 0 || words.length > 13) return false;
-  if (title.endsWith('.') && words.length > 6 && !TOPIC_HEADING_RE.test(title) && !CHAPTER_HEADING_RE.test(title)) {
+  if (words.length === 0 || words.length > 11) return false;
+  if (title.endsWith('.') && !TOPIC_HEADING_RE.test(title) && !CHAPTER_HEADING_RE.test(title)) {
     return false;
   }
+
+  // Отсекаем оторванные хвосты, начинающиеся с «только ...», «после ...», «и ...», «что ...»
+  if (
+    DANGLING_START_WORD_RE.test(title) &&
+    !TOPIC_HEADING_RE.test(title) &&
+    !CHAPTER_HEADING_RE.test(title)
+  ) {
+    return false;
+  }
+
   const letters = title.match(/\p{L}/gu) ?? [];
   if (letters.length < 3) return false;
   const digits = title.match(/\d/g) ?? [];
   if (digits.length > letters.length) return false;
   if (IGNORED_HEADING_RE.test(title)) return false;
-  if (/^\d+\s*[./–-]\s*\d+/.test(title)) return false;
+  const withoutNumPrefix = title.replace(/^(?:[IVXLC]{1,5}\.|[1-9]\d{0,2}(?:\.[1-9]\d{0,2}){0,2}[.)]?)\s+/u, '');
+  if (withoutNumPrefix !== title && IGNORED_HEADING_RE.test(withoutNumPrefix)) return false;
+  if (/^\d+\s*[./–-]\s*\d+$/.test(title)) return false;
   return true;
 }
 
@@ -162,7 +207,7 @@ export function buildFallbackTopicTitle(
   uiLang: UiLanguage,
 ): string {
   const prefix = uiLang === 'ru' ? 'Раздел' : 'Secțiune';
-  return `${prefix} · ${formatPageRange(pageStart, pageEnd, uiLang)}`;
+  return `${prefix} (${formatPageRange(pageStart, pageEnd, uiLang)})`;
 }
 
 /**
@@ -515,8 +560,10 @@ export function groupChunksByTopic(
   }> = [];
 
   for (const entry of chunkRanges) {
-    const explicitTopic = entry.chunk.topic.trim();
-    const explicitChapter = entry.chunk.chapter.trim();
+    const rawTopic = entry.chunk.topic.trim();
+    const rawChapter = entry.chunk.chapter.trim();
+    const explicitTopic = isPlausibleHeading(rawTopic) ? rawTopic : '';
+    const explicitChapter = isPlausibleHeading(rawChapter) ? rawChapter : '';
     const displayLabel = explicitTopic || explicitChapter;
     const isFallbackTitle = displayLabel.length === 0;
     const last = rawGroups[rawGroups.length - 1];

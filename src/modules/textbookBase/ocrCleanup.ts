@@ -1254,3 +1254,94 @@ export function normalizePunctuationAndBrackets(raw: string): string {
 
   return text;
 }
+
+// Начало подписи к схеме/рисунку/таблице (RU/RO)
+const CAPTION_START_RE =
+  /^(?:схема|рис\.?|рисунок|табл\.?|таблица|диагр\.?|диаграмма|фото|илл\.?|fig\.?|figura|tabelul|tab\.?|schema|diagrama)\s*(?:№\s*)?\d+/i;
+
+// Начало тематической вставки / учебного блока (RU/RO)
+const THEMATIC_CALLOUT_START_RE =
+  /^(?:важно|запомните|обратите\s+внимание|знаете\s+ли\s+вы|интересный\s+факт|совет|правило|определение|пример|вывод(?:ы)?|словарь|вопросы(?:\s+и\s+задания)?|задания|упражнения|подумайте|проверь\s+себя|домашнее\s+задание|источник|reține|dicționar|vocabular|observă|analizează|răspunde|descoperă|aplicații|exerciții|studiu\s+de\s+caz|știai\s+că|exemplu|definiție|important|atenție|evaluare|sursa)(?:$|[:!.,\s–—-])/i;
+
+// Внутристрочный разрыв перед «Схема 1.2», «Рис. 3», «Табл. 1», «Fig. 2» и т.д. (после конца предложения/фразы или «; »)
+const INLINE_CAPTION_SPLIT_RE =
+  /([.!?;…:])[ \t]+((?:Схема|Рис\.?|Рисунок|Табл\.?|Таблица|Диагр\.?|Диаграмма|Фото|Илл\.?|Fig\.?|Figura|Tabelul|Schema|Diagrama)\s*(?:№\s*)?\d+(?:[.,–-]\d+)*(?=$|[\s.,;:!?()–—-]))/gu;
+
+// Внутристрочный разрыв через точку с запятой перед новым тематическим блоком с заглавной буквы
+const INLINE_SEMICOLON_BLOCK_SPLIT_RE =
+  /;[ \t]+((?:Важно|Запомните|Обратите\s+внимание|Знаете\s+ли\s+вы|Интересный\s+факт|Совет|Правило|Определение|Пример|Вывод(?:ы)?|Словарь|Вопросы|Задания|Упражнения|Подумайте|Проверь\s+себя|Домашнее\s+задание|Reține|Dicționar|Vocabular|Observă|Analizează|Răspunde|Descoperă|Aplicații|Exerciții|Studiu\s+de\s+caz|Știai\s+că|Exemplu|Definiție|Important|Atenție|Evaluare)(?=$|[:!.,\s–—-]))/gu;
+
+// Предлоги/ссылки перед «рис.»/«схема», при которых нельзя разрывать строку (напр. «см. рис. 1.2», «на рис. 1.2»)
+const INLINE_REF_PREFIX_RE =
+  /(?:^|[\s(])(?:см|ср|на|в|к|по|из|с|vezi|în|la|din|cu)\.?$/i;
+
+function isStandaloneBlockLine(line: string): boolean {
+  const trimmed = line.trim();
+  if (!trimmed) return false;
+  return CAPTION_START_RE.test(trimmed) || THEMATIC_CALLOUT_START_RE.test(trimmed);
+}
+
+/**
+ * Разделяет склеенные смысловые блоки, подписи к схемам/рисункам и тематические вставки:
+ * - не склеивает через «;» подписи/схемы и новые блоки;
+ * - принудительно выносит «Схема ...», «Рис. ...», «Табл. ...» и учебные вставки на отдельную строку с пустым отступом.
+ */
+export function separateBlocksAndCaptions(raw: string): string {
+  if (!raw) return raw;
+
+  let text = raw
+    // Выносим внутристрочные «. Схема 1.2», «; Рис. 3» на отдельный абзац (не ломая «см. рис. 1.2» или «(рис. 1.2)»)
+    .replace(INLINE_CAPTION_SPLIT_RE, (fullMatch, punct: string, caption: string, offset: number, source: string) => {
+      const before = source.slice(Math.max(0, offset - 12), offset);
+      if (punct === '.' && INLINE_REF_PREFIX_RE.test(before)) {
+        return fullMatch;
+      }
+      if (punct === ';' || punct === ':') {
+        return `\n\n${caption}`;
+      }
+      return `${punct}\n\n${caption}`;
+    })
+    // Выносим тематические вставки, приклеенные через «; »
+    .replace(INLINE_SEMICOLON_BLOCK_SPLIT_RE, '\n\n$1');
+
+  const lines = text.split('\n');
+  const out: string[] = [];
+
+  for (let i = 0; i < lines.length; i += 1) {
+    const trimmed = lines[i].trim();
+    if (!trimmed) {
+      // Сохраняем не более одной пустой строки подряд
+      if (out.length > 0 && out[out.length - 1] !== '') {
+        out.push('');
+      }
+      continue;
+    }
+
+    const isBlock = isStandaloneBlockLine(trimmed);
+    const prevNonEmpty =
+      out.length > 0 && out[out.length - 1] === '' ? out[out.length - 2] : out[out.length - 1];
+    const prevWasCaption =
+      typeof prevNonEmpty === 'string' && CAPTION_START_RE.test(prevNonEmpty);
+
+    // Перед «Схема ...», «Рис. ...» и новыми тематическими вставками всегда оставляем пустую строку
+    if (isBlock && out.length > 0 && out[out.length - 1] !== '') {
+      out.push('');
+    } else if (
+      prevWasCaption &&
+      !isBlock &&
+      out.length > 0 &&
+      out[out.length - 1] !== '' &&
+      trimmed.length > 50
+    ) {
+      // После подписи к схеме/рисунку отделяем следующий абзац основного текста пустой строкой
+      out.push('');
+    }
+
+    out.push(trimmed);
+  }
+
+  return out
+    .join('\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+}

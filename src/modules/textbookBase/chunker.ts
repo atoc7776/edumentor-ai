@@ -6,6 +6,7 @@ import {
   deduplicateOverlappingLinesBetweenPages,
   mergeOcrCleanupStats,
   normalizePunctuationAndBrackets,
+  separateBlocksAndCaptions,
   type OcrCleanupStats,
 } from './ocrCleanup';
 import type { ChunkDraft, ExtractedPdfPage, TextbookChunkRecord } from './types';
@@ -207,7 +208,7 @@ export function hasEncodingArtifacts(
 }
 
 function cleanChunkSurface(text: string): string {
-  return normalizePunctuationAndBrackets(text)
+  return separateBlocksAndCaptions(normalizePunctuationAndBrackets(text))
     .replace(/[ \t]+\n/g, '\n')
     .replace(/\n[ \t]+/g, '\n')
     .replace(/\n{3,}/g, '\n\n')
@@ -218,7 +219,7 @@ function cleanChunkSurface(text: string): string {
 interface PageToken {
   text: string;
   page: number;
-  breakBefore: boolean;
+  breakBefore: 'none' | 'line' | 'paragraph';
   pageBrokenGlyphs: number;
   pageReplacementGlyphs: number;
   pageMultiColumn: boolean;
@@ -239,7 +240,13 @@ function joinTokens(tokens: PageToken[]): string {
   for (let i = 0; i < tokens.length; i += 1) {
     const token = tokens[i];
     if (i > 0) {
-      result += token.breakBefore ? '\n' : ' ';
+      if (token.breakBefore === 'paragraph') {
+        result += '\n\n';
+      } else if (token.breakBefore === 'line') {
+        result += '\n';
+      } else {
+        result += ' ';
+      }
     }
     result += token.text;
   }
@@ -308,18 +315,36 @@ export function buildTextbookChunksFromPages(
     pageStatsByNumber.set(safePage, existingStats);
 
     const lines = cleaned.split('\n');
+    let pendingBlankLine = tokens.length > 0;
     for (let lineIdx = 0; lineIdx < lines.length; lineIdx += 1) {
       const lineWords = lines[lineIdx].trim().split(/\s+/).filter(Boolean);
+      if (lineWords.length === 0) {
+        if (tokens.length > 0) {
+          pendingBlankLine = true;
+        }
+        continue;
+      }
       for (let wIdx = 0; wIdx < lineWords.length; wIdx += 1) {
+        const breakBefore: PageToken['breakBefore'] =
+          wIdx > 0
+            ? 'none'
+            : tokens.length === 0
+              ? 'none'
+              : pendingBlankLine
+                ? 'paragraph'
+                : lineIdx > 0
+                  ? 'line'
+                  : 'paragraph';
         tokens.push({
           text: lineWords[wIdx],
           page: safePage,
-          breakBefore: wIdx === 0 && (lineIdx > 0 || tokens.length > 0),
+          breakBefore,
           pageBrokenGlyphs: rawBrokenOnInput,
           pageReplacementGlyphs: rawReplacementOnInput,
           pageMultiColumn: Boolean(entry.multiColumnDetected),
         });
       }
+      pendingBlankLine = false;
     }
   }
 

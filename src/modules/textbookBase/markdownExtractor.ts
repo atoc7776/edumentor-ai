@@ -43,6 +43,7 @@ function cleanHeadingMarkdown(raw: string): string {
     .replace(/(\*|_)(.*?)\1/g, '$2')
     .replace(/`([^`]+)`/g, '$1')
     .replace(/\s+/g, ' ')
+    .replace(/\.+$/, '')
     .trim();
 }
 

@@ -19,6 +19,7 @@ import {
   mergeOcrCleanupStats,
   normalizePunctuationAndBrackets,
   normalizeWordGlitchesAndCase,
+  separateBlocksAndCaptions,
   type OcrCleanupStats,
 } from './ocrCleanup';
 
@@ -203,11 +204,11 @@ export function normalizeExtractedTextWithStats(raw: string): {
   const lineEcho = deduplicateAdjacentLines(filteredLines);
   stats.removedDuplicateLines += lineEcho.removedCount;
 
+  // Принудительно разделяем схемы, рисунки, таблицы и тематические вставки пустыми строками
+  const separated = separateBlocksAndCaptions(lineEcho.lines.join('\n'));
+
   return {
-    text: lineEcho.lines
-      .join('\n')
-      .replace(/\n{3,}/g, '\n\n')
-      .trim(),
+    text: separated.replace(/\n{3,}/g, '\n\n').trim(),
     stats,
   };
 }
@@ -268,6 +269,33 @@ function joinSegmentSpans(spans: PositionedSpan[]): {
     },
     removedDuplicateSpans,
   };
+}
+
+function collectHeadingCandidates(orderedSegments: LineSegment[]): PdfHeadingCandidate[] {
+  const sortedFonts = orderedSegments.map((s) => s.fontSize).sort((a, b) => a - b);
+  const medianFontSize = sortedFonts[Math.floor(sortedFonts.length / 2)] ?? 11;
+  const largeFontThreshold = Math.max(medianFontSize + 1.4, medianFontSize * 1.15);
+
+  const headingCandidates: PdfHeadingCandidate[] = [];
+  const seenCandidates = new Set<string>();
+  for (let i = 0; i < orderedSegments.length; i += 1) {
+    const seg = orderedSegments[i];
+    const isLargeFont = seg.fontSize >= largeFontThreshold;
+    const isTopRegion = i < 4;
+    if (!isLargeFont && !isTopRegion) continue;
+    const normalizedLine = normalizeExtractedText(seg.text).replace(/\n+/g, ' ').trim();
+    if (normalizedLine.length < 4 || normalizedLine.length > 120) continue;
+    if (seenCandidates.has(normalizedLine)) continue;
+    seenCandidates.add(normalizedLine);
+    headingCandidates.push({
+      text: normalizedLine,
+      isLargeFont,
+      isTopRegion,
+    });
+    if (headingCandidates.length >= 10) break;
+  }
+
+  return headingCandidates;
 }
 
 /**
@@ -427,6 +455,19 @@ function reconstructPageText(items: unknown[]): {
         const sortedRight = rightSegs.sort((a, b) => b.y - a.y);
 
         multiColumnDetected = true;
+        const regionTexts: string[] = [];
+        const regions = [
+          topSpanning,
+          midSpanning,
+          sortedLeft,
+          sortedRight,
+          bottomSpanning,
+        ];
+        for (const region of regions) {
+          if (region.length > 0) {
+            regionTexts.push(region.map((seg) => seg.text).join('\n'));
+          }
+        }
         orderedSegments = [
           ...topSpanning,
           ...midSpanning,
@@ -434,7 +475,17 @@ function reconstructPageText(items: unknown[]): {
           ...sortedRight,
           ...bottomSpanning,
         ];
-        break;
+        const rawJoinedRegions = regionTexts.join('\n\n');
+        const normalizedRegions = normalizeExtractedTextWithStats(rawJoinedRegions);
+        mergeOcrCleanupStats(pageStats, normalizedRegions.stats);
+        return {
+          text: normalizedRegions.text,
+          rawBrokenGlyphCount,
+          rawReplacementGlyphCount,
+          multiColumnDetected,
+          headingCandidates: collectHeadingCandidates(orderedSegments),
+          ocrCleanupStats: pageStats,
+        };
       }
     }
   }
@@ -445,30 +496,7 @@ function reconstructPageText(items: unknown[]): {
     );
   }
 
-  // Определяем медианный кегль основного текста и собираем кандидатов в заголовки (крупнее на 16%+ или верхние строки)
-  const sortedFonts = orderedSegments.map((s) => s.fontSize).sort((a, b) => a - b);
-  const medianFontSize = sortedFonts[Math.floor(sortedFonts.length / 2)] ?? 11;
-  const largeFontThreshold = Math.max(medianFontSize + 1.4, medianFontSize * 1.15);
-
-  const headingCandidates: PdfHeadingCandidate[] = [];
-  const seenCandidates = new Set<string>();
-  for (let i = 0; i < orderedSegments.length; i += 1) {
-    const seg = orderedSegments[i];
-    const isLargeFont = seg.fontSize >= largeFontThreshold;
-    const isTopRegion = i < 4;
-    if (!isLargeFont && !isTopRegion) continue;
-    const normalizedLine = normalizeExtractedText(seg.text).replace(/\n+/g, ' ').trim();
-    if (normalizedLine.length < 4 || normalizedLine.length > 120) continue;
-    if (seenCandidates.has(normalizedLine)) continue;
-    seenCandidates.add(normalizedLine);
-    headingCandidates.push({
-      text: normalizedLine,
-      isLargeFont,
-      isTopRegion,
-    });
-    if (headingCandidates.length >= 10) break;
-  }
-
+  const headingCandidates = collectHeadingCandidates(orderedSegments);
   const rawJoined = orderedSegments.map((seg) => seg.text).join('\n');
   const normalized = normalizeExtractedTextWithStats(rawJoined);
   mergeOcrCleanupStats(pageStats, normalized.stats);
