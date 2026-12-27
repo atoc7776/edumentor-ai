@@ -3,6 +3,7 @@ export * from './subjects';
 export * from './service';
 export * from './ocrCleanup';
 export * from './pdfExtractor';
+export * from './markdownExtractor';
 export * from './chunker';
 export * from './topicGrouper';
 export * from './search';

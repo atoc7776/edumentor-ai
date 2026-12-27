@@ -379,24 +379,32 @@ export function buildTopicAwareChunksFromPages(
   let activeTopic = '';
 
   for (const page of pages) {
-    const outlineHit = outlineByPage.get(page.pageNumber);
-    const inlineHit =
-      tocEntries.length >= 2 && !outlineHit
+    const hasExplicitSection =
+      page.sectionChapter !== undefined || page.sectionTopic !== undefined;
+    const outlineHit = hasExplicitSection ? undefined : outlineByPage.get(page.pageNumber);
+    const inlineHit = hasExplicitSection
+      ? {}
+      : tocEntries.length >= 2 && !outlineHit
         ? {}
         : detectPageHeading(page);
 
-    const nextChapter = manualChapter || outlineHit?.chapter || inlineHit.chapter || '';
-    const nextTopic = outlineHit?.topic || inlineHit.topic || '';
+    if (hasExplicitSection) {
+      activeChapter = manualChapter || page.sectionChapter?.trim() || '';
+      activeTopic = page.sectionTopic?.trim() || '';
+    } else {
+      const nextChapter = manualChapter || outlineHit?.chapter || inlineHit.chapter || '';
+      const nextTopic = outlineHit?.topic || inlineHit.topic || '';
 
-    if (nextChapter && nextChapter !== activeChapter) {
-      activeChapter = nextChapter;
-      // Новая глава без явной подтемы сбрасывает старую тему
-      if (!nextTopic) {
-        activeTopic = '';
+      if (nextChapter && nextChapter !== activeChapter) {
+        activeChapter = nextChapter;
+        // Новая глава без явной подтемы сбрасывает старую тему
+        if (!nextTopic) {
+          activeTopic = '';
+        }
       }
-    }
-    if (nextTopic) {
-      activeTopic = nextTopic;
+      if (nextTopic) {
+        activeTopic = nextTopic;
+      }
     }
 
     const lastSection = sections[sections.length - 1];

@@ -49,6 +49,7 @@ import {
   type AddBatchResult,
   type PendingImportDraft,
 } from '../repository';
+import { TEXTBOOK_FILE_ACCEPT, isSupportedTextbookFile } from '../markdownExtractor';
 import { addCustomSubject, listSubjects, resolveSubjectTitle } from '../service';
 import { groupChunksByTopic } from '../topicGrouper';
 import type {
@@ -328,8 +329,12 @@ export function TextbookBaseManager({
 
   const handleStartNewBookUpload = (file: File | null) => {
     if (isDemoMode || !parentUser || !file) return;
-    if (!file.name.toLowerCase().endsWith('.pdf') && file.type !== 'application/pdf') {
-      setError(uiLang === 'ru' ? 'Выберите файл формата .pdf.' : 'Selectează un fișier .pdf.');
+    if (!isSupportedTextbookFile(file)) {
+      setError(
+        uiLang === 'ru'
+          ? 'Выберите файл формата .pdf, .md или .txt.'
+          : 'Selectează un fișier .pdf, .md sau .txt.',
+      );
       return;
     }
     setError(null);
@@ -878,7 +883,7 @@ export function TextbookBaseManager({
             <input
               ref={quickPdfInputRef}
               type="file"
-              accept="application/pdf,.pdf"
+              accept={TEXTBOOK_FILE_ACCEPT}
               className="sr-only"
               onChange={(event) => {
                 const picked = event.target.files?.[0] ?? null;
@@ -893,7 +898,9 @@ export function TextbookBaseManager({
               className="inline-flex min-h-[42px] w-full items-center justify-center gap-2 rounded-xl bg-[#1E4E68] px-4 text-xs font-medium text-white transition-colors hover:bg-[#173E53] disabled:cursor-not-allowed disabled:opacity-45 whitespace-nowrap shrink-0 lg:w-auto"
             >
               <FileUp className="h-4 w-4" aria-hidden="true" />
-              <span>{uiLang === 'ru' ? 'Новый учебник (PDF)' : 'Manual nou (PDF)'}</span>
+              <span>
+                {uiLang === 'ru' ? 'Новый учебник (PDF / MD / TXT)' : 'Manual nou (PDF / MD / TXT)'}
+              </span>
             </button>
           </div>
         </div>

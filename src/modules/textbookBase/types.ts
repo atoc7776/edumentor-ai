@@ -133,6 +133,10 @@ export interface ExtractedPdfPage {
   multiColumnDetected?: boolean;
   /** Локально найденные кандидаты в заголовки на странице (только для этапа импорта). */
   headingCandidates?: PdfHeadingCandidate[];
+  /** Явная глава/раздел (используется при импорте Markdown по заголовкам #, ##, ###). */
+  sectionChapter?: string;
+  /** Явная тема (используется при импорте Markdown по заголовкам #, ##, ###). */
+  sectionTopic?: string;
   /** Статистика локальной очистки OCR (дубли строк/фраз и мусорные вставки). */
   ocrCleanupStats?: OcrCleanupStats;
 }

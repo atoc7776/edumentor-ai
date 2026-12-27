@@ -25,6 +25,14 @@ import {
   buildTextbookChunksFromRawText,
   countWords,
 } from '../chunker';
+import {
+  TEXTBOOK_FILE_ACCEPT,
+  extractTextbookFromMarkdownOrText,
+  getTextbookFileKind,
+  isSupportedTextbookFile,
+  stripTextbookFileExtension,
+  type TextbookFileKind,
+} from '../markdownExtractor';
 import { countBrokenGlyphs, extractTextFromPdfFile, normalizeExtractedText } from '../pdfExtractor';
 import type { AddBatchResult } from '../repository';
 import { buildTopicAwareChunksFromPages, countUniqueTopicLabels } from '../topicGrouper';
@@ -89,6 +97,7 @@ interface QuickImportSummary {
   flaggedCount: number;
   removedDuplicatesCount: number;
   cleanedArtifactsCount: number;
+  fileKind: TextbookFileKind;
 }
 
 const SAVE_WAVE_SIZE = 25;
@@ -104,7 +113,7 @@ function createPreviewItems(drafts: ChunkDraft[]): PreviewDraftItem[] {
 }
 
 function cleanFilenameToTitle(filename: string): string {
-  const withoutExt = filename.replace(/\.pdf$/i, '');
+  const withoutExt = stripTextbookFileExtension(filename);
   const normalized = withoutExt
     .replace(/[_-]+/g, ' ')
     .replace(/\.+/g, ' ')
@@ -113,10 +122,6 @@ function cleanFilenameToTitle(filename: string): string {
   if (!normalized) return '';
   const capitalized = normalized.charAt(0).toUpperCase() + normalized.slice(1);
   return capitalized.slice(0, BLUEPRINT_LIMITS.textbookTitleMax);
-}
-
-function isPdfFile(file: File): boolean {
-  return file.name.toLowerCase().endsWith('.pdf') || file.type === 'application/pdf';
 }
 
 export function ChunkImportForm({
@@ -217,8 +222,13 @@ export function ChunkImportForm({
   // ---------------------------------------------------------------------------
   const runQuickPdfImport = useCallback(
     async (file: File) => {
-      if (!isPdfFile(file)) {
-        setError(uiLang === 'ru' ? 'Поддерживаются только файлы формата .pdf.' : 'Sunt acceptate doar fișiere .pdf.');
+      const fileKind = getTextbookFileKind(file);
+      if (!fileKind) {
+        setError(
+          uiLang === 'ru'
+            ? 'Поддерживаются файлы формата .pdf, .md и .txt.'
+            : 'Sunt acceptate fișierele .pdf, .md și .txt.',
+        );
         return;
       }
 
@@ -235,26 +245,35 @@ export function ChunkImportForm({
       const resolvedYear = textbook?.year ?? new Date().getFullYear();
 
       try {
-        // Шаг 1: Локальное чтение PDF
+        // Шаг 1: Локальное чтение PDF / MD / TXT
         setPipelineProgress({
           stage: 'reading',
           percent: 5,
           detail: uiLang === 'ru' ? `Открытие «${file.name}»…` : `Se deschide „${file.name}”…`,
         });
 
-        const result = await extractTextFromPdfFile(file, {
-          onProgress: (current, total) => {
+        const extractOptions = {
+          onProgress: (current: number, total: number) => {
             const pct = Math.min(100, Math.round((current / Math.max(1, total)) * 100));
             setPipelineProgress({
               stage: 'reading',
               percent: pct,
               detail:
-                uiLang === 'ru'
-                  ? `Стр. ${current} из ${total}`
-                  : `Pag. ${current} din ${total}`,
+                fileKind === 'pdf'
+                  ? uiLang === 'ru'
+                    ? `Стр. ${current} из ${total}`
+                    : `Pag. ${current} din ${total}`
+                  : uiLang === 'ru'
+                    ? `Раздел ${current} из ${total}`
+                    : `Secțiunea ${current} din ${total}`,
             });
           },
-        });
+        };
+
+        const result =
+          fileKind === 'pdf'
+            ? await extractTextFromPdfFile(file, extractOptions)
+            : await extractTextbookFromMarkdownOrText(file, extractOptions);
 
         if (result.status === 'no_text_layer') {
           setWarning(result.message);
@@ -400,6 +419,7 @@ export function ChunkImportForm({
           flaggedCount: flaggedTotal,
           removedDuplicatesCount,
           cleanedArtifactsCount,
+          fileKind,
         });
       } finally {
         setPipelineProgress(null);
@@ -500,12 +520,24 @@ export function ChunkImportForm({
         return;
       }
 
+      const fileKind = getTextbookFileKind(file);
+      if (!fileKind) {
+        setError('Поддерживаются файлы формата .pdf, .md и .txt.');
+        return;
+      }
+
       setParsing(true);
       try {
-        const result = await extractTextFromPdfFile(file, {
-          fromPage: parsedFrom,
-          toPage: parsedTo,
-        });
+        const result =
+          fileKind === 'pdf'
+            ? await extractTextFromPdfFile(file, {
+                fromPage: parsedFrom,
+                toPage: parsedTo,
+              })
+            : await extractTextbookFromMarkdownOrText(file, {
+                fromPage: parsedFrom,
+                toPage: parsedTo,
+              });
 
         if (result.status === 'no_text_layer') {
           setPreviewItems([]);
@@ -543,9 +575,10 @@ export function ChunkImportForm({
         setPreviewItems(items);
         setEditingPreviewId(null);
 
+        const unitLabel = fileKind === 'pdf' ? 'стр.' : 'разд.';
         const skippedNote =
           result.emptyPageNumbers.length > 0
-            ? ` Пропущено пустых стр.: ${result.emptyPageNumbers.length}.`
+            ? ` Пропущено пустых ${unitLabel}: ${result.emptyPageNumbers.length}.`
             : '';
         const multiColNote =
           multiColPages > 0 ? ` Многоколоночных стр.: ${multiColPages}.` : '';
@@ -556,7 +589,7 @@ export function ChunkImportForm({
             : ' Заголовки не распознаны — разделы сгруппированы по страницам (можно переименовать).';
 
         setInfo(
-          `Извлечено локально (0 запросов к Gemini): ${result.extractedPages.length} из ${result.totalPages} стр., ~${result.totalWords} слов.${topicNote}${multiColNote}${skippedNote}`,
+          `Извлечено локально (0 запросов к Gemini): ${result.extractedPages.length} из ${result.totalPages} ${unitLabel}, ~${result.totalWords} слов.${topicNote}${multiColNote}${skippedNote}`,
         );
       } finally {
         setParsing(false);
@@ -567,8 +600,8 @@ export function ChunkImportForm({
 
   const handleAdvancedFileChosen = (file: File | null) => {
     if (!file) return;
-    if (!isPdfFile(file)) {
-      setError('Поддерживаются только файлы формата .pdf.');
+    if (!isSupportedTextbookFile(file)) {
+      setError('Поддерживаются файлы формата .pdf, .md и .txt.');
       return;
     }
     setSelectedFile(file);
@@ -922,12 +955,14 @@ export function ChunkImportForm({
             {canSyncCloud ? 'Firestore (writeBatch)' : 'localStorage'}
           </p>
           <h3 className="font-editorial text-xl font-semibold text-[#141923]">
-            {uiLang === 'ru' ? 'Быстрая загрузка PDF-учебника' : 'Încărcare rapidă manual PDF'}
+            {uiLang === 'ru'
+              ? 'Быстрая загрузка учебника (PDF / MD / TXT)'
+              : 'Încărcare rapidă manual (PDF / MD / TXT)'}
           </h3>
           <p className="text-sm text-[#526071]">
             {uiLang === 'ru'
-              ? 'Загрузите один PDF-файл: учебник прочитается и очистится в браузере за секунды и сохранится целиком (название и год подставятся сами).'
-              : 'Încarcă un singur fișier PDF: manualul este citit și curățat local în câteva secunde și salvat complet (titlul și anul se completează automat).'}
+              ? 'Загрузите файл .pdf, .md или .txt: учебник прочитается, очистится и разобьётся на темы в браузере (Markdown — по заголовкам #, ##, ###).'
+              : 'Încarcă un fișier .pdf, .md sau .txt: manualul este citit, curățat și împărțit pe teme local (Markdown — după titluri #, ##, ###).'}
           </p>
         </div>
 
@@ -966,7 +1001,7 @@ export function ChunkImportForm({
             ref={quickFileInputRef}
             id="quick-pdf-upload"
             type="file"
-            accept="application/pdf,.pdf"
+            accept={TEXTBOOK_FILE_ACCEPT}
             className="sr-only"
             onChange={(event) => {
               const file = event.target.files?.[0] ?? null;
@@ -984,13 +1019,18 @@ export function ChunkImportForm({
               )}
             </span>
 
-            <div className="space-y-1">
+            <div className="space-y-1.5">
               <p className="text-sm font-semibold text-[#141923]">
                 {isRunningQuick
                   ? selectedFile?.name || (uiLang === 'ru' ? 'Обработка учебника…' : 'Se procesează manualul…')
                   : uiLang === 'ru'
-                    ? 'Перетащите PDF-учебник сюда или нажмите кнопку ниже'
-                    : 'Trage fișierul PDF aici sau apasă butonul de mai jos'}
+                    ? 'Перетащите файл .pdf, .md или .txt сюда или нажмите кнопку ниже'
+                    : 'Trage fișierul .pdf, .md sau .txt aici sau apasă butonul de mai jos'}
+              </p>
+              <p className="text-xs font-medium text-[#3F4D5E]">
+                {uiLang === 'ru'
+                  ? 'PDF может содержать ошибки распознавания; очищенный Markdown загружается стабильнее.'
+                  : 'PDF-ul poate conține erori de recunoaștere; Markdown curățat se încarcă mai stabil.'}
               </p>
               <p className="text-xs text-[#6E7C8E]">
                 {uiLang === 'ru'
@@ -1010,8 +1050,8 @@ export function ChunkImportForm({
                 {isRunningQuick
                   ? stageSteps[activeStageIdx]?.label ?? '…'
                   : uiLang === 'ru'
-                    ? 'Загрузить PDF-учебник'
-                    : 'Încarcă manual PDF'}
+                    ? 'Загрузить учебник (.pdf, .md, .txt)'
+                    : 'Încarcă manual (.pdf, .md, .txt)'}
               </span>
             </button>
           </div>
@@ -1082,7 +1122,9 @@ export function ChunkImportForm({
                   </p>
                   <p className="tabular-nums">
                     {uiLang === 'ru'
-                      ? `Прочитано ${quickSummary.pagesRead} из ${quickSummary.totalPages} стр. · ${
+                      ? `Прочитано ${quickSummary.pagesRead} из ${quickSummary.totalPages} ${
+                          quickSummary.fileKind === 'pdf' ? 'стр.' : 'разд.'
+                        } · ${
                           quickSummary.topicsDetected > 0
                             ? `Распознано тем: ${quickSummary.topicsDetected}`
                             : 'Разделы сгруппированы по страницам (можно переименовать)'
@@ -1093,7 +1135,9 @@ export function ChunkImportForm({
                               ? `в облаке: ${quickSummary.cloudCommittedCount}, в черновике: ${quickSummary.unsyncedDraftCount}`
                               : 'локально'
                         }).`
-                      : `Citite ${quickSummary.pagesRead} din ${quickSummary.totalPages} pag. · ${
+                      : `Citite ${quickSummary.pagesRead} din ${quickSummary.totalPages} ${
+                          quickSummary.fileKind === 'pdf' ? 'pag.' : 'secțiuni'
+                        } · ${
                           quickSummary.topicsDetected > 0
                             ? `Teme identificate: ${quickSummary.topicsDetected}`
                             : 'Secțiuni grupate pe pagini (pot fi redenumite)'
@@ -1106,8 +1150,8 @@ export function ChunkImportForm({
                         }).`}
                     {quickSummary.skippedPages > 0 &&
                       (uiLang === 'ru'
-                        ? ` Пустых стр. пропущено: ${quickSummary.skippedPages}.`
-                        : ` Pagini goale sărite: ${quickSummary.skippedPages}.`)}
+                        ? ` Пустых ${quickSummary.fileKind === 'pdf' ? 'стр.' : 'разд.'} пропущено: ${quickSummary.skippedPages}.`
+                        : ` ${quickSummary.fileKind === 'pdf' ? 'Pagini' : 'Secțiuni'} goale sărite: ${quickSummary.skippedPages}.`)}
                   </p>
                   {quickSummary.unsyncedDraftCount > 0 && canSyncCloud && (
                     <p className="font-medium text-[#8F4F0E]">
@@ -1246,7 +1290,7 @@ export function ChunkImportForm({
                 }`}
               >
                 <FileText className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>{uiLang === 'ru' ? 'PDF с настройками' : 'PDF cu opțiuni'}</span>
+                <span>{uiLang === 'ru' ? 'Файл (PDF / MD / TXT)' : 'Fișier (PDF / MD / TXT)'}</span>
               </button>
               <button
                 type="button"
@@ -1325,7 +1369,7 @@ export function ChunkImportForm({
                     ref={advFileInputRef}
                     id="imp-pdf"
                     type="file"
-                    accept="application/pdf,.pdf"
+                    accept={TEXTBOOK_FILE_ACCEPT}
                     onChange={(event) => {
                       const file = event.target.files?.[0] ?? null;
                       event.target.value = '';
@@ -1334,11 +1378,20 @@ export function ChunkImportForm({
                     className="sr-only"
                   />
                   <div className="flex flex-col items-center gap-2.5 sm:flex-row sm:justify-between">
-                    <span className="text-xs text-[#526071] truncate">
-                      {selectedFile
-                        ? `${selectedFile.name} (${Math.max(1, Math.round(selectedFile.size / 1024))} КБ)`
-                        : 'Перетащите PDF или выберите файл для ручной нарезки'}
-                    </span>
+                    <div className="text-left space-y-0.5 min-w-0">
+                      <p className="text-xs text-[#526071] truncate">
+                        {selectedFile
+                          ? `${selectedFile.name} (${Math.max(1, Math.round(selectedFile.size / 1024))} КБ)`
+                          : uiLang === 'ru'
+                            ? 'Перетащите .pdf, .md или .txt для ручной нарезки'
+                            : 'Trage un fișier .pdf, .md sau .txt pentru previzualizare'}
+                      </p>
+                      <p className="text-[11px] text-[#6E7C8E]">
+                        {uiLang === 'ru'
+                          ? 'PDF может содержать ошибки распознавания; очищенный Markdown загружается стабильнее.'
+                          : 'PDF-ul poate conține erori de recunoaștere; Markdown curățat se încarcă mai stabil.'}
+                      </p>
+                    </div>
                     <button
                       type="button"
                       disabled={parsing}
@@ -1346,7 +1399,19 @@ export function ChunkImportForm({
                       className="inline-flex min-h-[40px] items-center justify-center gap-2 rounded-xl border border-[#1E4E68] bg-white px-4 text-xs font-medium text-[#1E4E68] hover:bg-[#E9F0F4] disabled:opacity-50 whitespace-nowrap shrink-0"
                     >
                       <FileText className="h-3.5 w-3.5" aria-hidden="true" />
-                      <span>{parsing ? 'Чтение PDF…' : selectedFile ? 'Другой PDF' : 'Выбрать PDF'}</span>
+                      <span>
+                        {parsing
+                          ? uiLang === 'ru'
+                            ? 'Чтение файла…'
+                            : 'Citire…'
+                          : selectedFile
+                            ? uiLang === 'ru'
+                              ? 'Другой файл'
+                              : 'Alt fișier'
+                            : uiLang === 'ru'
+                              ? 'Выбрать файл'
+                              : 'Alege fișier'}
+                      </span>
                     </button>
                   </div>
                 </div>
