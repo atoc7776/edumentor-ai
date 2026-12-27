@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { ErrorBoundary } from '@/src/components/ErrorBoundary';
 import { ForgotParentPinModal } from '@/src/components/ForgotParentPinModal';
 import { PinModal } from '@/src/components/PinModal';
@@ -64,6 +64,16 @@ import {
   writeStorage,
 } from '@/src/shared/storage';
 import {
+  clearNavSessionState,
+  clearParentUnlock,
+  isParentUnlockValid,
+  readNavSessionState,
+  saveParentUnlock,
+  touchParentUnlock,
+  writeNavSessionState,
+  type PersistedNavState,
+} from '@/src/shared/navigationState';
+import {
   BASE_SUBJECT_IDS,
   type AppRole,
   type ParentSectionId,
@@ -85,18 +95,34 @@ function loadInitialUiLang(): UiLanguage {
 }
 
 export default function App() {
+  const initialNavRef = useRef<Partial<PersistedNavState> | null>(null);
+  if (initialNavRef.current === null) {
+    initialNavRef.current = readNavSessionState();
+  }
+  const initialNav = initialNavRef.current;
+
   const [profiles, setProfiles] = useState<StudentProfile[]>([]);
   const [activeProfileId, setActiveProfileIdState] = useState<string | null>(() =>
-    getActiveProfileId(),
+    initialNav.activeProfileId ?? getActiveProfileId(),
   );
   const [parentSelectedProfileId, setParentSelectedProfileId] = useState<string | null>(() =>
-    getActiveProfileId(),
+    initialNav.parentSelectedProfileId ?? initialNav.activeProfileId ?? getActiveProfileId(),
   );
-  const [role, setRole] = useState<ExtendedRole>('entry');
-  const [isDemoMode, setIsDemoMode] = useState(false);
-  const [studentTab, setStudentTab] = useState<StudentTabId>('home');
-  const [selectedSubjectId, setSelectedSubjectId] = useState<SubjectId>('istorie');
-  const [parentSection, setParentSection] = useState<ParentSectionId>('overview');
+  const [role, setRole] = useState<ExtendedRole>(() =>
+    initialNav.isDemoMode
+      ? initialNav.role === 'parent'
+        ? 'parent'
+        : 'student'
+      : 'entry',
+  );
+  const [isDemoMode, setIsDemoMode] = useState(() => initialNav.isDemoMode === true);
+  const [studentTab, setStudentTab] = useState<StudentTabId>(() => initialNav.studentTab ?? 'home');
+  const [selectedSubjectId, setSelectedSubjectId] = useState<SubjectId>(
+    () => initialNav.selectedSubjectId ?? 'istorie',
+  );
+  const [parentSection, setParentSection] = useState<ParentSectionId>(
+    () => initialNav.parentSection ?? 'overview',
+  );
   const [uiLang, setUiLangState] = useState<UiLanguage>(() => loadInitialUiLang());
   const [testMode, setTestModeState] = useState<boolean>(() => getTestMode());
   const [pinPrompt, setPinPrompt] = useState<PinPromptState>(null);
@@ -112,6 +138,11 @@ export default function App() {
   const [pendingTutorAutoAsk, setPendingTutorAutoAsk] = useState<boolean>(false);
   const [dataSyncVersion, setDataSyncVersion] = useState(0);
   const [subjectsVersion, setSubjectsVersion] = useState(0);
+  const [navRestored, setNavRestored] = useState(() => initialNav.isDemoMode === true);
+  const restoreAttemptedRef = useRef(initialNav.isDemoMode === true);
+  const pendingStudentRestoreRef = useRef(false);
+  const pendingParentSectionRef = useRef<ParentSectionId | null>(null);
+  const lastTouchMsRef = useRef(0);
 
   const visibleProfiles = isDemoMode ? [DEMO_PROFILE] : parentUser ? profiles : [];
   const activeProfile = isDemoMode
@@ -236,6 +267,147 @@ export default function App() {
     }
   }, [authReady, parentUser, syncFromCloud]);
 
+  // Restore saved mode, tab, and profile once authReady resolves (preserving PIN & owner isolation)
+  useEffect(() => {
+    if (!authReady || restoreAttemptedRef.current) return;
+    restoreAttemptedRef.current = true;
+    const saved = initialNavRef.current ?? {};
+
+    if (!parentUser) {
+      setNavRestored(true);
+      return;
+    }
+
+    const owned = listProfilesForOwner(parentUser.uid);
+    if (saved.role === 'parent') {
+      const targetSection = saved.parentSection ?? 'overview';
+      if (!hasParentPin() || isParentUnlockValid(parentUser.uid)) {
+        saveParentUnlock(parentUser.uid);
+        setParentSection(targetSection);
+        setRole('parent');
+      } else {
+        pendingParentSectionRef.current = targetSection;
+        setParentSection(targetSection);
+        setRole('entry');
+        setPinError(null);
+        setPinPrompt({ kind: 'parent' });
+      }
+      setNavRestored(true);
+      return;
+    }
+
+    if (saved.role === 'student') {
+      if (owned.length > 0) {
+        const match =
+          saved.activeProfileId && owned.some((item) => item.id === saved.activeProfileId)
+            ? saved.activeProfileId
+            : owned[0].id;
+        setActiveProfileId(match);
+        setActiveProfileIdState(match);
+        setStudentTab(saved.studentTab ?? 'home');
+        setRole('student');
+      } else {
+        pendingStudentRestoreRef.current = true;
+      }
+      setNavRestored(true);
+      return;
+    }
+
+    setNavRestored(true);
+  }, [authReady, parentUser]);
+
+  // Finish restoring student mode if profiles loaded asynchronously from cloud
+  useEffect(() => {
+    if (!pendingStudentRestoreRef.current || !parentUser) return;
+    if (profiles.length === 0) return;
+    pendingStudentRestoreRef.current = false;
+    const saved = initialNavRef.current ?? {};
+    const match =
+      saved.activeProfileId && profiles.some((item) => item.id === saved.activeProfileId)
+        ? saved.activeProfileId
+        : profiles[0].id;
+    setActiveProfileId(match);
+    setActiveProfileIdState(match);
+    setStudentTab(saved.studentTab ?? 'home');
+    setRole('student');
+  }, [parentUser, profiles]);
+
+  // Persist navigation state to sessionStorage and URL hash after initial restore
+  useEffect(() => {
+    if (!navRestored) return;
+    writeNavSessionState({
+      role: role === 'parent_auth' ? 'entry' : role,
+      studentTab,
+      parentSection,
+      selectedSubjectId,
+      activeProfileId,
+      parentSelectedProfileId,
+      isDemoMode,
+    });
+  }, [
+    activeProfileId,
+    isDemoMode,
+    navRestored,
+    parentSection,
+    parentSelectedProfileId,
+    role,
+    selectedSubjectId,
+    studentTab,
+  ]);
+
+  // Auto-lock parent cabinet after 30 minutes of inactivity (including tab resume on mobile)
+  useEffect(() => {
+    if (role !== 'parent' || isDemoMode || !parentUser) return;
+    const uid = parentUser.uid;
+    lastTouchMsRef.current = Date.now();
+    touchParentUnlock(uid);
+
+    const handleActivity = () => {
+      const now = Date.now();
+      if (now - lastTouchMsRef.current < 15_000) return;
+      lastTouchMsRef.current = now;
+      touchParentUnlock(uid, now);
+    };
+
+    const enforceTimeout = () => {
+      if (isParentUnlockValid(uid)) return;
+      clearParentUnlock();
+      setForgotParentPinOpen(false);
+      pendingParentSectionRef.current = parentSection;
+      setRole('entry');
+      if (hasParentPin()) {
+        setPinError(
+          uiLang === 'ru'
+            ? 'Сессия кабинета родителя заблокирована из-за неактивности (30 мин). Введите PIN-код.'
+            : 'Sesiunea cabinetului părintelui a fost blocată după 30 min de inactivitate. Introdu codul PIN.',
+        );
+        setPinPrompt({ kind: 'parent' });
+      }
+    };
+
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        enforceTimeout();
+      }
+    };
+
+    const timer = window.setInterval(enforceTimeout, 30_000);
+    window.addEventListener('pointerdown', handleActivity, { passive: true });
+    window.addEventListener('keydown', handleActivity);
+    window.addEventListener('touchstart', handleActivity, { passive: true });
+    window.addEventListener('scroll', handleActivity, { passive: true });
+    document.addEventListener('visibilitychange', handleVisibility);
+
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener('pointerdown', handleActivity);
+      window.removeEventListener('keydown', handleActivity);
+      window.removeEventListener('touchstart', handleActivity);
+      window.removeEventListener('scroll', handleActivity);
+      document.removeEventListener('visibilitychange', handleVisibility);
+    };
+  }, [isDemoMode, parentSection, parentUser, role, uiLang]);
+
   const handleToggleTestMode = (nextValue?: boolean) => {
     if (isDemoMode) return;
     const resolved = typeof nextValue === 'boolean' ? nextValue : !testMode;
@@ -261,6 +433,7 @@ export default function App() {
     setIsDemoMode(false);
     setPendingQuizChunks(null);
     setPendingQuizTopic('');
+    clearNavSessionState();
     setRole('entry');
   };
 
@@ -310,12 +483,15 @@ export default function App() {
       return;
     }
     void parentPinVersion;
-    if (hasParentPin()) {
+    if (hasParentPin() && !isParentUnlockValid(parentUser.uid)) {
       setPinError(null);
       setPinPrompt({ kind: 'parent' });
       return;
     }
-    setParentSection('overview');
+    saveParentUnlock(parentUser.uid);
+    const nextSection = pendingParentSectionRef.current ?? parentSection ?? 'overview';
+    pendingParentSectionRef.current = null;
+    setParentSection(nextSection);
     setRole('parent');
   };
 
@@ -346,7 +522,18 @@ export default function App() {
     }
   };
 
+  const handleLockParent = () => {
+    clearParentUnlock();
+    setForgotParentPinOpen(false);
+    setPinPrompt(null);
+    setPinError(null);
+    pendingParentSectionRef.current = null;
+    setRole('entry');
+  };
+
   const handleParentSignOut = async () => {
+    clearParentUnlock();
+    clearNavSessionState();
     await signOutParent();
     setParentUser(null);
     setProfiles([]);
@@ -384,7 +571,12 @@ export default function App() {
     }
     setPinPrompt(null);
     setPinError(null);
-    setParentSection('overview');
+    if (parentUser) {
+      saveParentUnlock(parentUser.uid);
+    }
+    const targetSection = pendingParentSectionRef.current ?? 'overview';
+    pendingParentSectionRef.current = null;
+    setParentSection(targetSection);
     setRole('parent');
   };
 
@@ -446,6 +638,8 @@ export default function App() {
 
   const handleResetAllData = () => {
     if (isDemoMode) return;
+    clearParentUnlock();
+    clearNavSessionState();
     clearAllEduMentorStorage();
     void signOutParent();
     setParentUser(null);
@@ -476,6 +670,7 @@ export default function App() {
             const owned = listProfilesForOwner(user.uid);
             setProfiles(owned);
             setParentSelectedProfileId(owned[0]?.id ?? null);
+            saveParentUnlock(user.uid);
             setParentSection('overview');
             setRole('parent');
           }}
@@ -495,6 +690,7 @@ export default function App() {
           onToggleTestMode={() => handleToggleTestMode()}
           onSelectSection={setParentSection}
           onExitParent={handleSwitchToStudent}
+          onLockParent={handleLockParent}
           isDemoMode={isDemoMode}
           onSignInFromDemo={handleSignInFromDemo}
           onExitDemo={handleExitDemo}
@@ -742,6 +938,9 @@ export default function App() {
         onResetComplete={({ mode, cloudSynced }) => {
           setForgotParentPinOpen(false);
           setParentPinVersion((v) => v + 1);
+          if (parentUser) {
+            saveParentUnlock(parentUser.uid);
+          }
           setParentSection('overview');
           setRole('parent');
           const msg =

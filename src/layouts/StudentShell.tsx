@@ -61,7 +61,7 @@ export function StudentShell({
   const mobileNav = NAV_ICONS;
 
   return (
-    <div className="min-h-screen bg-[#F6F7F9] lg:flex" lang={uiLang}>
+    <div className="min-h-screen overscroll-y-none bg-[#F6F7F9] lg:flex" lang={uiLang}>
       {/* Desktop sidebar */}
       <aside className="hidden lg:flex lg:w-64 lg:shrink-0 lg:flex-col lg:border-r lg:border-[#E2E6EC] lg:bg-white">
         <div className="flex h-16 items-center border-b border-[#E2E6EC] px-6">
@@ -183,16 +183,17 @@ export function StudentShell({
         </header>
 
         {/* Mobile compact top bar */}
-        <header className="sticky top-0 z-30 flex flex-wrap items-center justify-between gap-2 border-b border-[#E2E6EC] bg-white/95 px-3 py-2 backdrop-blur-md lg:hidden">
-          <div className="flex min-w-0 items-center gap-2">
+        <header className="sticky top-0 z-30 flex w-full min-w-0 items-center gap-2 border-b border-[#E2E6EC] bg-white/95 px-2.5 py-2 backdrop-blur-md sm:px-3 lg:hidden">
+          <div className="min-w-0 flex-1 overflow-hidden">
             <LogoLongPress
               onLongPress={onToggleTestMode}
               onClick={() => onSelectTab('home')}
               testMode={testMode}
-              className="text-base"
+              responsiveShort
+              className="w-full text-[15px] sm:text-base"
             />
           </div>
-          <div className="flex items-center gap-1.5 shrink-0">
+          <div className="flex shrink-0 items-center gap-1 whitespace-nowrap sm:gap-1.5">
             <PWAInstallButton lang={uiLang} compact />
             <ModeToggle
               mode="student"
@@ -206,7 +207,7 @@ export function StudentShell({
               type="button"
               onClick={onSwitchProfile}
               aria-label={c.switchProfile}
-              className="flex h-8 w-8 items-center justify-center rounded-lg text-[#526071] transition-colors hover:bg-[#F6F7F9]"
+              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-[#526071] transition-colors hover:bg-[#F6F7F9]"
             >
               <Users className="h-4 w-4" aria-hidden="true" />
             </button>

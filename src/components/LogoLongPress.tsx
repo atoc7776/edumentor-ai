@@ -5,6 +5,7 @@ interface LogoLongPressProps {
   onClick?: () => void;
   testMode: boolean;
   className?: string;
+  responsiveShort?: boolean;
 }
 
 const HOLD_DURATION_MS = 800;
@@ -14,6 +15,7 @@ export function LogoLongPress({
   onClick,
   testMode,
   className = '',
+  responsiveShort = false,
 }: LogoLongPressProps) {
   const timerRef = useRef<number | null>(null);
   const triggeredRef = useRef(false);
@@ -57,11 +59,19 @@ export function LogoLongPress({
       onPointerCancel={clearTimer}
       onContextMenu={(event) => event.preventDefault()}
       aria-label="EduMentor AI"
-      className={`select-none touch-none font-editorial text-lg font-semibold tracking-tight text-[#141923] whitespace-nowrap shrink-0 min-h-[44px] flex items-center transition-opacity ${
+      className={`flex min-h-[40px] min-w-0 max-w-full items-center overflow-hidden select-none touch-none text-left font-editorial text-lg font-semibold tracking-tight text-[#141923] transition-opacity sm:min-h-[44px] ${
         holding ? 'opacity-65' : 'opacity-100'
       } ${testMode ? 'underline decoration-[#8F4F0E] decoration-2 underline-offset-4' : ''} ${className}`}
     >
-      EduMentor AI
+      <span className="block truncate whitespace-nowrap text-ellipsis">
+        {responsiveShort ? (
+          <>
+            EduMentor<span className="hidden sm:inline"> AI</span>
+          </>
+        ) : (
+          'EduMentor AI'
+        )}
+      </span>
     </button>
   );
 }

@@ -5,6 +5,7 @@ import {
   Compass,
   History,
   Lightbulb,
+  RefreshCw,
   Upload,
 } from 'lucide-react';
 import { EmptyState } from '@/src/components/EmptyState';
@@ -229,6 +230,32 @@ export function ParentCabinet({
   const effectiveProfileId = effectiveProfile?.id ?? null;
   const effectiveGrade = effectiveProfile?.grade ?? 6;
   const ownerUid = isDemoMode ? null : parentUser?.uid ?? null;
+  const [refreshingData, setRefreshingData] = useState(false);
+  const [refreshNotice, setRefreshNotice] = useState<string | null>(null);
+
+  const canRefreshCloud = Boolean(
+    !isDemoMode && parentUser && isFirebaseConfigured && parentUser.emailVerified,
+  );
+
+  const handleRefreshData = async () => {
+    if (!canRefreshCloud || refreshingData) return;
+    setRefreshingData(true);
+    setRefreshNotice(null);
+    try {
+      await onSyncFromCloud();
+      setRefreshNotice(uiLang === 'ru' ? 'Данные обновлены.' : 'Datele au fost actualizate.');
+      window.setTimeout(() => setRefreshNotice(null), 3500);
+    } catch {
+      setRefreshNotice(
+        uiLang === 'ru'
+          ? 'Не удалось обновить данные. Проверьте соединение.'
+          : 'Nu s-au putut actualiza datele. Verifică conexiunea.',
+      );
+    } finally {
+      setRefreshingData(false);
+    }
+  };
+
   const snapshot = isDemoMode
     ? buildDemoParentSnapshot()
     : buildParentDashboardSnapshot(effectiveProfileId, ownerUid);
@@ -302,28 +329,61 @@ export function ParentCabinet({
           <p className="max-w-2xl text-sm leading-relaxed text-[#526071]">{navMeta.subtitle}</p>
         </div>
 
-        {section !== 'settings' && profiles.length > 0 && (
-          <div className="flex flex-wrap items-center gap-1 rounded-xl border border-[#E2E6EC] bg-[#F0F2F5] p-1">
-            {profiles.map((profile) => {
-              const active = profile.id === effectiveProfileId;
-              return (
-                <button
-                  key={profile.id}
-                  type="button"
-                  onClick={() => onSelectProfileId(profile.id)}
-                  className={`min-h-[36px] rounded-lg px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
-                    active
-                      ? 'bg-white text-[#141923] shadow-sm'
-                      : 'text-[#526071] hover:text-[#141923]'
-                  }`}
-                >
-                  {profile.displayName} ({formatGradeShort(profile.grade, uiLang)})
-                </button>
-              );
-            })}
+        {section !== 'settings' && (profiles.length > 0 || canRefreshCloud) && (
+          <div className="flex flex-wrap items-center gap-2">
+            {profiles.length > 0 && (
+              <div className="flex flex-wrap items-center gap-1 rounded-xl border border-[#E2E6EC] bg-[#F0F2F5] p-1">
+                {profiles.map((profile) => {
+                  const active = profile.id === effectiveProfileId;
+                  return (
+                    <button
+                      key={profile.id}
+                      type="button"
+                      onClick={() => onSelectProfileId(profile.id)}
+                      className={`min-h-[36px] rounded-lg px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+                        active
+                          ? 'bg-white text-[#141923] shadow-sm'
+                          : 'text-[#526071] hover:text-[#141923]'
+                      }`}
+                    >
+                      {profile.displayName} ({formatGradeShort(profile.grade, uiLang)})
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+
+            {canRefreshCloud && (
+              <button
+                type="button"
+                disabled={refreshingData}
+                onClick={() => void handleRefreshData()}
+                className="inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-xl border border-[#E2E6EC] bg-white px-3.5 text-xs font-medium text-[#141923] transition-colors hover:border-[#CBD2DC] hover:bg-[#F0F2F5] disabled:cursor-not-allowed disabled:opacity-60 whitespace-nowrap shrink-0"
+              >
+                <RefreshCw
+                  className={`h-3.5 w-3.5 text-[#1E4E68] ${refreshingData ? 'animate-spin' : ''}`}
+                  aria-hidden="true"
+                />
+                <span>
+                  {refreshingData
+                    ? uiLang === 'ru'
+                      ? 'Обновление...'
+                      : 'Se actualizează...'
+                    : uiLang === 'ru'
+                      ? 'Обновить данные'
+                      : 'Actualizează datele'}
+                </span>
+              </button>
+            )}
           </div>
         )}
       </div>
+
+      {refreshNotice && section !== 'settings' && (
+        <p role="status" className="rounded-xl bg-[#E9F0F4] px-4 py-2.5 text-xs font-medium text-[#173E53]">
+          {refreshNotice}
+        </p>
+      )}
 
       {section === 'yearly_progress' && (
         <MultiYearProgressView

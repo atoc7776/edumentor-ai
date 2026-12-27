@@ -6,6 +6,7 @@ import {
   Compass,
   History,
   Lightbulb,
+  Lock,
   Menu,
   Settings,
   TrendingUp,
@@ -26,6 +27,7 @@ interface ParentShellProps {
   onToggleTestMode: () => void;
   onSelectSection: (section: ParentSectionId) => void;
   onExitParent: () => void;
+  onLockParent?: () => void;
   isDemoMode?: boolean;
   onSignInFromDemo?: () => void;
   onExitDemo?: () => void;
@@ -50,6 +52,7 @@ export function ParentShell({
   onToggleTestMode,
   onSelectSection,
   onExitParent,
+  onLockParent,
   isDemoMode = false,
   onSignInFromDemo,
   onExitDemo,
@@ -74,8 +77,10 @@ export function ParentShell({
     setMenuOpen(false);
   };
 
+  const lockLabel = uiLang === 'ru' ? 'Выйти / Заблокировать' : 'Ieși / Blochează';
+
   return (
-    <div className="min-h-screen bg-[#F6F7F9] lg:flex" lang={uiLang}>
+    <div className="min-h-screen overscroll-y-none bg-[#F6F7F9] lg:flex" lang={uiLang}>
       {/* Desktop sidebar */}
       <aside className="hidden lg:flex lg:w-72 lg:shrink-0 lg:flex-col lg:border-r lg:border-[#E2E6EC] lg:bg-white">
         <div className="flex h-16 items-center border-b border-[#E2E6EC] px-6">
@@ -106,6 +111,19 @@ export function ParentShell({
             );
           })}
         </nav>
+
+        {!isDemoMode && onLockParent && (
+          <div className="border-t border-[#E2E6EC] p-4">
+            <button
+              type="button"
+              onClick={onLockParent}
+              className="flex min-h-[42px] w-full items-center gap-2.5 rounded-xl border border-[#E2E6EC] bg-[#FAFBFC] px-3.5 text-xs font-medium text-[#526071] transition-colors hover:border-[#CBD2DC] hover:bg-[#F0F2F5] hover:text-[#141923]"
+            >
+              <Lock className="h-4 w-4 shrink-0" aria-hidden="true" />
+              <span className="truncate">{lockLabel}</span>
+            </button>
+          </div>
+        )}
       </aside>
 
       <div className="flex min-w-0 flex-1 flex-col">
@@ -164,26 +182,42 @@ export function ParentShell({
               onSelectParent={() => {}}
             />
             <LanguageToggle lang={uiLang} onChange={onChangeUiLang} compact />
+            {!isDemoMode && onLockParent && (
+              <button
+                type="button"
+                onClick={onLockParent}
+                title={lockLabel}
+                aria-label={lockLabel}
+                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-[#E2E6EC] bg-[#F6F7F9] text-[#526071] transition-colors hover:border-[#CBD2DC] hover:bg-[#E9F0F4] hover:text-[#1E4E68]"
+              >
+                <Lock className="h-4 w-4" aria-hidden="true" />
+              </button>
+            )}
           </div>
         </header>
 
         {/* Mobile compact top bar with burger menu */}
         <header className="sticky top-0 z-30 border-b border-[#E2E6EC] bg-white/95 backdrop-blur-md lg:hidden">
-          <div className="flex items-center justify-between gap-2 px-3 py-2">
-            <div className="flex min-w-0 items-center gap-2">
-              <button
-                type="button"
-                onClick={() => setMenuOpen(true)}
-                aria-label={uiLang === 'ru' ? 'Открыть меню разделов' : 'Deschide meniul secțiunilor'}
-                aria-expanded={menuOpen}
-                aria-controls="parent-mobile-menu"
-                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-[#E2E6EC] bg-[#F6F7F9] text-[#141923] transition-colors hover:bg-[#E9F0F4] hover:text-[#1E4E68]"
-              >
-                <Menu className="h-4.5 w-4.5" aria-hidden="true" />
-              </button>
-              <LogoLongPress onLongPress={onToggleTestMode} testMode={testMode} className="text-base" />
+          <div className="flex w-full min-w-0 items-center gap-2 px-2.5 py-2 sm:px-3">
+            <button
+              type="button"
+              onClick={() => setMenuOpen(true)}
+              aria-label={uiLang === 'ru' ? 'Открыть меню разделов' : 'Deschide meniul secțiunilor'}
+              aria-expanded={menuOpen}
+              aria-controls="parent-mobile-menu"
+              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-[#E2E6EC] bg-[#F6F7F9] text-[#141923] transition-colors hover:bg-[#E9F0F4] hover:text-[#1E4E68]"
+            >
+              <Menu className="h-4.5 w-4.5" aria-hidden="true" />
+            </button>
+            <div className="min-w-0 flex-1 overflow-hidden">
+              <LogoLongPress
+                onLongPress={onToggleTestMode}
+                testMode={testMode}
+                responsiveShort
+                className="w-full text-[15px] sm:text-base"
+              />
             </div>
-            <div className="flex items-center gap-1.5 shrink-0">
+            <div className="flex shrink-0 items-center gap-1 whitespace-nowrap sm:gap-1.5">
               <PWAInstallButton lang={uiLang} compact />
               <ModeToggle
                 mode="parent"
@@ -253,6 +287,21 @@ export function ParentShell({
                   );
                 })}
               </nav>
+              {!isDemoMode && onLockParent && (
+                <div className="border-t border-[#E2E6EC] p-3">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMenuOpen(false);
+                      onLockParent();
+                    }}
+                    className="flex min-h-[44px] w-full items-center gap-2.5 rounded-xl border border-[#E2E6EC] bg-[#FAFBFC] px-3.5 text-sm font-medium text-[#526071] transition-colors hover:bg-[#F0F2F5] hover:text-[#141923]"
+                  >
+                    <Lock className="h-4 w-4 shrink-0" aria-hidden="true" />
+                    <span className="truncate">{lockLabel}</span>
+                  </button>
+                </div>
+              )}
             </div>
           </div>,
           document.body,

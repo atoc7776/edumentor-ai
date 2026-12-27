@@ -25,7 +25,9 @@ export function LanguageToggle({ lang, onChange, compact = false }: LanguageTogg
             onClick={() => onChange(code)}
             aria-pressed={active}
             className={`rounded-md font-semibold uppercase tracking-wide transition-colors whitespace-nowrap shrink-0 ${
-              compact ? 'min-h-[30px] px-2 text-[11px]' : 'min-h-[34px] px-2.5 text-xs'
+              compact
+                ? 'min-h-[28px] px-1.5 text-[10px] sm:min-h-[30px] sm:px-2 sm:text-[11px]'
+                : 'min-h-[34px] px-2.5 text-xs'
             } ${
               active
                 ? 'bg-white text-[#141923] shadow-sm'

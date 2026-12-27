@@ -21,14 +21,14 @@ export function ModeToggle({
 }: ModeToggleProps) {
   const c = UI_TEXT[lang].common;
   const btnBase = compact
-    ? 'inline-flex min-h-[30px] items-center gap-1 rounded-md px-2 text-[11px] font-semibold transition-colors whitespace-nowrap shrink-0'
+    ? 'inline-flex min-h-[28px] sm:min-h-[30px] items-center gap-1 rounded-md px-1.5 sm:px-2 text-[10px] sm:text-[11px] font-semibold transition-colors whitespace-nowrap shrink-0'
     : 'inline-flex min-h-[34px] items-center gap-1.5 rounded-md px-3 text-xs font-semibold transition-colors whitespace-nowrap shrink-0';
 
   return (
     <div
       role="group"
       aria-label={c.modeSwitchAria}
-      className="inline-flex items-center rounded-lg border border-[#E2E6EC] bg-[#F0F2F5] p-0.5 shrink-0"
+      className="inline-flex items-center rounded-lg border border-[#E2E6EC] bg-[#F0F2F5] p-0.5 whitespace-nowrap shrink-0"
     >
       <button
         type="button"
@@ -40,7 +40,10 @@ export function ModeToggle({
             : 'text-[#526071] hover:text-[#141923]'
         }`}
       >
-        <GraduationCap className={compact ? 'h-3.5 w-3.5 shrink-0' : 'h-3.5 w-3.5 shrink-0'} aria-hidden="true" />
+        <GraduationCap
+          className={compact ? 'hidden h-3 w-3 shrink-0 sm:block sm:h-3.5 sm:w-3.5' : 'h-3.5 w-3.5 shrink-0'}
+          aria-hidden="true"
+        />
         <span>{c.studentMode}</span>
       </button>
       <button
@@ -53,7 +56,10 @@ export function ModeToggle({
             : 'text-[#526071] hover:text-[#141923]'
         }`}
       >
-        <Shield className={compact ? 'h-3.5 w-3.5 shrink-0' : 'h-3.5 w-3.5 shrink-0'} aria-hidden="true" />
+        <Shield
+          className={compact ? 'hidden h-3 w-3 shrink-0 sm:block sm:h-3.5 sm:w-3.5' : 'h-3.5 w-3.5 shrink-0'}
+          aria-hidden="true"
+        />
         <span>{c.parentMode}</span>
       </button>
     </div>
