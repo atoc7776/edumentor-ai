@@ -162,7 +162,7 @@ export function StudentShell({
         </header>
 
         {/* Mobile compact top bar */}
-        <header className="sticky top-0 z-30 flex w-full min-w-0 items-center gap-2 border-b border-[#E2E6EC] bg-white/95 px-2.5 py-2 backdrop-blur-md sm:px-3 lg:hidden">
+        <header className="sticky top-0 z-30 flex h-12 w-full min-w-0 items-center gap-2 border-b border-[#E2E6EC] bg-white/95 px-2.5 backdrop-blur-md sm:px-3 lg:hidden">
           <div className="min-w-0 flex-1 overflow-hidden">
             <BrandLogo
               onClick={() => onSelectTab('home')}
@@ -191,7 +191,13 @@ export function StudentShell({
           </div>
         </header>
 
-        <main className="mx-auto w-full max-w-5xl flex-1 px-4 pb-24 pt-6 sm:px-6 lg:px-10 lg:pb-12 lg:pt-10">
+        <main
+          className={
+            activeTab === 'tutor'
+              ? 'mx-auto flex w-full max-w-5xl flex-1 flex-col px-2.5 pb-[calc(60px+env(safe-area-inset-bottom,0px))] pt-2 sm:px-6 sm:pt-4 lg:px-10 lg:pb-6 lg:pt-6'
+              : 'mx-auto w-full max-w-5xl flex-1 px-4 pb-24 pt-6 sm:px-6 lg:px-10 lg:pb-12 lg:pt-10'
+          }
+        >
           {children}
         </main>
 
