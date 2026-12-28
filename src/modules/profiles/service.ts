@@ -20,6 +20,11 @@ import {
   sanitizeDisplayName,
 } from '@/src/shared/validation';
 import {
+  normalizeStudentGender,
+  resolveStudentGender,
+  type StudentGender,
+} from '@/src/shared/studentGender';
+import {
   MAX_STUDENT_PROFILES,
   type CreateProfileInput,
   type StudentProfile,
@@ -57,6 +62,7 @@ export function listStudentProfiles(): StudentProfile[] {
     ...profile,
     grade: clampGradeLevel(profile.grade, 6),
     language: profile.language === 'ru' ? 'ru' : 'ro',
+    gender: resolveStudentGender(profile.gender, profile.displayName),
     activeSubjectIds: normalizeActiveSubjectIds(profile.activeSubjectIds),
   }));
 }
@@ -99,6 +105,7 @@ export function createStudentProfile(
     displayName: trimmed,
     grade: clampGradeLevel(input.grade, 6),
     language: input.language === 'ru' ? 'ru' : 'ro',
+    gender: normalizeStudentGender(input.gender),
     activeSubjectIds: normalizeActiveSubjectIds(input.activeSubjectIds),
     pinHash: input.pinHash ?? null,
     createdAt: new Date().toISOString(),
@@ -133,6 +140,17 @@ export function updateStudentProfileLanguage(
   const safeLang: UiLanguage = language === 'ru' ? 'ru' : 'ro';
   const next = listStudentProfiles().map((profile) =>
     profile.id === profileId ? { ...profile, language: safeLang } : profile,
+  );
+  return saveStudentProfiles(next);
+}
+
+export function updateStudentProfileGender(
+  profileId: string,
+  gender: StudentGender,
+): StudentProfile[] {
+  const safeGender = normalizeStudentGender(gender);
+  const next = listStudentProfiles().map((profile) =>
+    profile.id === profileId ? { ...profile, gender: safeGender } : profile,
   );
   return saveStudentProfiles(next);
 }

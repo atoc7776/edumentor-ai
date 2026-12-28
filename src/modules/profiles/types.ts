@@ -1,3 +1,4 @@
+import type { StudentGender } from '@/src/shared/studentGender';
 import type {
   GradeLevel,
   PinHashRecord,
@@ -6,6 +7,7 @@ import type {
   UiLanguage,
 } from '@/src/shared/types';
 
+export type { StudentGender };
 export const MAX_STUDENT_PROFILES = 2;
 
 export interface StudentProfile {
@@ -14,6 +16,7 @@ export interface StudentProfile {
   displayName: string;
   grade: GradeLevel;
   language: StudentLanguage;
+  gender?: StudentGender;
   curriculum?: 'moldova_mec';
   activeSubjectIds?: SubjectId[];
   pinHash: PinHashRecord | null;
@@ -25,6 +28,7 @@ export interface CreateProfileInput {
   displayName: string;
   grade?: GradeLevel;
   language?: UiLanguage;
+  gender?: StudentGender;
   activeSubjectIds?: SubjectId[];
   pinHash?: PinHashRecord | null;
 }

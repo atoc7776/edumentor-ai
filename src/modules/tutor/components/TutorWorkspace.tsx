@@ -32,6 +32,7 @@ import {
   getLanguageBadgeLabel,
   getSuggestedTopicsForSubject,
 } from '@/src/shared/curriculum';
+import { resolveStudentGender, type StudentGender } from '@/src/shared/studentGender';
 import {
   detectTopicGradeMismatch,
   formatCurriculumGrade,
@@ -59,6 +60,8 @@ import type { TutorMessage, TutorSession } from '../types';
 
 interface TutorWorkspaceProps {
   profileId: string;
+  studentName?: string;
+  studentGender?: StudentGender;
   grade: GradeLevel;
   uiLang: UiLanguage;
   parentUid: string | null;
@@ -172,6 +175,8 @@ function isMentorWaitingForAnswer(
 
 export function TutorWorkspace({
   profileId,
+  studentName,
+  studentGender,
   grade,
   uiLang,
   parentUid,
@@ -358,6 +363,8 @@ export function TutorWorkspace({
           imageBase64: attachedImage?.base64,
           imageMimeType: attachedImage?.mimeType,
           history: historyPayload,
+          studentName,
+          studentGender: resolveStudentGender(studentGender, studentName),
         });
 
         const mentorMessage: TutorMessage = {
@@ -501,6 +508,8 @@ export function TutorWorkspace({
       parentUid,
       persistSessionUpdate,
       profileId,
+      studentGender,
+      studentName,
       subjectId,
       syncCloud,
       topicInput,

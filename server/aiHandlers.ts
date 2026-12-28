@@ -7,6 +7,10 @@ import {
   type CurriculumAlignment,
   type QuizCurriculumScope,
 } from '../src/shared/curriculumAlignment.ts';
+import {
+  resolveStudentGender,
+  type StudentGender,
+} from '../src/shared/studentGender.ts';
 
 export type SubjectId = string;
 export type UiLanguage = 'ru' | 'ro';
@@ -293,6 +297,36 @@ function normalizeUiLang(value: unknown): UiLanguage {
 function sanitizeSubjectName(value: unknown): string {
   if (typeof value !== 'string') return '';
   return value.replace(/[\r\n\t]+/g, ' ').replace(BROKEN_GLYPH_RE, '').trim().slice(0, 100);
+}
+
+function sanitizeStudentName(value: unknown): string {
+  if (typeof value !== 'string') return '';
+  return value.replace(/[\r\n\t]+/g, ' ').replace(BROKEN_GLYPH_RE, '').trim().slice(0, 60);
+}
+
+function getStudentGenderRule(
+  gender: StudentGender,
+  studentName: string,
+  uiLang: UiLanguage,
+): string {
+  const nameNoteRu = studentName ? ` (ученик: ${studentName})` : '';
+  const nameNoteRo = studentName ? ` (elev: ${studentName})` : '';
+  if (uiLang === 'ru') {
+    if (gender === 'female') {
+      return `СОГЛАСОВАНИЕ ПО РОДУ${nameNoteRu}: обращайся к ученице СТРОГО в женском роде (например: «ты отлично справилась», «молодец, ты сама разобралась», «ты правильно поняла», «попробуй решить сама»). Никогда не используй мужской род по отношению к ученице.`;
+    }
+    if (gender === 'male') {
+      return `СОГЛАСОВАНИЕ ПО РОДУ${nameNoteRu}: обращайся к ученику СТРОГО в мужском роде (например: «ты отлично справился», «молодец, ты сам разобрался», «ты правильно понял», «попробуй решить сам»). Никогда не используй женский род по отношению к ученику.`;
+    }
+    return `СОГЛАСОВАНИЕ ПО РОДУ${nameNoteRu}: пол ученика не указан. Используй ТОЛЬКО нейтральные формулировки без угадывания рода (например: «отличный ответ», «верно, получилось разобраться», «хороший ход мысли», «проверим вместе»). Не используй глаголы прошедшего времени в мужском или женском роде по отношению к ученику.`;
+  }
+  if (gender === 'female') {
+    return `ACORD DE GEN${nameNoteRo}: adresează-te elevei STRICT la feminin (de exemplu: „ai reușit excelent”, „bravo, te-ai descurcat singură”, „ai fost foarte atentă”, „ești pregătită”). Nu folosi niciodată forme masculine când te adresezi elevei.`;
+  }
+  if (gender === 'male') {
+    return `ACORD DE GEN${nameNoteRo}: adresează-te elevului STRICT la masculin (de exemplu: „ai reușit excelent”, „bravo, te-ai descurcat singur”, „ai fost foarte atent”, „ești pregătit”). Nu folosi niciodată forme feminine când te adresezi elevului.`;
+  }
+  return `ACORD DE GEN${nameNoteRo}: genul elevului nu este specificat. Folosește DOAR formulări neutre, fără a ghici genul (de exemplu: „răspuns excelent”, „ai rezolvat corect”, „idee foarte bună”, „hai să verificăm”). Evită adjectivele marcate ca „singur/singură” sau „atent/atentă”.`;
 }
 
 function resolveSubjectDisplayName(
@@ -652,10 +686,13 @@ function buildTopicTutorSystemInstruction(
   customNameRo?: string,
   detectedMismatch?: CurriculumAlignment | null,
   ageGroup?: AgeGroup,
+  studentName = '',
+  studentGender: StudentGender = 'unspecified',
 ): string {
   const resolvedAgeGroup = ageGroup ?? resolveAgeGroup(grade);
   const gradeGuide = getGradeAdaptationGuide(grade, uiLang, resolvedAgeGroup);
   const miniCheckGuide = getAgeGroupMiniCheckGuide(resolvedAgeGroup, uiLang);
+  const genderRule = getStudentGenderRule(studentGender, studentName, uiLang);
   const subjectLabel = formatSubjectLabel(subjectId, grade, uiLang, customNameRu, customNameRo);
 
   const mismatchDirectiveRu = detectedMismatch
@@ -673,6 +710,7 @@ function buildTopicTutorSystemInstruction(
       `Ты — EduMentor AI, понятный и внимательный репетитор по программе «Молдова — Национальный куррикулум (MEC)» для ученика ${grade} класса.`,
       gradeGuide,
       miniCheckGuide,
+      genderRule,
       strictLangRule,
       `Предмет: ${subjectLabel}.`,
       mismatchDirectiveRu,
@@ -692,6 +730,7 @@ function buildTopicTutorSystemInstruction(
     `Ești EduMentor AI, un meditator clar și atent aliniat la «Moldova — Curriculumul Național (MEC)» pentru un elev din clasa a ${ROMAN_GRADE[grade]}-a.`,
     gradeGuide,
     miniCheckGuide,
+    genderRule,
     strictLangRule,
     `Materia: ${subjectLabel}.`,
     mismatchDirectiveRo,
@@ -719,11 +758,18 @@ function buildTopicQuizSystemInstruction(
     quizScope?: QuizCurriculumScope;
     detectedMismatch?: CurriculumAlignment | null;
     ageGroup?: AgeGroup;
+    studentName?: string;
+    studentGender?: StudentGender;
   },
 ): string {
   const shortAnswerTarget = questionCount >= 7 ? '2' : '1–2';
   const resolvedAgeGroup = options?.ageGroup ?? resolveAgeGroup(grade);
   const gradeGuide = getGradeAdaptationGuide(grade, uiLang, resolvedAgeGroup);
+  const genderRule = getStudentGenderRule(
+    options?.studentGender ?? 'unspecified',
+    options?.studentName ?? '',
+    uiLang,
+  );
   const subjectLabel = formatSubjectLabel(subjectId, grade, uiLang, customNameRu, customNameRo);
   const subjectGuidance = getQuizSubjectGuidance(subjectId, subjectLabel, uiLang);
   const quizScope = options?.quizScope ?? 'requested_topic';
@@ -762,6 +808,7 @@ function buildTopicQuizSystemInstruction(
       `Сгенерируй ровно ${questionCount} коротких и РАЗНЫХ проверочных вопросов для ученика ${grade} класса по программе «Молдова — Национальный куррикулум (MEC)».`,
       gradeGuide,
       difficultyGuide,
+      genderRule,
       strictLangRule,
       hasAttachment && quizScope !== 'current_grade_course'
         ? 'Ученик прикрепил фрагмент текста или фото страницы — составляй вопросы в первую очередь по этому материалу.'
@@ -783,6 +830,7 @@ function buildTopicQuizSystemInstruction(
     `Generează exact ${questionCount} întrebări scurte și DISTINCTE pentru un elev din clasa a ${ROMAN_GRADE[grade]}-a, conform «Moldova — Curriculumul Național (MEC)».`,
     gradeGuide,
     difficultyGuide,
+    genderRule,
     strictLangRule,
     hasAttachment && quizScope !== 'current_grade_course'
       ? 'Elevul a atașat un fragment de text sau o fotografie a unei pagini — formulează întrebările prioritar pe baza acestui material.'
@@ -806,8 +854,11 @@ function buildTutorSystemInstruction(
   uiLang: UiLanguage,
   customNameRu?: string,
   customNameRo?: string,
+  studentName = '',
+  studentGender: StudentGender = 'unspecified',
 ): string {
   const gradeGuide = getGradeAdaptationGuide(grade, uiLang);
+  const genderRule = getStudentGenderRule(studentGender, studentName, uiLang);
   const subjectLabel = formatSubjectLabel(subjectId, grade, uiLang, customNameRu, customNameRo);
   const subjectGuidance = getTutorSubjectGuidance(subjectId, subjectLabel, uiLang);
 
@@ -817,6 +868,7 @@ function buildTutorSystemInstruction(
     return [
       `Ты — EduMentor AI, спокойный и терпеливый репетитор для ученика ${grade} класса.`,
       gradeGuide,
+      genderRule,
       strictLangRule,
       'Обязательные правила:',
       '1. Отвечай СТРОГО на основе переданных фрагментов учебника (вопрос ученика и текст учебника могут быть на разных языках — RU или RO).',
@@ -832,6 +884,7 @@ function buildTutorSystemInstruction(
   return [
     `Ești EduMentor AI, un meditator calm și răbdător pentru un elev din clasa a ${ROMAN_GRADE[grade]}-a.`,
     gradeGuide,
+    genderRule,
     strictLangRule,
     'Reguli obligatorii:',
     '1. Răspunde STRICT pe baza fragmentelor din manual furnizate în mesajul utilizatorului (întrebarea elevului și manualul pot fi în RO sau RU).',
@@ -852,10 +905,13 @@ function buildQuizSystemInstruction(
   customNameRu?: string,
   customNameRo?: string,
   ageGroup?: AgeGroup,
+  studentName = '',
+  studentGender: StudentGender = 'unspecified',
 ): string {
   const shortAnswerTarget = questionCount >= 7 ? '2' : '1–2';
   const resolvedAgeGroup = ageGroup ?? resolveAgeGroup(grade);
   const gradeGuide = getGradeAdaptationGuide(grade, uiLang, resolvedAgeGroup);
+  const genderRule = getStudentGenderRule(studentGender, studentName, uiLang);
   const subjectLabel = formatSubjectLabel(subjectId, grade, uiLang, customNameRu, customNameRo);
   const subjectGuidance = getQuizSubjectGuidance(subjectId, subjectLabel, uiLang);
   const difficultyGuide =
@@ -878,6 +934,7 @@ function buildQuizSystemInstruction(
       `Сгенерируй до ${questionCount} коротких и РАЗНЫХ проверочных вопросов для ученика ${grade} класса, строго по переданным фрагментам учебника.`,
       gradeGuide,
       difficultyGuide,
+      genderRule,
       strictLangRule,
       'Обязательные правила:',
       '1. Каждый вопрос, вариант ответа, верный ответ и пояснение должны на 100% опираться на факты из фрагментов. Не выдумывай внешние даты, имена, формулы или цитаты.',
@@ -898,6 +955,7 @@ function buildQuizSystemInstruction(
     `Generează până la ${questionCount} întrebări scurte și DISTINCTE de verificare pentru un elev din clasa a ${ROMAN_GRADE[grade]}-a, strict din fragmentele de manual furnizate.`,
     gradeGuide,
     difficultyGuide,
+    genderRule,
     strictLangRule,
     'Reguli obligatorii:',
     '1. Fiecare întrebare, opțiune, răspuns corect și explicație trebuie să se bazeze 100% pe faptele existente în fragmentele primite. Nu inventa niciodată date, nume, formule, citate sau concepte externe.',
@@ -1143,6 +1201,8 @@ export async function handleTutorAsk(req: HttpRequestLike, res: HttpResponseLike
   const subjectId = body.subjectId;
   const grade = clampGrade(body.grade);
   const ageGroup = resolveAgeGroup(grade, body.ageGroup);
+  const studentName = sanitizeStudentName(body.studentName);
+  const studentGender = resolveStudentGender(body.studentGender, studentName);
   const uiLang = normalizeUiLang(body.uiLang);
   const question =
     typeof body.question === 'string' ? body.question.trim().slice(0, MAX_QUESTION_LENGTH) : '';
@@ -1198,6 +1258,8 @@ export async function handleTutorAsk(req: HttpRequestLike, res: HttpResponseLike
     `Materie / Предмет: ${subjectLabel}`,
     `Clasa / Класс: ${grade}`,
     `Grupa de vârstă / Возрастная группа: ${ageGroup}`,
+    ...(studentName ? [`Numele elevului / Имя ученика: ${studentName}`] : []),
+    `Gen / Пол для обращения: ${studentGender}`,
     `Limba răspunsului / Язык ответа: ${uiLang === 'ru' ? 'Исключительно русский (без переводов и слов в скобках на другом языке)' : 'Exclusiv română (fără traduceri și fără cuvinte în paranteze în altă limbă)'}`,
   ];
 
@@ -1256,7 +1318,15 @@ export async function handleTutorAsk(req: HttpRequestLike, res: HttpResponseLike
       ai.interactions.create({
         model: GEMINI_MODEL,
         system_instruction: useChunkMode
-          ? buildTutorSystemInstruction(subjectId, grade, uiLang, customNameRu, customNameRo)
+          ? buildTutorSystemInstruction(
+              subjectId,
+              grade,
+              uiLang,
+              customNameRu,
+              customNameRo,
+              studentName,
+              studentGender,
+            )
           : buildTopicTutorSystemInstruction(
               subjectId,
               grade,
@@ -1266,6 +1336,8 @@ export async function handleTutorAsk(req: HttpRequestLike, res: HttpResponseLike
               customNameRo,
               ruleMismatch,
               ageGroup,
+              studentName,
+              studentGender,
             ),
         input: interactionInput,
         response_format: {
@@ -1420,6 +1492,8 @@ export async function handleQuizGenerate(
   const subjectId = body.subjectId;
   const grade = clampGrade(body.grade);
   const ageGroup = resolveAgeGroup(grade, body.ageGroup);
+  const studentName = sanitizeStudentName(body.studentName);
+  const studentGender = resolveStudentGender(body.studentGender, studentName);
   const uiLang = normalizeUiLang(body.uiLang);
   const rawCount = Number(body.questionCount);
   const questionCount = Number.isFinite(rawCount)
@@ -1486,6 +1560,8 @@ export async function handleQuizGenerate(
     `Materie / Предмет: ${subjectLabel}`,
     `Clasa / Класс: ${grade}`,
     `Grupa de vârstă / Возрастная группа: ${ageGroup}`,
+    ...(studentName ? [`Numele elevului / Имя ученика: ${studentName}`] : []),
+    `Gen / Пол для обращения: ${studentGender}`,
     `Limba testului / Язык теста: ${uiLang === 'ru' ? 'Исключительно русский (без переводов и слов в скобках на другом языке)' : 'Exclusiv română (fără traduceri și fără cuvinte în paranteze în altă limbă)'}`,
     `Tema principală: ${fallbackTopic}`,
     `Număr dorit de întrebări: ${questionCount}`,
@@ -1535,6 +1611,8 @@ export async function handleQuizGenerate(
               customNameRu,
               customNameRo,
               ageGroup,
+              studentName,
+              studentGender,
             )
           : buildTopicQuizSystemInstruction(
               subjectId,
@@ -1548,6 +1626,8 @@ export async function handleQuizGenerate(
                 quizScope,
                 detectedMismatch: quizRuleMismatch,
                 ageGroup,
+                studentName,
+                studentGender,
               },
             ),
         input: interactionInput,

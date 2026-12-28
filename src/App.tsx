@@ -711,6 +711,8 @@ export default function App() {
             <TutorWorkspace
               key={`tutor-${isDemoMode ? 'demo' : dataSyncVersion}-${subjectsVersion}-${activeProfile.id}`}
               profileId={activeProfile.id}
+              studentName={activeProfile.displayName}
+              studentGender={activeProfile.gender}
               grade={activeProfile.grade}
               uiLang={uiLang}
               parentUid={effectiveParentUid}
@@ -733,6 +735,8 @@ export default function App() {
             <QuizzesView
               key={`quizzes-${isDemoMode ? 'demo' : dataSyncVersion}-${subjectsVersion}-${activeProfile.id}`}
               profileId={activeProfile.id}
+              studentName={activeProfile.displayName}
+              studentGender={activeProfile.gender}
               grade={activeProfile.grade}
               uiLang={uiLang}
               parentUid={effectiveParentUid}

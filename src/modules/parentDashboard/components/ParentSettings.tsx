@@ -34,9 +34,11 @@ import {
   renameCloudStudentProfile,
   setStudentProfilePin,
   setStudentProfilePinRecord,
+  updateCloudStudentGender,
   updateCloudStudentGrade,
   updateCloudStudentPinHash,
   updateCloudStudentSubjects,
+  updateStudentProfileGender,
   updateStudentProfileGrade,
   updateStudentProfileName,
   updateStudentProfileSubjects,
@@ -53,6 +55,13 @@ import {
   getLanguageBadgeLabel,
 } from '@/src/shared/curriculum';
 import { UI_TEXT, formatGradeLabel, interpolate } from '@/src/shared/i18n';
+import {
+  STUDENT_GENDERS,
+  getStudentGenderLabel,
+  inferStudentGenderFromName,
+  resolveStudentGender,
+  type StudentGender,
+} from '@/src/shared/studentGender';
 import { GRADE_LEVELS, type GradeLevel, type SubjectId, type UiLanguage } from '@/src/shared/types';
 import { DeleteProfileModal } from './DeleteProfileModal';
 import { PromoteStudentModal } from './PromoteStudentModal';
@@ -101,8 +110,12 @@ export function ParentSettings({
   const newProfileInputRef = useRef<HTMLInputElement | null>(null);
   const [newProfileName, setNewProfileName] = useState('');
   const [newProfileGrade, setNewProfileGrade] = useState<GradeLevel>(6);
+  const [newProfileGender, setNewProfileGender] = useState<StudentGender>('unspecified');
+  const [genderTouched, setGenderTouched] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editingName, setEditingName] = useState('');
+  const [editingGender, setEditingGender] = useState<StudentGender>('unspecified');
+  const [editingGenderTouched, setEditingGenderTouched] = useState(false);
   const [pinDialog, setPinDialog] = useState<PinDialogState>(null);
   const [pinError, setPinError] = useState<string | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<StudentProfile | null>(null);
@@ -137,12 +150,15 @@ export function ParentSettings({
         displayName: trimmed,
         grade: newProfileGrade,
         language: uiLang,
+        gender: newProfileGender,
       },
       parentUser.uid,
     );
     if (!created) return;
     setNewProfileName('');
     setNewProfileGrade(6);
+    setNewProfileGender('unspecified');
+    setGenderTouched(false);
     onProfilesChanged([...profiles, created]);
 
     if (canWriteCloud && parentUser) {
@@ -173,29 +189,62 @@ export function ParentSettings({
     if (mutationsLocked) return;
     const trimmed = editingName.trim();
     if (!trimmed) return;
-    const updated = updateStudentProfileName(profileId, trimmed);
+    updateStudentProfileName(profileId, trimmed);
+    const updated = updateStudentProfileGender(profileId, editingGender);
     onProfilesChanged(updated);
     setEditingId(null);
     setEditingName('');
+    setEditingGenderTouched(false);
 
     if (canWriteCloud && parentUser) {
       try {
         await renameCloudStudentProfile(parentUser.uid, profileId, trimmed);
+        await updateCloudStudentGender(parentUser.uid, profileId, editingGender);
         setFeedback(
           uiLang === 'ru'
-            ? 'Имя профиля обновлено локально и в Firestore.'
-            : 'Numele profilului a fost actualizat local și în Firestore.',
+            ? 'Профиль ученика обновлён локально и в Firestore.'
+            : 'Profilul elevului a fost actualizat local și în Firestore.',
         );
       } catch {
         setFeedback(
           uiLang === 'ru'
-            ? 'Имя обновлено локально (ошибка синхронизации Firestore).'
-            : 'Numele a fost actualizat local (eroare Firestore).',
+            ? 'Профиль обновлён локально (ошибка синхронизации Firestore).'
+            : 'Profilul a fost actualizat local (eroare Firestore).',
         );
       }
     } else {
       setFeedback(
-        uiLang === 'ru' ? 'Имя профиля обновлено локально.' : 'Numele profilului a fost actualizat local.',
+        uiLang === 'ru'
+          ? 'Профиль ученика обновлён локально.'
+          : 'Profilul elevului a fost actualizat local.',
+      );
+    }
+  };
+
+  const handleChangeGender = async (profile: StudentProfile, nextGender: StudentGender) => {
+    if (mutationsLocked) return;
+    const updated = updateStudentProfileGender(profile.id, nextGender);
+    onProfilesChanged(updated);
+    if (canWriteCloud && parentUser) {
+      try {
+        await updateCloudStudentGender(parentUser.uid, profile.id, nextGender);
+        setFeedback(
+          uiLang === 'ru'
+            ? `Обращение для «${profile.displayName}» обновлено: ${getStudentGenderLabel(nextGender, uiLang)}.`
+            : `Adresarea pentru „${profile.displayName}” a fost actualizată: ${getStudentGenderLabel(nextGender, uiLang)}.`,
+        );
+      } catch {
+        setFeedback(
+          uiLang === 'ru'
+            ? 'Обращение обновлено локально (ошибка синхронизации Firestore).'
+            : 'Adresarea a fost actualizată local (eroare Firestore).',
+        );
+      }
+    } else {
+      setFeedback(
+        uiLang === 'ru'
+          ? `Обращение для «${profile.displayName}» обновлено локально.`
+          : `Adresarea pentru „${profile.displayName}” a fost actualizată local.`,
       );
     }
   };
@@ -685,10 +734,31 @@ export function ParentSettings({
                             type="text"
                             value={editingName}
                             maxLength={60}
-                            onChange={(event) => setEditingName(event.target.value)}
+                            onChange={(event) => {
+                              const nextName = event.target.value;
+                              setEditingName(nextName);
+                              if (!editingGenderTouched) {
+                                setEditingGender(inferStudentGenderFromName(nextName));
+                              }
+                            }}
                             className="min-h-[40px] rounded-lg border border-[#CBD2DC] px-3 text-sm text-[#141923]"
                             placeholder={t.studentNamePlaceholder}
                           />
+                          <select
+                            aria-label={t.genderLabel}
+                            value={editingGender}
+                            onChange={(event) => {
+                              setEditingGenderTouched(true);
+                              setEditingGender(event.target.value as StudentGender);
+                            }}
+                            className="min-h-[40px] rounded-lg border border-[#CBD2DC] bg-[#F6F7F9] px-2.5 text-xs font-medium text-[#141923]"
+                          >
+                            {STUDENT_GENDERS.map((g) => (
+                              <option key={g} value={g}>
+                                {getStudentGenderLabel(g, uiLang)}
+                              </option>
+                            ))}
+                          </select>
                           <button
                             type="button"
                             onClick={() => void handleSaveRename(profile.id)}
@@ -698,7 +768,10 @@ export function ParentSettings({
                           </button>
                           <button
                             type="button"
-                            onClick={() => setEditingId(null)}
+                            onClick={() => {
+                              setEditingId(null);
+                              setEditingGenderTouched(false);
+                            }}
                             className="min-h-[40px] rounded-lg border border-[#E2E6EC] px-3 text-xs font-medium text-[#526071] whitespace-nowrap shrink-0"
                           >
                             {c.cancel}
@@ -711,7 +784,11 @@ export function ParentSettings({
                           </p>
                           <p className="text-xs text-[#6E7C8E]">
                             {formatGradeLabel(profile.grade, uiLang)} ·{' '}
-                            {getLanguageBadgeLabel(profile.language ?? uiLang)} ·{' '}
+                            {getStudentGenderLabel(
+                              resolveStudentGender(profile.gender, profile.displayName),
+                              uiLang,
+                            )}{' '}
+                            · {getLanguageBadgeLabel(profile.language ?? uiLang)} ·{' '}
                             {profile.pinHash ? t.pinSet : c.noPin}
                           </p>
                           <p className="text-[11px] text-[#526071]">
@@ -738,12 +815,29 @@ export function ParentSettings({
                             </option>
                           ))}
                         </select>
+                        <select
+                          aria-label={`${t.genderLabel} · ${profile.displayName}`}
+                          value={resolveStudentGender(profile.gender, profile.displayName)}
+                          disabled={mutationsLocked}
+                          onChange={(event) =>
+                            void handleChangeGender(profile, event.target.value as StudentGender)
+                          }
+                          className="min-h-[40px] rounded-lg border border-[#CBD2DC] bg-[#F6F7F9] px-2.5 text-xs font-medium text-[#141923] focus:bg-white disabled:cursor-not-allowed disabled:opacity-50"
+                        >
+                          {STUDENT_GENDERS.map((g) => (
+                            <option key={g} value={g}>
+                              {getStudentGenderLabel(g, uiLang)}
+                            </option>
+                          ))}
+                        </select>
                         <button
                           type="button"
                           disabled={mutationsLocked}
                           onClick={() => {
                             setEditingId(profile.id);
                             setEditingName(profile.displayName);
+                            setEditingGender(resolveStudentGender(profile.gender, profile.displayName));
+                            setEditingGenderTouched(true);
                           }}
                           className="min-h-[40px] rounded-lg border border-[#E2E6EC] bg-white px-3 text-xs font-medium text-[#141923] hover:bg-[#F6F7F9] disabled:cursor-not-allowed disabled:opacity-50 whitespace-nowrap shrink-0"
                         >
@@ -830,7 +924,13 @@ export function ParentSettings({
               disabled={mutationsLocked}
               value={newProfileName}
               maxLength={60}
-              onChange={(event) => setNewProfileName(event.target.value)}
+              onChange={(event) => {
+                const nextName = event.target.value;
+                setNewProfileName(nextName);
+                if (!genderTouched) {
+                  setNewProfileGender(inferStudentGenderFromName(nextName));
+                }
+              }}
               placeholder={mutationsLocked ? demoText.readOnlyNotice : t.newStudentPlaceholder}
               className="min-h-[44px] flex-1 rounded-xl border border-[#CBD2DC] bg-[#F6F7F9] px-4 text-sm text-[#141923] placeholder:text-[#6E7C8E] focus:bg-white disabled:cursor-not-allowed disabled:opacity-50"
             />
@@ -844,6 +944,22 @@ export function ParentSettings({
               {GRADE_LEVELS.map((g) => (
                 <option key={g} value={g}>
                   {formatGradeLabel(g, uiLang)}
+                </option>
+              ))}
+            </select>
+            <select
+              aria-label={t.genderLabel}
+              disabled={mutationsLocked}
+              value={newProfileGender}
+              onChange={(event) => {
+                setGenderTouched(true);
+                setNewProfileGender(event.target.value as StudentGender);
+              }}
+              className="min-h-[44px] rounded-xl border border-[#CBD2DC] bg-[#F6F7F9] px-3 text-sm text-[#141923] focus:bg-white disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              {STUDENT_GENDERS.map((g) => (
+                <option key={g} value={g}>
+                  {getStudentGenderLabel(g, uiLang)}
                 </option>
               ))}
             </select>

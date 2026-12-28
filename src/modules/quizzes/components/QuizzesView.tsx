@@ -28,6 +28,7 @@ import {
   getLanguageBadgeLabel,
   getSuggestedTopicsForSubject,
 } from '@/src/shared/curriculum';
+import { resolveStudentGender, type StudentGender } from '@/src/shared/studentGender';
 import {
   detectTopicGradeMismatch,
   formatCurriculumGrade,
@@ -62,6 +63,8 @@ import type { QuizAnswerValue, QuizAttempt, QuizDefinition } from '../types';
 
 interface QuizzesViewProps {
   profileId: string;
+  studentName?: string;
+  studentGender?: StudentGender;
   grade: GradeLevel;
   uiLang: UiLanguage;
   parentUid: string | null;
@@ -85,6 +88,8 @@ function createId(prefix: string): string {
 
 export function QuizzesView({
   profileId,
+  studentName,
+  studentGender,
   grade,
   uiLang,
   parentUid,
@@ -288,6 +293,8 @@ export function QuizzesView({
         optionalSnippet: optionalSnippet.trim() || undefined,
         imageBase64: attachedImage?.base64,
         imageMimeType: attachedImage?.mimeType,
+        studentName,
+        studentGender: resolveStudentGender(studentGender, studentName),
         chunks: initialChunks && initialChunks.length > 0 ? initialChunks : undefined,
       });
 

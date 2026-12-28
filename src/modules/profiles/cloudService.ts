@@ -29,6 +29,11 @@ import {
   isValidSubjectId,
   sanitizeDisplayName,
 } from '@/src/shared/validation';
+import {
+  normalizeStudentGender,
+  resolveStudentGender,
+  type StudentGender,
+} from '@/src/shared/studentGender';
 import { MAX_STUDENT_PROFILES, type StudentProfile } from './types';
 
 function normalizeCloudSubjectIds(raw: unknown): SubjectId[] {
@@ -90,6 +95,7 @@ export async function fetchCloudStudentProfiles(parentUid: string): Promise<Stud
         displayName: String(data.displayName ?? ''),
         grade: clampGradeLevel(data.grade, 6),
         language: data.language === 'ru' ? 'ru' : 'ro',
+        gender: resolveStudentGender(data.gender, String(data.displayName ?? '')),
         activeSubjectIds: normalizeCloudSubjectIds(data.activeSubjectIds),
         pinHash: hasPin
           ? {
@@ -126,6 +132,7 @@ export async function createCloudStudentProfile(
       displayName: safeName,
       grade: clampGradeLevel(profile.grade, 6),
       language: profile.language === 'ru' ? 'ru' : 'ro',
+      gender: normalizeStudentGender(profile.gender),
       activeSubjectIds: normalizeCloudSubjectIds(profile.activeSubjectIds),
       ...(validPin
         ? {
@@ -196,6 +203,25 @@ export async function updateCloudStudentLanguage(
   try {
     await updateDoc(ref, {
       language: language === 'ru' ? 'ru' : 'ro',
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function updateCloudStudentGender(
+  parentUid: string,
+  studentId: string,
+  gender: StudentGender,
+): Promise<void> {
+  if (!db || !isValidFirestoreId(parentUid) || !isValidFirestoreId(studentId)) return;
+  const path = `parents/${parentUid}/students/${studentId}`;
+  const ref = doc(db, 'parents', parentUid, 'students', studentId);
+
+  try {
+    await updateDoc(ref, {
+      gender: normalizeStudentGender(gender),
       updatedAt: serverTimestamp(),
     });
   } catch (error) {

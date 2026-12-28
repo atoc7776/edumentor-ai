@@ -2,6 +2,7 @@ import type { TextbookChunkRecord } from '@/src/modules/textbookBase';
 import { fetchWithAiRateLimit } from '@/src/shared/aiRateLimit';
 import { getAgeGroupForGrade, type AgeGroup } from '@/src/shared/curriculum';
 import type { CurriculumAlignment } from '@/src/shared/curriculumAlignment';
+import { resolveStudentGender, type StudentGender } from '@/src/shared/studentGender';
 import type { GradeLevel, SubjectId, UiLanguage } from '@/src/shared/types';
 import type { TutorSourceRef } from './types';
 
@@ -111,6 +112,8 @@ export async function askTutorApi(params: {
   history?: Array<{ role: 'student' | 'mentor'; content: string }>;
   chunks?: TextbookChunkRecord[];
   ageGroup?: AgeGroup;
+  studentName?: string;
+  studentGender?: StudentGender;
 }): Promise<TutorAskResponse> {
   const { uiLang } = params;
   if (typeof navigator !== 'undefined' && navigator.onLine === false) {
@@ -147,6 +150,8 @@ export async function askTutorApi(params: {
           imageMimeType: params.imageMimeType,
           history: params.history,
           ageGroup: params.ageGroup ?? getAgeGroupForGrade(params.grade),
+          studentName: params.studentName,
+          studentGender: resolveStudentGender(params.studentGender, params.studentName),
           chunks: (params.chunks ?? []).map((chunk) => ({
             id: chunk.id,
             chapter: chunk.chapter,

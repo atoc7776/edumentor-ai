@@ -118,6 +118,7 @@ service cloud.firestore {
           'displayName',
           'grade',
           'language',
+          'gender',
           'activeSubjectIds',
           'pinAlgorithm',
           'pinSaltHex',
@@ -133,6 +134,7 @@ service cloud.firestore {
         && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 60
         && data.grade is int && data.grade >= 1 && data.grade <= 12
         && data.language is string && data.language in ['ru', 'ro']
+        && (!('gender' in data) || (data.gender is string && data.gender in ['male', 'female', 'unspecified']))
         && hasValidOptionalActiveSubjects(data)
         && hasValidOptionalPinFields(data)
         && data.createdAt is timestamp
@@ -501,14 +503,17 @@ service cloud.firestore {
           && incoming().createdAt == existing().createdAt
           && incoming().updatedAt == request.time
           && (
-            // Action: Rename profile, change grade (1-12), or change language (ru/ro)
+            // Action: Rename profile, change grade (1-12), change language (ru/ro), or change gender
             incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'updatedAt'])
             || incoming().diff(existing()).affectedKeys().hasOnly(['grade', 'updatedAt'])
             || incoming().diff(existing()).affectedKeys().hasOnly(['language', 'updatedAt'])
+            || incoming().diff(existing()).affectedKeys().hasOnly(['gender', 'updatedAt'])
             || incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'grade', 'updatedAt'])
             || incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'language', 'updatedAt'])
+            || incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'gender', 'updatedAt'])
             || incoming().diff(existing()).affectedKeys().hasOnly(['grade', 'language', 'updatedAt'])
             || incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'grade', 'language', 'updatedAt'])
+            || incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'grade', 'language', 'gender', 'updatedAt'])
             // Action: Update per-student active subjects
             || incoming().diff(existing()).affectedKeys().hasOnly(['activeSubjectIds', 'updatedAt'])
             // Action: Set, rotate, or clear hashed PIN
