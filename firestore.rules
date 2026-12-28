@@ -658,6 +658,31 @@ service cloud.firestore {
 
           allow delete: if isVerifiedOwner(parentUid) && isValidId(parentUid) && isValidId(studentId) && isValidId(errorId);
         }
+
+        // ---------------------------------------------------------------------
+        // Parent Review Notes (per-child private notes)
+        // ---------------------------------------------------------------------
+        match /reviewNotes/{noteId} {
+          allow get: if isValidId(parentUid) && isValidId(studentId) && isValidId(noteId) && isOwner(parentUid);
+          allow list: if isOwner(parentUid) && existing().ownerUid == request.auth.uid;
+
+          allow create: if isVerifiedOwner(parentUid)
+            && isValidId(parentUid)
+            && isValidId(studentId)
+            && isValidId(noteId)
+            && incoming().keys().hasAll(['ownerUid', 'studentId', 'subject', 'text', 'createdAt'])
+            && incoming().keys().hasOnly(['ownerUid', 'studentId', 'subject', 'text', 'createdAt'])
+            && isValidId(incoming().ownerUid) && incoming().ownerUid == parentUid && incoming().ownerUid == request.auth.uid
+            && isValidId(incoming().studentId) && incoming().studentId == studentId
+            && isValidSubjectId(incoming().subject)
+            && incoming().text is string && incoming().text.size() >= 1 && incoming().text.size() <= 600
+            && incoming().createdAt is timestamp
+            && incoming().createdAt == request.time
+            && studentExists(parentUid, studentId);
+
+          allow update: if false;
+          allow delete: if isVerifiedOwner(parentUid) && isValidId(parentUid) && isValidId(studentId) && isValidId(noteId);
+        }
       }
     }
 

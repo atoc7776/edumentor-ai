@@ -429,10 +429,10 @@ export const UI_TEXT = {
       eyebrow: 'Проверка · {subject} · {grade}',
       title: 'Тесты',
       subtitle:
-        'Создай тест (5, 7 или 10 вопросов) строго по чистым фрагментам учебника: выбор ответа, верно/неверно и 1–2 коротких ответа.',
-      emptyMeta: '0 фрагментов · 0 попыток',
-      emptyTitle: 'Тесты пока недоступны',
-      emptyDesc: 'Тесты можно создавать только после загрузки чистых фрагментов учебника для {grade}.',
+        'Создай тест по выбранной теме и классу: выбор ответа, верно/неверно и короткие открытые вопросы.',
+      emptyMeta: '0 тестов · 0 попыток',
+      emptyTitle: 'Тесты пока не созданы',
+      emptyDesc: 'Введи тему или выбери её из списка выше, чтобы создать тест для {grade}.',
       backToLessons: 'Назад к урокам',
       questionsOf: '{count} из {total} вопр.',
       questionsSimple: '{count} вопр.',
@@ -535,9 +535,9 @@ export const UI_TEXT = {
     reviewNotes: {
       title: 'Заметки родителя и выгрузка для репетитора',
       subtitle:
-        'Запишите, на что обратить внимание, или скопируйте список слабых тем для репетитора/учителя.',
+        'Личные заметки родителя и выгрузка сводки со слабыми темами для репетитора.',
       copied: 'Скопировано',
-      copyBtn: 'Копировать сводку',
+      copyBtn: 'Скопировать сводку',
       downloadBtn: 'Скачать текст (.txt)',
       general: 'Все предметы',
       placeholder: 'Например: повторить сложные даты, термины или тему к контрольной...',
@@ -866,10 +866,10 @@ export const UI_TEXT = {
       eyebrow: 'Verificare · {subject} · {grade}',
       title: 'Teste',
       subtitle:
-        'Generează un test (5, 7 sau 10 întrebări) strict din fragmentele curate ale manualului: alegere multiplă, adevărat/fals și 1–2 răspunsuri scurte.',
-      emptyMeta: '0 fragmente disponibile · 0 încercări înregistrate',
-      emptyTitle: 'Niciun test disponibil momentan',
-      emptyDesc: 'Testele pot fi generate doar după ce fragmente curate din manual sunt încărcate pentru {grade}.',
+        'Generează un test pe tema și clasa selectate: alegere multiplă, adevărat/fals și răspunsuri scurte.',
+      emptyMeta: '0 teste · 0 încercări înregistrate',
+      emptyTitle: 'Nu există încă teste create',
+      emptyDesc: 'Introdu tema sau alege din listă pentru a genera un test pentru {grade}.',
       backToLessons: 'Înapoi la lecții',
       questionsOf: '{count} din {total} întrebări',
       questionsSimple: '{count} întrebări',
@@ -972,7 +972,7 @@ export const UI_TEXT = {
     reviewNotes: {
       title: 'Notele părintelui și export pentru meditator',
       subtitle:
-        'Notează la ce să acorzi atenție sau copiază lista temelor dificile pentru meditator/profesor.',
+        'Note personale ale părintelui și exportul rezumatului cu temele dificile pentru meditator.',
       copied: 'Copiat',
       copyBtn: 'Copiază rezumatul',
       downloadBtn: 'Descarcă text (.txt)',

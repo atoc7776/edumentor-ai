@@ -681,6 +681,7 @@ export function ParentCabinet({
               parentUid={parentUser?.uid ?? null}
               studentId={effectiveProfile?.id ?? null}
               studentGrade={effectiveProfile?.grade ?? null}
+              studentLanguage={effectiveProfile?.language ?? uiLang}
               activeSubjectIds={
                 effectiveProfile ? getProfileActiveSubjectIds(effectiveProfile) : undefined
               }
@@ -688,6 +689,7 @@ export function ParentCabinet({
               snapshot={snapshot}
               uiLang={uiLang}
               isDemoMode={isDemoMode}
+              syncCloud={canRefreshCloud}
             />
           </div>
         );
