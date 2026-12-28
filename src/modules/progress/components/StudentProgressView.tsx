@@ -1,4 +1,4 @@
-import { BarChart3 } from 'lucide-react';
+import { BarChart3, History } from 'lucide-react';
 import { EmptyState } from '@/src/components/EmptyState';
 import { listErrorRecords } from '@/src/modules/errorAnalysis/service';
 import { listQuizAttempts } from '@/src/modules/quizzes/service';
@@ -169,13 +169,50 @@ export function StudentProgressView({
         ))}
       </div>
 
-      {sessions.length === 0 && (
+      {sessions.length === 0 ? (
         <EmptyState
           icon={BarChart3}
           meta={t.emptyMeta}
           title={t.emptyTitle}
           description={t.emptyDesc}
         />
+      ) : (
+        <div className="rounded-2xl border border-[#E2E6EC] bg-white p-6">
+          <div className="flex items-center gap-2 text-[#141923]">
+            <History className="h-4 w-4 text-[#1E4E68]" aria-hidden="true" />
+            <h2 className="font-editorial text-lg font-semibold">
+              {uiLang === 'ru' ? 'Недавние сессии' : 'Sesiuni recente'}
+            </h2>
+          </div>
+          <ul className="mt-3 divide-y divide-[#E2E6EC]">
+            {sessions.slice(0, 12).map((session) => {
+              const subjectName = resolveSubjectTitle(session.subjectId, uiLang, effectiveParentUid);
+              const dateLabel = session.completedAt.slice(0, 10);
+              const hasChecks =
+                typeof session.scoreTotal === 'number' && session.scoreTotal > 0;
+              return (
+                <li
+                  key={session.id}
+                  className="flex flex-wrap items-center justify-between gap-2 py-3"
+                >
+                  <div className="min-w-0">
+                    <p className="truncate text-sm font-medium text-[#141923]">
+                      {session.topicTitle}
+                    </p>
+                    <p className="mt-0.5 text-xs text-[#6E7C8E] tabular-nums">
+                      {subjectName} · {dateLabel} · {session.durationMinutes} {minUnit}
+                    </p>
+                  </div>
+                  {hasChecks && (
+                    <span className="shrink-0 rounded-md bg-[#E9F0F4] px-2 py-0.5 text-xs font-medium text-[#1E4E68] tabular-nums">
+                      {session.scoreCorrect ?? 0}/{session.scoreTotal}
+                    </span>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+        </div>
       )}
     </section>
   );

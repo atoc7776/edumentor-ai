@@ -2,8 +2,8 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, ty
 import {
   AlertTriangle,
   ClipboardCheck,
+  History,
   ImagePlus,
-  ListChecks,
   Loader2,
   Paperclip,
   RotateCcw,
@@ -228,6 +228,7 @@ export function TutorWorkspace({
 
   // Optional single-question snippet or page photo (no bulk PDF import)
   const [attachmentOpen, setAttachmentOpen] = useState(false);
+  const [sessionsDrawerOpen, setSessionsDrawerOpen] = useState(false);
   const [optionalSnippet, setOptionalSnippet] = useState('');
   const [attachedImage, setAttachedImage] = useState<CompressedImageAttachment | null>(null);
   const [attachmentError, setAttachmentError] = useState<string | null>(null);
@@ -235,6 +236,15 @@ export function TutorWorkspace({
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const suggestionsRef = useRef<HTMLDivElement | null>(null);
   const autoAskedRef = useRef(false);
+
+  useEffect(() => {
+    if (!sessionsDrawerOpen) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setSessionsDrawerOpen(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [sessionsDrawerOpen]);
 
   const topicPreviewMismatch = useMemo(
     () =>
@@ -599,7 +609,7 @@ export function TutorWorkspace({
   const hasAttachment = Boolean(optionalSnippet.trim() || attachedImage);
 
   return (
-    <section className="space-y-6">
+    <section className="space-y-5 pb-24 lg:pb-4">
       <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
         <div className="space-y-1.5">
           <p className="text-xs font-medium text-[#6E7C8E]">
@@ -654,8 +664,8 @@ export function TutorWorkspace({
         </div>
       </div>
 
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
-        <div className="space-y-4 lg:col-span-2">
+      <div className="space-y-4">
+        <div className="space-y-4">
           {/* Topic bar + Explain button */}
           <div className="rounded-2xl border border-[#E2E6EC] bg-white p-5 space-y-3">
             <div className="flex flex-col gap-2.5 sm:flex-row">
@@ -790,7 +800,18 @@ export function TutorWorkspace({
                 )}
               </div>
 
-              <div className="flex items-center gap-3">
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setSessionsDrawerOpen(true)}
+                  className="inline-flex min-h-[34px] items-center gap-1.5 rounded-lg border border-[#E2E6EC] bg-[#FAFBFC] px-3 text-xs font-medium text-[#526071] transition-colors hover:border-[#1E4E68]/40 hover:text-[#141923] whitespace-nowrap shrink-0"
+                >
+                  <History className="h-3.5 w-3.5 text-[#1E4E68]" aria-hidden="true" />
+                  <span>{t.recentSessions}</span>
+                  {sessions.length > 0 && (
+                    <span className="tabular-nums text-[#6E7C8E]">({sessions.length})</span>
+                  )}
+                </button>
                 {!isDemoMode && onStartQuizForTopic && (
                   <button
                     type="button"
@@ -809,7 +830,7 @@ export function TutorWorkspace({
                       setFailedState(null);
                       setQuestion('');
                     }}
-                    className="min-h-[34px] text-xs font-medium text-[#526071] hover:text-[#1E4E68] whitespace-nowrap shrink-0"
+                    className="min-h-[34px] px-1 text-xs font-medium text-[#526071] hover:text-[#1E4E68] whitespace-nowrap shrink-0"
                   >
                     {t.newQuestion}
                   </button>
@@ -1068,94 +1089,130 @@ export function TutorWorkspace({
                 {demoText.tutorDisabledHint}
               </div>
             )}
-
-            <form
-              onSubmit={handleAsk}
-              className="flex flex-col gap-2.5 border-t border-[#E2E6EC] p-4 sm:flex-row"
-            >
-              <label className="sr-only" htmlFor="tutor-question-input">
-                {isAwaitingMiniCheckAnswer
-                  ? uiLang === 'ru'
-                    ? 'Ответ на мини-проверку'
-                    : 'Răspuns la mini-verificare'
-                  : t.newQuestion}
-              </label>
-              <input
-                id="tutor-question-input"
-                type="text"
-                value={question}
-                onChange={(e) => setQuestion(e.target.value)}
-                maxLength={600}
-                disabled={isAsking || isDemoMode}
-                placeholder={
-                  isDemoMode
-                    ? demoText.readOnlyNotice
-                    : isAwaitingMiniCheckAnswer
-                      ? uiLang === 'ru'
-                        ? 'Напишите ваш ответ...'
-                        : 'Scrie răspunsul...'
-                      : uiLang === 'ru'
-                        ? `Задайте вопрос по теме или предмету «${subjectShort}»...`
-                        : `Pune o întrebare pe temă sau la „${subjectShort}”...`
-                }
-                className="min-h-[44px] flex-1 rounded-xl border border-[#E2E6EC] bg-[#FAFBFC] px-4 py-2.5 text-sm text-[#141923] placeholder:text-[#8A94A3] outline-none focus:border-[#1E4E68] disabled:cursor-not-allowed disabled:opacity-60"
-              />
-              <button
-                type="submit"
-                disabled={isAsking || isDemoMode || question.trim().length < 2}
-                className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl bg-[#1E4E68] px-5 py-2.5 text-sm font-medium text-white transition-colors hover:bg-[#173E53] disabled:cursor-not-allowed disabled:opacity-50 whitespace-nowrap shrink-0"
-              >
-                <Send className="h-4 w-4" aria-hidden="true" />
-                <span>
-                  {isAwaitingMiniCheckAnswer
-                    ? uiLang === 'ru'
-                      ? 'Ответить'
-                      : 'Răspunde'
-                    : t.askBtn}
-                </span>
-              </button>
-            </form>
           </div>
-        </div>
-
-        <div className="rounded-2xl border border-[#E2E6EC] bg-white p-6">
-          <div className="flex items-center gap-2.5 text-[#141923]">
-            <ListChecks className="h-5 w-5 text-[#1E4E68]" aria-hidden="true" />
-            <h2 className="font-editorial text-lg font-semibold">{t.recentSessions}</h2>
-          </div>
-          {sessions.length === 0 ? (
-            <p className="mt-3 text-sm leading-relaxed text-[#526071]">{t.noSessions}</p>
-          ) : (
-            <ul className="mt-4 divide-y divide-[#E2E6EC]">
-              {sessions.slice(0, 8).map((session) => {
-                const selected = session.id === activeSession?.id;
-                return (
-                  <li key={session.id}>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setActiveSessionId(session.id);
-                        setTopicInput(session.topicTitle);
-                      }}
-                      className={`w-full py-3 text-left transition-colors ${
-                        selected ? 'text-[#1E4E68]' : 'text-[#141923] hover:text-[#1E4E68]'
-                      }`}
-                    >
-                      <p className="line-clamp-1 text-sm font-medium">{session.topicTitle}</p>
-                      <p className="mt-0.5 text-xs text-[#6E7C8E] tabular-nums">
-                        {session.updatedAt.slice(0, 10)} ·{' '}
-                        {interpolate(t.questionsCount, {
-                          count: countAnsweredQuestions(session),
-                        })}
-                      </p>
-                    </button>
-                  </li>
-                );
-              })}
-            </ul>
-          )}
         </div>
       </div>
+
+      {/* Bottom sticky/fixed dock: input + contextual action button ONLY */}
+      <form
+        onSubmit={handleAsk}
+        className="fixed bottom-[60px] left-0 right-0 z-30 flex items-center gap-2 border-t border-[#E2E6EC] bg-white/95 px-3 py-2.5 backdrop-blur-md lg:sticky lg:bottom-0 lg:left-auto lg:right-auto lg:rounded-2xl lg:border lg:bg-white/95 lg:px-4 lg:py-3 lg:shadow-sm"
+      >
+        <label className="sr-only" htmlFor="tutor-question-input">
+          {isAwaitingMiniCheckAnswer
+            ? uiLang === 'ru'
+              ? 'Ответ на мини-проверку'
+              : 'Răspuns la mini-verificare'
+            : t.newQuestion}
+        </label>
+        <input
+          id="tutor-question-input"
+          type="text"
+          value={question}
+          onChange={(e) => setQuestion(e.target.value)}
+          maxLength={600}
+          disabled={isAsking || isDemoMode}
+          placeholder={
+            isDemoMode
+              ? demoText.readOnlyNotice
+              : isAwaitingMiniCheckAnswer
+                ? uiLang === 'ru'
+                  ? 'Напишите ваш ответ...'
+                  : 'Scrie răspunsul...'
+                : uiLang === 'ru'
+                  ? `Задайте вопрос по теме или предмету «${subjectShort}»...`
+                  : `Pune o întrebare pe temă sau la „${subjectShort}”...`
+          }
+          className="min-h-[44px] min-w-0 flex-1 rounded-xl border border-[#CBD2DC] bg-[#FAFBFC] px-3.5 py-2 text-sm text-[#141923] placeholder:text-[#8A94A3] outline-none focus:border-[#1E4E68] focus:bg-white disabled:cursor-not-allowed disabled:opacity-60"
+        />
+        <button
+          type="submit"
+          disabled={isAsking || isDemoMode || question.trim().length < 2}
+          className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl bg-[#1E4E68] px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-[#173E53] disabled:cursor-not-allowed disabled:opacity-50 whitespace-nowrap shrink-0 sm:px-5"
+        >
+          <Send className="h-4 w-4 shrink-0" aria-hidden="true" />
+          <span>
+            {isAwaitingMiniCheckAnswer
+              ? uiLang === 'ru'
+                ? 'Ответить'
+                : 'Răspunde'
+              : t.askBtn}
+          </span>
+        </button>
+      </form>
+
+      {/* Recent sessions drawer/modal (closed by default) */}
+      {sessionsDrawerOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-end justify-center bg-[#141923]/35 p-0 backdrop-blur-[1px] sm:items-center sm:p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="recent-sessions-drawer-title"
+          onClick={() => setSessionsDrawerOpen(false)}
+        >
+          <div
+            className="w-full max-w-md rounded-t-2xl border border-[#E2E6EC] bg-white p-5 shadow-xl sm:rounded-2xl sm:p-6 max-h-[80vh] flex flex-col"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <div className="flex items-center justify-between gap-3 border-b border-[#E2E6EC] pb-3">
+              <div className="flex items-center gap-2 text-[#141923]">
+                <History className="h-4 w-4 text-[#1E4E68]" aria-hidden="true" />
+                <h2
+                  id="recent-sessions-drawer-title"
+                  className="font-editorial text-lg font-semibold"
+                >
+                  {t.recentSessions}
+                </h2>
+              </div>
+              <button
+                type="button"
+                aria-label={uiLang === 'ru' ? 'Закрыть' : 'Închide'}
+                onClick={() => setSessionsDrawerOpen(false)}
+                className="flex h-8 w-8 items-center justify-center rounded-lg text-[#526071] transition-colors hover:bg-[#F6F7F9] hover:text-[#141923]"
+              >
+                <X className="h-4 w-4" aria-hidden="true" />
+              </button>
+            </div>
+
+            <div className="mt-3 overflow-y-auto">
+              {sessions.length === 0 ? (
+                <p className="py-4 text-sm leading-relaxed text-[#526071]">{t.noSessions}</p>
+              ) : (
+                <ul className="divide-y divide-[#E2E6EC]">
+                  {sessions.slice(0, 12).map((session) => {
+                    const selected = session.id === activeSession?.id;
+                    return (
+                      <li key={session.id}>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setActiveSessionId(session.id);
+                            setTopicInput(session.topicTitle);
+                            setSessionsDrawerOpen(false);
+                          }}
+                          className={`w-full py-3 text-left transition-colors ${
+                            selected
+                              ? 'text-[#1E4E68]'
+                              : 'text-[#141923] hover:text-[#1E4E68]'
+                          }`}
+                        >
+                          <p className="line-clamp-1 text-sm font-medium">{session.topicTitle}</p>
+                          <p className="mt-0.5 text-xs text-[#6E7C8E] tabular-nums">
+                            {session.updatedAt.slice(0, 10)} ·{' '}
+                            {interpolate(t.questionsCount, {
+                              count: countAnsweredQuestions(session),
+                            })}
+                          </p>
+                        </button>
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
     </section>
   );
 }
