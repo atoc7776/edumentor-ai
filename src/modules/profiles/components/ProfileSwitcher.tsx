@@ -1,4 +1,4 @@
-import { Lock, Plus, Shield, UserRound } from 'lucide-react';
+import { Lock, Plus, UserRound } from 'lucide-react';
 import { UI_TEXT, formatGradeLabel } from '@/src/shared/i18n';
 import type { UiLanguage } from '@/src/shared/types';
 import { MAX_STUDENT_PROFILES, type StudentProfile } from '../types';
@@ -8,7 +8,7 @@ interface ProfileSwitcherProps {
   activeProfileId: string | null;
   onSelectProfile: (profile: StudentProfile) => void;
   onRequestAddProfile?: () => void;
-  onOpenParent: () => void;
+  onOpenParent?: () => void;
   locale: UiLanguage;
   compact?: boolean;
 }
@@ -28,7 +28,24 @@ export function ProfileSwitcher({
   return (
     <div className={compact ? 'space-y-2' : 'space-y-3'}>
       {profiles.length === 0 ? (
-        <p className="text-sm text-[#526071]">{e.emptyProfiles}</p>
+        <div className="rounded-xl border border-dashed border-[#CBD2DC] bg-[#F9FAFB] px-5 py-6 text-center space-y-2.5">
+          <div className="mx-auto flex h-10 w-10 items-center justify-center rounded-xl bg-white border border-[#E2E6EC] text-[#1E4E68]">
+            <UserRound className="h-5 w-5" aria-hidden="true" />
+          </div>
+          <div className="space-y-1">
+            <p className="text-sm font-semibold text-[#141923]">{e.emptyProfiles}</p>
+            <p className="text-xs leading-relaxed text-[#526071]">{e.emptyProfilesHint}</p>
+          </div>
+          {onOpenParent && (
+            <button
+              type="button"
+              onClick={onOpenParent}
+              className="inline-flex min-h-[40px] items-center justify-center rounded-lg border border-[#CBD2DC] bg-white px-4 py-2 text-xs font-medium text-[#1E4E68] transition-colors hover:border-[#1E4E68] hover:bg-[#E9F0F4]"
+            >
+              {e.emptyProfilesAction}
+            </button>
+          )}
+        </div>
       ) : (
         <div className={compact ? 'space-y-1.5' : 'grid grid-cols-1 gap-3 sm:grid-cols-2'}>
           {profiles.map((profile) => {
@@ -80,8 +97,8 @@ export function ProfileSwitcher({
         </div>
       )}
 
-      <div className="flex flex-wrap items-center gap-2.5 pt-1">
-        {onRequestAddProfile && profiles.length < MAX_STUDENT_PROFILES && (
+      {onRequestAddProfile && profiles.length < MAX_STUDENT_PROFILES && (
+        <div className="flex flex-wrap items-center gap-2.5 pt-1">
           <button
             type="button"
             onClick={onRequestAddProfile}
@@ -90,17 +107,8 @@ export function ProfileSwitcher({
             <Plus className="h-4 w-4" aria-hidden="true" />
             <span>{e.addProfile}</span>
           </button>
-        )}
-
-        <button
-          type="button"
-          onClick={onOpenParent}
-          className="inline-flex min-h-[44px] items-center gap-2 rounded-lg border border-[#E2E6EC] bg-white px-4 py-2 text-sm font-medium text-[#526071] transition-colors hover:border-[#CBD2DC] hover:text-[#141923] whitespace-nowrap shrink-0"
-        >
-          <Shield className="h-4 w-4" aria-hidden="true" />
-          <span>{c.parent}</span>
-        </button>
-      </div>
+        </div>
+      )}
     </div>
   );
 }

@@ -540,6 +540,28 @@ function extractHttpStatusAndMessage(
   };
 }
 
+function getStrictLanguageRule(uiLang: UiLanguage, kind: 'tutor' | 'quiz'): string {
+  if (uiLang === 'ru') {
+    const scope =
+      kind === 'tutor'
+        ? 'Отвечай исключительно на русском языке (включая само объяснение, примеры и вопрос мини-проверки).'
+        : 'Пиши формулировки вопросов, варианты ответов, ожидаемые ответы и пояснения (explanationRu) исключительно на русском языке.';
+    return [
+      scope,
+      'СТРОГИЙ ЗАПРЕТ СМЕШЕНИЯ ЯЗЫКОВ: Отвечай исключительно на языке интерфейса (RU или RO). Не добавляй переводы, глоссарии и слова в скобках на другом языке (запрещены вставки вроде «дубом (stejar)», «господарём (domnitor)», «гуманизм (umanismul)» и любая транслитерация в скобках).',
+      'Для имён собственных, топонимов и исторических названий в русском режиме используй привычную русскую передачу кириллицей без румынской графики и диакритик, если иное явно не задано в вопросе самого ученика.',
+    ].join(' ');
+  }
+  const scope =
+    kind === 'tutor'
+      ? 'Răspunde exclusiv în limba română corectă, cu diacritice (ă, â, î, ș, ț, Ă, Â, Î, Ș, Ț), inclusiv explicația, exemplele și mini-verificarea.'
+      : 'Scrie întrebările, opțiunile, răspunsurile așteptate și explicațiile (explanationRo) exclusiv în limba română corectă, cu diacritice (ă, â, î, ș, ț).';
+  return [
+    scope,
+    'INTERDICȚIE STRICTĂ DE AMESTEC AL LIMBILOR: Răspunde exclusiv în limba interfeței (RU sau RO). Nu adăuga traduceri, glosare și cuvinte în paranteze în altă limbă (fără inserții sau explicații în rusă în modul română).',
+  ].join(' ');
+}
+
 function getTutorSubjectGuidance(
   subjectId: SubjectId,
   subjectLabel: string,
@@ -555,33 +577,33 @@ function getTutorSubjectGuidance(
 
   if (uiLang === 'ru') {
     if (subjectId === 'istorie') {
-      return `Для предмета ${subjectLabel}: опирайся строго на даты, события, исторические личности и термины из переданных фрагментов.`;
+      return `Для предмета ${subjectLabel}: опирайся строго на даты, события, исторические личности и термины из переданных фрагментов, излагая их по-русски без вставок и переводов в скобках на другом языке.`;
     }
     if (isLanguage) {
-      return `Для предмета ${subjectLabel}: бережно сохраняй оригинальные цитаты, названия произведений, правила, имена авторов и термины на языке учебника (включая румынские диакритики ă, â, î, ș, ț). Не искажай цитаты при объяснении на русском.`;
+      return `Для предмета ${subjectLabel}: объясняй правила и задания понятно на русском языке; не вставляй лишние переводы и слова в скобках на другом языке, если ученик сам об этом не спросил.`;
     }
     if (isStem) {
-      return `Для предмета ${subjectLabel}: точно сохраняй формулы, единицы измерения, обозначения, алгоритмы и шаги решения строго из переданных фрагментов. Объясняй логику шагов понятно и без пропусков.`;
+      return `Для предмета ${subjectLabel}: точно сохраняй формулы, единицы измерения, обозначения, алгоритмы и шаги решения строго из переданных фрагментов. Объясняй логику шагов понятно и без пропусков на русском языке.`;
     }
     if (isNaturalOrGeo) {
-      return `Для предмета ${subjectLabel}: чётко опирайся на понятия, процессы, классификации, природные объекты и термины из переданных фрагментов учебника.`;
+      return `Для предмета ${subjectLabel}: чётко опирайся на понятия, процессы, классификации и природные объекты из переданных фрагментов учебника, используя только русский язык.`;
     }
-    return `Для предмета ${subjectLabel}: строго опирайся на термины, определения, примеры и факты из переданных фрагментов учебника, сохраняя оригинальное написание терминов (включая ă, â, î, ș, ț).`;
+    return `Для предмета ${subjectLabel}: строго опирайся на термины, определения, примеры и факты из переданных фрагментов учебника, излагая их исключительно на русском языке без слов в скобках на другом языке.`;
   }
 
   if (subjectId === 'istorie') {
-    return `Pentru ${subjectLabel}: sprijină-te strict pe datele, evenimentele, personalitățile și termenii din fragmentele oferite. Nu adăuga informații externe neprezente în text.`;
+    return `Pentru ${subjectLabel}: sprijină-te strict pe datele, evenimentele, personalitățile și termenii din fragmentele oferite, exclusiv în limba română.`;
   }
   if (isLanguage) {
-    return `Pentru ${subjectLabel}: păstrează cu grijă toate diacriticele românești (ă, â, î, ș, ț), regulile și citatele exacte din text. Ajută elevul să înțeleagă lecția folosind strict fragmentele oferite.`;
+    return `Pentru ${subjectLabel}: păstrează cu grijă toate diacriticele românești (ă, â, î, ș, ț), regulile și exemplele exclusiv în limba română.`;
   }
   if (isStem) {
-    return `Pentru ${subjectLabel}: păstrează exact formulele, unitățile de măsură, algoritmii și pașii de rezolvare din fragmentele oferite. Explică fiecare etapă clar și logic.`;
+    return `Pentru ${subjectLabel}: păstrează exact formulele, unitățile de măsură, algoritmii și pașii de rezolvare din fragmentele oferite. Explică fiecare etapă clar și logic în română.`;
   }
   if (isNaturalOrGeo) {
-    return `Pentru ${subjectLabel}: sprijină-te clar pe conceptele, procesele, clasificările și termenii din fragmentele manualului.`;
+    return `Pentru ${subjectLabel}: sprijină-te clar pe conceptele, procesele, clasificările și termenii din fragmentele manualului, exclusiv în română.`;
   }
-  return `Pentru ${subjectLabel}: bazează-te strict pe termenii, definițiile, exemplele și faptele din fragmentele oferite, păstrând diacriticele corecte (ă, â, î, ș, ț).`;
+  return `Pentru ${subjectLabel}: bazează-te strict pe termenii, definițiile, exemplele și faptele din fragmentele oferite, exclusiv în limba română cu diacritice corecte (ă, â, î, ș, ț).`;
 }
 
 function getQuizSubjectGuidance(
@@ -601,24 +623,24 @@ function getQuizSubjectGuidance(
       return `Предмет ${subjectLabel}. Используй категории: chronology (даты/порядок), terminology (термины), comprehension (причины/факты) или carelessness.`;
     }
     if (isLanguage) {
-      return `Предмет ${subjectLabel}. Обязательно сохраняй точные цитаты, названия произведений, правила и термины из учебника (ă, â, î, ș, ț). Используй категории: comprehension, terminology или carelessness.`;
+      return `Предмет ${subjectLabel}. Формулируй вопросы и пояснения строго на русском языке без лишних переводов и слов в скобках на другом языке. Используй категории: comprehension, terminology или carelessness.`;
     }
     if (isStem) {
       return `Предмет ${subjectLabel}. Проверяй формулы, определения, единицы измерения, шаги/алгоритмы строго по фрагментам. Используй категории: terminology, comprehension, carelessness или other.`;
     }
-    return `Предмет ${subjectLabel}. Сохраняй точные термины и факты из фрагментов (включая диакритики ă, â, î, ș, ț). Используй категории: terminology, comprehension, carelessness или other.`;
+    return `Предмет ${subjectLabel}. Пиши строго на русском языке без слов в скобках на другом языке. Используй категории: terminology, comprehension, carelessness или other.`;
   }
 
   if (subjectId === 'istorie') {
     return `Materia ${subjectLabel}. Folosește categorii potrivite: chronology (date/ordine), terminology (concepte), comprehension (cauze/fapte) sau carelessness.`;
   }
   if (isLanguage) {
-    return `Materia ${subjectLabel}. Păstrează impecabil diacriticele românești (ă, â, î, ș, ț, Ă, Â, Î, Ș, Ț) și citatele exacte din text. Folosește categorii potrivite: comprehension, terminology sau carelessness.`;
+    return `Materia ${subjectLabel}. Păstrează impecabil diacriticele românești (ă, â, î, ș, ț, Ă, Â, Î, Ș, Ț) și nu introduce cuvinte în altă limbă. Folosește categorii potrivite: comprehension, terminology sau carelessness.`;
   }
   if (isStem) {
     return `Materia ${subjectLabel}. Verifică formulele, definițiile, unitățile și pașii de rezolvare strict din fragmente. Folosește categorii potrivite: terminology, comprehension, carelessness sau other.`;
   }
-  return `Materia ${subjectLabel}. Păstrează exact termenii și faptele din fragmente (inclusiv diacriticele ă, â, î, ș, ț). Folosește categorii potrivite: terminology, comprehension, carelessness sau other.`;
+  return `Materia ${subjectLabel}. Scrie exclusiv în limba română cu diacritice corecte (ă, â, î, ș, ț). Folosește categorii potrivite: terminology, comprehension, carelessness sau other.`;
 }
 
 function buildTopicTutorSystemInstruction(
@@ -644,11 +666,14 @@ function buildTopicTutorSystemInstruction(
     ? `IMPORTANT (NEPOTRIVIRE DE CLASĂ DETECTATĂ): tema se studiază de obicei în «${detectedMismatch.recommendedGradeLabelRo}», iar elevul a selectat clasa a ${ROMAN_GRADE[grade]}-a. NU pretinde că este o temă standard a clasei a ${ROMAN_GRADE[grade]}-a! Începe răspunsul cu o notă scurtă și calmă „în afara programei clasei a ${ROMAN_GRADE[grade]}-a”, menționează clasele potrivite și oferă o explicație scurtă pe înțelesul vârstei.`
     : `Verifică obligatoriu dacă tema corespunde clasei a ${ROMAN_GRADE[grade]}-a conform «Moldova — Curriculumul Național (MEC), clasele I–XII» (I–IV primar; V–VI antichitate/evul mediu, fracții, celulă, noțiuni de fizică; VII–IX epoca modernă, Al Doilea Război Mondial în clasa a IX-a, chimia începe în cl. a VII-a, ecuații de gradul II, Pitagora; X–XII liceu/BAC: istorie contemporană aprofundată, logaritmi, derivate, integrale, ADN/genetică, chimie organică, fizică cuantică). Dacă tema aparține CLAR altei etape (de ex. „Bătălia de la Stalingrad” în clasa a VI-a), NU pretinde că este temă standard a clasei: începe răspunsul cu mențiunea „în afara programei clasei a ${ROMAN_GRADE[grade]}-a”, indică clasele potrivite și oferă o explicație scurtă și accesibilă. Completează câmpul curriculumCheck (inCurrentGrade, recommendedGrades[], noteRu, noteRo).`;
 
+  const strictLangRule = getStrictLanguageRule(uiLang, 'tutor');
+
   if (uiLang === 'ru') {
     return [
       `Ты — EduMentor AI, понятный и внимательный репетитор по программе «Молдова — Национальный куррикулум (MEC)» для ученика ${grade} класса.`,
       gradeGuide,
       miniCheckGuide,
+      strictLangRule,
       `Предмет: ${subjectLabel}.`,
       mismatchDirectiveRu,
       'Обязательные правила:',
@@ -656,7 +681,7 @@ function buildTopicTutorSystemInstruction(
       hasAttachment
         ? '2. Ученик прикрепил дополнительный фрагмент текста или фото страницы. Сначала разбери именно материал из прикреплённого фрагмента/фото, а при необходимости кратко дополни по программе MEC.'
         : '2. Опирайся на содержание Национального куррикулума Республики Молдова (MEC) для указанного класса. Не выдумывай спорных фактов; если тема неясна, спокойно уточни её.',
-      '3. Ответ ученику (поле answer) пиши на русском языке, сохраняя оригинальные термины, названия произведений, формулы и румынские диакритики (ă, â, î, ș, ț) там, где это важно для учёбы в Молдове.',
+      '3. Поле answer и поля miniCheckEvaluation (question, feedback) пиши ИСКЛЮЧИТЕЛЬНО на русском языке: без переводов, глоссариев и слов в скобках на другом языке, а имена собственные передавай привычно по-русски кириллицей (если ученик сам не попросил иначе).',
       '4. Не используй битые символы (■, □). Установи notInBase=false и sources=[].',
       '5. В поле noteRu запиши короткую заметку (1–2 предложения) на русском для родителя.',
       '6. Если текущее сообщение ученика является ответом на мини-проверку/вопрос из предыдущего сообщения репетитора, заполни miniCheckEvaluation: { isMiniCheckAnswer: true, question: "текст вопроса", verdict: "correct" | "partial" | "incorrect", feedback: "короткий разбор ответа" }. Если это обычный новый вопрос по теме, поставь isMiniCheckAnswer: false.',
@@ -667,6 +692,7 @@ function buildTopicTutorSystemInstruction(
     `Ești EduMentor AI, un meditator clar și atent aliniat la «Moldova — Curriculumul Național (MEC)» pentru un elev din clasa a ${ROMAN_GRADE[grade]}-a.`,
     gradeGuide,
     miniCheckGuide,
+    strictLangRule,
     `Materia: ${subjectLabel}.`,
     mismatchDirectiveRo,
     'Reguli obligatorii:',
@@ -674,7 +700,7 @@ function buildTopicTutorSystemInstruction(
     hasAttachment
       ? '2. Elevul a atașat un fragment de text sau o fotografie a unei pagini. Bazează explicația în primul rând pe materialul atașat și completează scurt conform Curriculumului Național (MEC).'
       : '2. Sprijină-te pe Curriculumul Național al Republicii Moldova (MEC) pentru clasa selectată. Nu inventa fapte; dacă cerința e neclară, cere politicos o clarificare.',
-    '3. Răspunde STRICT în limba română corectă, cu diacritice (ă, â, î, ș, ț, Ă, Â, Î, Ș, Ț).',
+    '3. Câmpul answer și câmpurile miniCheckEvaluation (question, feedback) se scriu EXCLUSIV în limba română corectă, cu diacritice (ă, â, î, ș, ț), fără traduceri, glosare sau cuvinte în paranteze în altă limbă.',
     '4. Fără simboluri defecte (■, □). Setează notInBase=false și sources=[].',
     '5. În noteRu scrie o notă scurtă (1–2 propoziții) în rusă pentru părinte.',
     '6. Dacă mesajul elevului răspunde la o mini-verificare/întrebare din mesajul anterior al meditatorului, completează miniCheckEvaluation: { isMiniCheckAnswer: true, question: "textul întrebării", verdict: "correct" | "partial" | "incorrect", feedback: "explicație scurtă" }. Altfel setează isMiniCheckAnswer: false.',
@@ -729,11 +755,14 @@ function buildTopicQuizSystemInstruction(
         ? `ATENȚIE: tema cerută aparține de obicei «${detectedMismatch.recommendedGradeLabelRo}» (în afara programei clasei a ${ROMAN_GRADE[grade]}-a). Elevul a ales un test pe această temă — formulează întrebări accesibile și adaptate vârstei.`
         : 'Formulează întrebările pe tema cerută, conform programei MEC din Republica Moldova.';
 
+  const strictLangRule = getStrictLanguageRule(uiLang, 'quiz');
+
   if (uiLang === 'ru') {
     return [
       `Сгенерируй ровно ${questionCount} коротких и РАЗНЫХ проверочных вопросов для ученика ${grade} класса по программе «Молдова — Национальный куррикулум (MEC)».`,
       gradeGuide,
       difficultyGuide,
+      strictLangRule,
       hasAttachment && quizScope !== 'current_grade_course'
         ? 'Ученик прикрепил фрагмент текста или фото страницы — составляй вопросы в первую очередь по этому материалу.'
         : scopeDirectiveRu,
@@ -743,7 +772,7 @@ function buildTopicQuizSystemInstruction(
       '   - true_false (чёткое утверждение Верно/Неверно);',
       `   - short_answer — ровно ${shortAnswerTarget} коротких открытых вопроса (1–5 слов, год, формула или термин) с expectedAnswer, acceptedKeywords (2–5 ключевых слов/форм) и minKeywordsRequired (1 или 2).`,
       '2. ЗАПРЕЩЕНЫ дубли: каждый вопрос проверяет отдельное понятие или факт.',
-      '3. Формулировки вопросов, вариантов и explanationRu пиши на русском языке (бережно сохраняя румынские термины/диакритики ă, â, î, ș, ț там, где это нужно). В explanationRo продублируй короткое пояснение на румынском.',
+      '3. Формулировки вопросов, вариантов, expectedAnswer и explanationRu пиши ИСКЛЮЧИТЕЛЬНО на русском языке (без переводов, глоссариев и слов в скобках на другом языке). В explanationRo продублируй короткое пояснение на румынском.',
       '4. Поставь sourcePage = 0, insufficientMaterial = false, materialNoteRo = "", materialNoteRu = "".',
       `5. ${subjectGuidance}`,
       '6. Заполни topicTitle названием выбранной темы.',
@@ -754,6 +783,7 @@ function buildTopicQuizSystemInstruction(
     `Generează exact ${questionCount} întrebări scurte și DISTINCTE pentru un elev din clasa a ${ROMAN_GRADE[grade]}-a, conform «Moldova — Curriculumul Național (MEC)».`,
     gradeGuide,
     difficultyGuide,
+    strictLangRule,
     hasAttachment && quizScope !== 'current_grade_course'
       ? 'Elevul a atașat un fragment de text sau o fotografie a unei pagini — formulează întrebările prioritar pe baza acestui material.'
       : scopeDirectiveRo,
@@ -763,7 +793,7 @@ function buildTopicQuizSystemInstruction(
     '   - true_false (afirmație clară Adevărat/Fals);',
     `   - short_answer — exact ${shortAnswerTarget} întrebări scurte deschise (1–5 cuvinte, an, formulă sau termen), cu expectedAnswer, acceptedKeywords (2–5 cuvinte-cheie) și minKeywordsRequired (1 sau 2).`,
     '2. INTERZIS dublurile: fiecare întrebare verifică un concept sau fapt diferit.',
-    '3. Limba întrebărilor, opțiunilor și explanationRo este STRICT română cu diacritice corecte (ă, â, î, ș, ț). explanationRu este 1 propoziție scurtă în rusă pentru părinte.',
+    '3. Limba întrebărilor, opțiunilor, expectedAnswer și explanationRo este EXCLUSIV română cu diacritice corecte (ă, â, î, ș, ț), fără traduceri sau cuvinte în paranteze în rusă. explanationRu este 1 propoziție scurtă în rusă pentru părinte.',
     '4. Setează sourcePage = 0, insufficientMaterial = false, materialNoteRo = "", materialNoteRu = "".',
     `5. ${subjectGuidance}`,
     '6. Completează topicTitle cu titlul temei.',
@@ -781,32 +811,36 @@ function buildTutorSystemInstruction(
   const subjectLabel = formatSubjectLabel(subjectId, grade, uiLang, customNameRu, customNameRo);
   const subjectGuidance = getTutorSubjectGuidance(subjectId, subjectLabel, uiLang);
 
+  const strictLangRule = getStrictLanguageRule(uiLang, 'tutor');
+
   if (uiLang === 'ru') {
     return [
       `Ты — EduMentor AI, спокойный и терпеливый репетитор для ученика ${grade} класса.`,
       gradeGuide,
+      strictLangRule,
       'Обязательные правила:',
       '1. Отвечай СТРОГО на основе переданных фрагментов учебника (вопрос ученика и текст учебника могут быть на разных языках — RU или RO).',
       '2. Если фрагменты НЕ содержат ответа на вопрос, установи notInBase=true, sources=[] и честно напиши на русском, что этой информации пока нет в загруженных фрагментах учебника. Никогда не выдумывай факты.',
-      '3. Ответ ученику (поле answer) пиши на понятном русском языке, но при цитировании терминов, понятий, правил, названий произведений, формул и имён из учебника обязательно сохраняй оригинал в скобках — например: «гуманизм (umanismul)», «эпитет (epitetul)» (с точными диакритиками ă, â, î, ș, ț).',
+      '3. Ответ ученику (поле answer) пиши ИСКЛЮЧИТЕЛЬНО на русском языке: без переводов, глоссариев и слов в скобках на другом языке, даже если исходный фрагмент на румынском. Имена собственные передавай привычно по-русски кириллицей (если ученик сам не попросил иначе).',
       '4. Не включай битые символы (■, □) или обрезанные слова.',
       `5. ${subjectGuidance}`,
       '6. В поле sources укажи точные главу, тему и страницу использованных фрагментов.',
-      '7. В поле noteRu запиши короткую заметку (1–2 предложения) на русском для родителя/проверки.',
+      '7. В поле noteRu запиши короткую заметку (1–2 предложения) на русском для родителя.',
     ].join('\n');
   }
 
   return [
     `Ești EduMentor AI, un meditator calm și răbdător pentru un elev din clasa a ${ROMAN_GRADE[grade]}-a.`,
     gradeGuide,
+    strictLangRule,
     'Reguli obligatorii:',
     '1. Răspunde STRICT pe baza fragmentelor din manual furnizate în mesajul utilizatorului (întrebarea elevului și manualul pot fi în RO sau RU).',
     '2. Dacă fragmentele NU conțin răspunsul la întrebare, setează notInBase=true, sources=[] și scrie sincer în română că această informație nu apare încă în fragmentele încărcate din manual. Nu inventa niciodată fapte.',
-    '3. Răspunsul pentru elev (câmpul answer) trebuie să fie în limba română clară, cu diacritice corecte (ă, â, î, ș, ț). Când citezi termeni, definiții, titluri sau denumiri dintr-un manual aflat în altă limbă (de ex. rusă), păstrează forma originală în paranteze pentru a nu pierde legătura cu textul sursă.',
+    '3. Răspunsul pentru elev (câmpul answer) trebuie să fie EXCLUSIV în limba română clară, cu diacritice corecte (ă, â, î, ș, ț), fără traduceri, glosare sau cuvinte în paranteze în altă limbă, chiar dacă fragmentul sursă este în rusă.',
     '4. Nu include simboluri defecte (■, □) sau texte trunchiate.',
     `5. ${subjectGuidance}`,
     '6. În sources, citează exact capitolul, tema și pagina fragmentelor folosite.',
-    '7. În noteRu, scrie o notă scurtă (1–2 propoziții) în limba rusă pentru părinte/verificare.',
+    '7. În noteRu, scrie o notă scurtă (1–2 propoziții) în limba rusă pentru părinte.',
   ].join('\n');
 }
 
@@ -837,11 +871,14 @@ function buildQuizSystemInstruction(
           ? 'Сложность вопросов (9–12 кл.): уровень лицея, точные экзаменационные формулировки, логика и аргументация по тексту.'
           : 'Dificultate (cl. IX–XII): nivel de liceu, formulări de examen, logică și argumentare pe baza fragmentelor.';
 
+  const strictLangRule = getStrictLanguageRule(uiLang, 'quiz');
+
   if (uiLang === 'ru') {
     return [
       `Сгенерируй до ${questionCount} коротких и РАЗНЫХ проверочных вопросов для ученика ${grade} класса, строго по переданным фрагментам учебника.`,
       gradeGuide,
       difficultyGuide,
+      strictLangRule,
       'Обязательные правила:',
       '1. Каждый вопрос, вариант ответа, верный ответ и пояснение должны на 100% опираться на факты из фрагментов. Не выдумывай внешние даты, имена, формулы или цитаты.',
       `2. Баланс типов вопросов (для ${questionCount} вопросов):`,
@@ -850,7 +887,7 @@ function buildQuizSystemInstruction(
       `   - short_answer — ровно ${shortAnswerTarget} коротких открытых вопроса (ответ 1–5 слов, год, формула или ключевая идея) с expectedAnswer, acceptedKeywords (2–5 ключевых слов/форм) и minKeywordsRequired (1 или 2).`,
       '3. ЗАПРЕЩЕНЫ дубли: каждый вопрос проверяет отдельный факт или понятие.',
       `4. Если фактов НЕ хватает на ${questionCount} разных вопросов, сгенерируй максимум возможных (не выдумывая), поставь insufficientMaterial=true и заполни materialNoteRo (на румынском) и materialNoteRu (на русском). Иначе insufficientMaterial=false.`,
-      '5. Формулировки вопросов, вариантов и explanationRu пиши на русском языке, бережно сохраняя оригинальные термины/цитаты из учебника (в том числе румынские диакритики ă, â, î, ș, ț). В explanationRo продублируй короткое пояснение на румынском.',
+      '5. Формулировки вопросов, вариантов, expectedAnswer и explanationRu пиши ИСКЛЮЧИТЕЛЬНО на русском языке без переводов, глоссариев и слов в скобках на другом языке. В explanationRo продублируй короткое пояснение на румынском.',
       '6. Без битых символов (■, □).',
       `7. ${subjectGuidance}`,
       '8. Укажи точный sourcePage и topicTitle из фрагмента.',
@@ -861,6 +898,7 @@ function buildQuizSystemInstruction(
     `Generează până la ${questionCount} întrebări scurte și DISTINCTE de verificare pentru un elev din clasa a ${ROMAN_GRADE[grade]}-a, strict din fragmentele de manual furnizate.`,
     gradeGuide,
     difficultyGuide,
+    strictLangRule,
     'Reguli obligatorii:',
     '1. Fiecare întrebare, opțiune, răspuns corect și explicație trebuie să se bazeze 100% pe faptele existente în fragmentele primite. Nu inventa niciodată date, nume, formule, citate sau concepte externe.',
     `2. Păstrează echilibrul tipurilor de întrebări pentru testul cerut (${questionCount} întrebări):`,
@@ -869,7 +907,7 @@ function buildQuizSystemInstruction(
     `   - short_answer — exact ${shortAnswerTarget} întrebări scurte deschise (răspuns de 1–5 cuvinte, un an, o formulă sau o idee-cheie), cu expectedAnswer, acceptedKeywords (2–5 cuvinte-cheie exacte din text) și minKeywordsRequired (1 sau 2).`,
     '3. INTERZIS dublurile: fiecare întrebare trebuie să verifice un fapt sau un concept diferit.',
     `4. Dacă fragmentele primite NU conțin suficiente fapte distincte pentru ${questionCount} întrebări, generează numărul maxim posibil fără să inventezi, setează insufficientMaterial=true și scrie un avertisment scurt: materialNoteRo (română) și materialNoteRu (rusă). Altfel insufficientMaterial=false.`,
-    '5. Limba întrebărilor, opțiunilor și explanationRo este STRICT română, cu diacritice corecte (ă, â, î, ș, ț). explanationRu este 1 propoziție scurtă în rusă pentru părinte.',
+    '5. Limba întrebărilor, opțiunilor, expectedAnswer și explanationRo este EXCLUSIV română, cu diacritice corecte (ă, â, î, ș, ț), fără traduceri sau cuvinte în paranteze în altă limbă. explanationRu este 1 propoziție scurtă în rusă pentru părinte.',
     '6. Nu folosi simboluri defecte (■, □).',
     `7. ${subjectGuidance}`,
     '8. Completează sourcePage cu numărul exact al paginii din fragmentul folosit și topicTitle cu tema fragmentului.',
@@ -1160,7 +1198,7 @@ export async function handleTutorAsk(req: HttpRequestLike, res: HttpResponseLike
     `Materie / Предмет: ${subjectLabel}`,
     `Clasa / Класс: ${grade}`,
     `Grupa de vârstă / Возрастная группа: ${ageGroup}`,
-    `Limba răspunsului / Язык ответа: ${uiLang === 'ru' ? 'Русский (с сохранением оригинальных терминов/цитат)' : 'Română'}`,
+    `Limba răspunsului / Язык ответа: ${uiLang === 'ru' ? 'Исключительно русский (без переводов и слов в скобках на другом языке)' : 'Exclusiv română (fără traduceri și fără cuvinte în paranteze în altă limbă)'}`,
   ];
 
   if (topic) {
@@ -1448,7 +1486,7 @@ export async function handleQuizGenerate(
     `Materie / Предмет: ${subjectLabel}`,
     `Clasa / Класс: ${grade}`,
     `Grupa de vârstă / Возрастная группа: ${ageGroup}`,
-    `Limba testului / Язык теста: ${uiLang === 'ru' ? 'Русский (с сохранением оригинальных терминов/цитат)' : 'Română'}`,
+    `Limba testului / Язык теста: ${uiLang === 'ru' ? 'Исключительно русский (без переводов и слов в скобках на другом языке)' : 'Exclusiv română (fără traduceri și fără cuvinte în paranteze în altă limbă)'}`,
     `Tema principală: ${fallbackTopic}`,
     `Număr dorit de întrebări: ${questionCount}`,
   ];
