@@ -59,6 +59,13 @@ import {
   listQuizDefinitions,
   saveQuizDefinitions,
 } from '../service';
+import {
+  clampQuestionCountForGrade,
+  formatAllowedCountsList,
+  getAllowedQuestionCounts,
+  getDefaultQuestionCountForGrade,
+  type QuizQuestionCount,
+} from '../questionCounts';
 import type { QuizAnswerValue, QuizAttempt, QuizDefinition } from '../types';
 
 interface QuizzesViewProps {
@@ -123,7 +130,13 @@ export function QuizzesView({
   const [quizScope, setQuizScope] = useState<QuizCurriculumScope>('requested_topic');
   const [scopePromptOpen, setScopePromptOpen] = useState(false);
   const [highlightSuggestions, setHighlightSuggestions] = useState(false);
-  const [questionCount, setQuestionCount] = useState<5 | 7 | 10>(7);
+  const allowedQuestionCounts = useMemo(
+    () => getAllowedQuestionCounts(effectiveGrade),
+    [effectiveGrade],
+  );
+  const [questionCount, setQuestionCount] = useState<QuizQuestionCount>(() =>
+    getDefaultQuestionCountForGrade(grade),
+  );
   const [attachmentOpen, setAttachmentOpen] = useState(false);
   const [optionalSnippet, setOptionalSnippet] = useState('');
   const [attachedImage, setAttachedImage] = useState<CompressedImageAttachment | null>(null);
@@ -189,6 +202,10 @@ export function QuizzesView({
     setScopePromptOpen(false);
     setHighlightSuggestions(false);
   }, [isDemoMode, profileId, subjectId, uiLang, initialTopicTitle]);
+
+  useEffect(() => {
+    setQuestionCount((prev) => clampQuestionCountForGrade(prev, effectiveGrade));
+  }, [effectiveGrade]);
 
   const allowedSubjectSet = useMemo(
     () =>
@@ -473,8 +490,8 @@ export function QuizzesView({
           </h1>
           <p className="max-w-2xl text-sm leading-relaxed text-[#526071]">
             {uiLang === 'ru'
-              ? 'Введи тему или выбери из списка — тест из 5, 7 или 10 вопросов будет создан сразу, без загрузки PDF.'
-              : 'Introdu tema sau alege din listă — un test de 5, 7 sau 10 întrebări va fi generat imediat, fără încărcare PDF.'}
+              ? `Введи тему или выбери из списка — тест из ${formatAllowedCountsList(effectiveGrade, 'ru')} вопросов будет создан сразу по программе ${gradeLabel}.`
+              : `Introdu tema sau alege din listă — un test de ${formatAllowedCountsList(effectiveGrade, 'ro')} întrebări va fi generat imediat conform programei pentru ${gradeLabel}.`}
           </p>
           {tempGradeOverride !== null && tempGradeOverride !== grade && (
             <div className="inline-flex flex-wrap items-center gap-2 rounded-lg border border-[#BFD3DF] bg-[#E9F0F4] px-3 py-1.5 text-xs text-[#173E53]">
@@ -1099,9 +1116,9 @@ export function QuizzesView({
             )}
 
             <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 <span className="text-xs text-[#6E7C8E]">{t.questionsLabel}</span>
-                {([5, 7, 10] as const).map((count) => (
+                {allowedQuestionCounts.map((count) => (
                   <button
                     key={count}
                     type="button"

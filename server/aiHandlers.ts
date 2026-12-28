@@ -762,7 +762,8 @@ function buildTopicQuizSystemInstruction(
     studentGender?: StudentGender;
   },
 ): string {
-  const shortAnswerTarget = questionCount >= 7 ? '2' : '1–2';
+  const shortAnswerTarget =
+    questionCount >= 20 ? '4' : questionCount >= 15 ? '3' : questionCount >= 7 ? '2' : '1–2';
   const resolvedAgeGroup = options?.ageGroup ?? resolveAgeGroup(grade);
   const gradeGuide = getGradeAdaptationGuide(grade, uiLang, resolvedAgeGroup);
   const genderRule = getStudentGenderRule(
@@ -818,7 +819,12 @@ function buildTopicQuizSystemInstruction(
       '   - multiple_choice (4 чётких варианта, один верный);',
       '   - true_false (чёткое утверждение Верно/Неверно);',
       `   - short_answer — ровно ${shortAnswerTarget} коротких открытых вопроса (1–5 слов, год, формула или термин) с expectedAnswer, acceptedKeywords (2–5 ключевых слов/форм) и minKeywordsRequired (1 или 2).`,
-      '2. ЗАПРЕЩЕНЫ дубли: каждый вопрос проверяет отдельное понятие или факт.',
+      '2. ЗАПРЕЩЕНЫ дубли и «вода»: каждый вопрос проверяет отдельное понятие, правило, факт или связь.',
+      ...(questionCount >= 15
+        ? [
+            `   - Для расширенного теста (${questionCount} вопросов) равномерно распредели вопросы по разным подтемам: термины и понятия, ключевые факты/формулы/даты, причинно-следственные связи, практические примеры и сравнения — без перефразирования одних и тех же вопросов.`,
+          ]
+        : []),
       '3. Формулировки вопросов, вариантов, expectedAnswer и explanationRu пиши ИСКЛЮЧИТЕЛЬНО на русском языке (без переводов, глоссариев и слов в скобках на другом языке). В explanationRo продублируй короткое пояснение на румынском.',
       '4. Поставь sourcePage = 0, insufficientMaterial = false, materialNoteRo = "", materialNoteRu = "".',
       `5. ${subjectGuidance}`,
@@ -840,7 +846,12 @@ function buildTopicQuizSystemInstruction(
     '   - multiple_choice (4 opțiuni clare, un singur răspuns corect);',
     '   - true_false (afirmație clară Adevărat/Fals);',
     `   - short_answer — exact ${shortAnswerTarget} întrebări scurte deschise (1–5 cuvinte, an, formulă sau termen), cu expectedAnswer, acceptedKeywords (2–5 cuvinte-cheie) și minKeywordsRequired (1 sau 2).`,
-    '2. INTERZIS dublurile: fiecare întrebare verifică un concept sau fapt diferit.',
+    '2. INTERZIS dublurile și întrebările de umplutură: fiecare întrebare verifică un concept, o regulă, un fapt sau o legătură diferită.',
+    ...(questionCount >= 15
+      ? [
+          `   - Pentru testul extins (${questionCount} întrebări), distribuie echilibrat subiectele: noțiuni/termeni, fapte/formule/date esențiale, relații cauză–efect, aplicații practice și comparații — fără a reformula aceeași întrebare.`,
+        ]
+      : []),
     '3. Limba întrebărilor, opțiunilor, expectedAnswer și explanationRo este EXCLUSIV română cu diacritice corecte (ă, â, î, ș, ț), fără traduceri sau cuvinte în paranteze în rusă. explanationRu este 1 propoziție scurtă în rusă pentru părinte.',
     '4. Setează sourcePage = 0, insufficientMaterial = false, materialNoteRo = "", materialNoteRu = "".',
     `5. ${subjectGuidance}`,
@@ -908,7 +919,8 @@ function buildQuizSystemInstruction(
   studentName = '',
   studentGender: StudentGender = 'unspecified',
 ): string {
-  const shortAnswerTarget = questionCount >= 7 ? '2' : '1–2';
+  const shortAnswerTarget =
+    questionCount >= 20 ? '4' : questionCount >= 15 ? '3' : questionCount >= 7 ? '2' : '1–2';
   const resolvedAgeGroup = ageGroup ?? resolveAgeGroup(grade);
   const gradeGuide = getGradeAdaptationGuide(grade, uiLang, resolvedAgeGroup);
   const genderRule = getStudentGenderRule(studentGender, studentName, uiLang);
@@ -1496,9 +1508,16 @@ export async function handleQuizGenerate(
   const studentGender = resolveStudentGender(body.studentGender, studentName);
   const uiLang = normalizeUiLang(body.uiLang);
   const rawCount = Number(body.questionCount);
+  const allowedCounts = grade <= 4 ? [5, 7, 10] : [10, 15, 20];
   const questionCount = Number.isFinite(rawCount)
-    ? Math.max(5, Math.min(10, Math.round(rawCount)))
-    : 7;
+    ? allowedCounts.reduce((best, candidate) =>
+        Math.abs(Math.round(rawCount) - candidate) < Math.abs(Math.round(rawCount) - best)
+          ? candidate
+          : best,
+      )
+    : grade <= 4
+      ? 7
+      : 10;
 
   if (!isSubjectId(subjectId)) {
     sendJson(res, 400, {

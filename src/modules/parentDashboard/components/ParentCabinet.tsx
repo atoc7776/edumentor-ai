@@ -33,8 +33,13 @@ import {
   interpolate,
 } from '@/src/shared/i18n';
 import type { ParentSectionId, UiLanguage } from '@/src/shared/types';
+import { buildParentRecommendations } from '../recommendations';
 import { buildParentDashboardSnapshot } from '../service';
-import type { ParentDashboardSnapshot } from '../types';
+import type {
+  ParentDashboardSnapshot,
+  RecommendationTone,
+  TopicActivitySummary,
+} from '../types';
 import { MultiYearProgressView } from './MultiYearProgressView';
 import { ParentReviewNotes } from './ParentReviewNotes';
 import { ParentSettings } from './ParentSettings';
@@ -59,65 +64,101 @@ interface ParentCabinetProps {
   onSubjectsChanged?: () => void;
 }
 
-function buildDemoParentSnapshot(): ParentDashboardSnapshot {
+function buildDemoParentSnapshot(uiLang: UiLanguage): ParentDashboardSnapshot {
   const subjects = listSubjects(null)
     .filter((d) => d.id === 'istorie' || d.id === 'limba_romana')
     .map((definition) => {
-    const isIstorie = definition.id === 'istorie';
-    return {
-      definition,
-      progress: isIstorie
-        ? {
-            subjectId: definition.id,
-            sessionsCount: DEMO_STUDY_SESSIONS.length,
-            totalMinutes: DEMO_STUDY_SESSIONS.reduce((sum, s) => sum + s.durationMinutes, 0),
-            quizAttemptsCount: DEMO_QUIZ_ATTEMPTS.length,
-            averageAccuracyPercent: 67,
-            unresolvedErrorsCount: DEMO_ERROR_RECORDS.filter((e) => !e.resolved).length,
-          }
-        : {
-            subjectId: definition.id,
-            sessionsCount: 0,
-            totalMinutes: 0,
-            quizAttemptsCount: 0,
-            averageAccuracyPercent: null,
-            unresolvedErrorsCount: 0,
-          },
-      unitsCount: 0,
-      lessonsCount: 0,
-    };
+      const isIstorie = definition.id === 'istorie';
+      return {
+        definition,
+        progress: isIstorie
+          ? {
+              subjectId: definition.id,
+              sessionsCount: DEMO_STUDY_SESSIONS.length,
+              totalMinutes: DEMO_STUDY_SESSIONS.reduce((sum, s) => sum + s.durationMinutes, 0),
+              quizAttemptsCount: DEMO_QUIZ_ATTEMPTS.length,
+              averageAccuracyPercent: 67,
+              unresolvedErrorsCount: DEMO_ERROR_RECORDS.filter((e) => !e.resolved).length,
+            }
+          : {
+              subjectId: definition.id,
+              sessionsCount: 0,
+              totalMinutes: 0,
+              quizAttemptsCount: 0,
+              averageAccuracyPercent: null,
+              unresolvedErrorsCount: 0,
+            },
+        unitsCount: 0,
+        lessonsCount: 0,
+      };
+    });
+
+  const overall = {
+    sessionsCount: DEMO_STUDY_SESSIONS.length,
+    totalMinutes: DEMO_STUDY_SESSIONS.reduce((sum, s) => sum + s.durationMinutes, 0),
+    quizAttemptsCount: DEMO_QUIZ_ATTEMPTS.length,
+    averageAccuracyPercent: 67,
+    unresolvedErrorsCount: DEMO_ERROR_RECORDS.filter((e) => !e.resolved).length,
+  };
+
+  const problemTopics = [
+    {
+      subjectId: 'istorie',
+      topicTitle: 'Marile descoperiri geografice',
+      unresolvedErrorsCount: 1,
+    },
+  ];
+
+  const topicSummaries: TopicActivitySummary[] = [
+    {
+      subjectId: 'istorie',
+      topicTitle: 'Marile descoperiri geografice',
+      quizAttemptsCount: DEMO_QUIZ_ATTEMPTS.length,
+      sessionsCount: DEMO_STUDY_SESSIONS.length,
+      latestAccuracyPercent: 67,
+      bestAccuracyPercent: 67,
+      unresolvedErrorsCount: 1,
+      totalErrorsCount: DEMO_ERROR_RECORDS.length,
+      needsReview: true,
+      lastActivityAt: DEMO_QUIZ_ATTEMPTS[0]?.completedAt ?? new Date().toISOString(),
+    },
+  ];
+
+  const recurringErrors = [
+    {
+      subjectId: 'istorie',
+      topicTitle: 'Marile descoperiri geografice',
+      category: 'chronology' as const,
+      count: 1,
+      unresolvedCount: 1,
+    },
+  ];
+
+  const { recommendations, meta: recommendationsMeta } = buildParentRecommendations({
+    studentName: uiLang === 'ru' ? 'Демо-ученик' : 'Elev demo',
+    studentGrade: 6,
+    uiLang,
+    ownerUid: null,
+    quizAttempts: DEMO_QUIZ_ATTEMPTS,
+    sessionHistory: DEMO_STUDY_SESSIONS,
+    errorRecords: DEMO_ERROR_RECORDS,
+    topicSummaries,
+    recurringErrors,
+    overall,
   });
 
   return {
     profileId: DEMO_PROFILE_ID,
-    overall: {
-      sessionsCount: DEMO_STUDY_SESSIONS.length,
-      totalMinutes: DEMO_STUDY_SESSIONS.reduce((sum, s) => sum + s.durationMinutes, 0),
-      quizAttemptsCount: DEMO_QUIZ_ATTEMPTS.length,
-      averageAccuracyPercent: 67,
-      unresolvedErrorsCount: DEMO_ERROR_RECORDS.filter((e) => !e.resolved).length,
-    },
+    overall,
     subjects,
     quizAttempts: DEMO_QUIZ_ATTEMPTS,
     sessionHistory: DEMO_STUDY_SESSIONS,
-    problemTopics: [
-      {
-        subjectId: 'istorie',
-        topicTitle: 'Marile descoperiri geografice',
-        unresolvedErrorsCount: 1,
-      },
-    ],
-    recurringErrors: [
-      {
-        subjectId: 'istorie',
-        topicTitle: 'Marile descoperiri geografice',
-        category: 'chronology',
-        count: 1,
-        unresolvedCount: 1,
-      },
-    ],
+    problemTopics,
+    topicSummaries,
+    recurringErrors,
     recentErrors: DEMO_ERROR_RECORDS,
-    recommendations: [],
+    recommendations,
+    recommendationsMeta,
   };
 }
 
@@ -152,6 +193,8 @@ export function ParentCabinet({
   const ownerUid = isDemoMode ? null : parentUser?.uid ?? null;
   const [refreshingData, setRefreshingData] = useState(false);
   const [refreshNotice, setRefreshNotice] = useState<string | null>(null);
+  const [recRefreshTick, setRecRefreshTick] = useState(0);
+  const [recNotice, setRecNotice] = useState<string | null>(null);
 
   const canRefreshCloud = Boolean(
     !isDemoMode && parentUser && isFirebaseConfigured && parentUser.emailVerified,
@@ -176,9 +219,36 @@ export function ParentCabinet({
     }
   };
 
+  const handleRefreshRecommendations = async () => {
+    if (refreshingData) return;
+    setRecNotice(null);
+    if (canRefreshCloud) {
+      setRefreshingData(true);
+      try {
+        await onSyncFromCloud();
+      } catch {
+        // Continue with latest local snapshot
+      } finally {
+        setRefreshingData(false);
+      }
+    }
+    setRecRefreshTick((prev) => prev + 1);
+    setRecNotice(
+      uiLang === 'ru'
+        ? 'Советы пересчитаны по текущим тестам и ошибкам (без расхода квоты AI).'
+        : 'Sfaturile au fost recalculate din testele și erorile curente (fără consum de cotă AI).',
+    );
+    window.setTimeout(() => setRecNotice(null), 4000);
+  };
+
+  void recRefreshTick;
   const snapshot = isDemoMode
-    ? buildDemoParentSnapshot()
-    : buildParentDashboardSnapshot(effectiveProfileId, ownerUid);
+    ? buildDemoParentSnapshot(uiLang)
+    : buildParentDashboardSnapshot(effectiveProfileId, ownerUid, {
+        uiLang,
+        studentName: effectiveProfile?.displayName ?? '',
+        studentGrade: effectiveGrade,
+      });
 
   return (
     <section className="space-y-6" lang={uiLang}>
@@ -426,33 +496,42 @@ export function ParentCabinet({
       {section === 'problem_topics' && (() => {
         const unresolvedErrors = snapshot.recentErrors.filter((e) => !e.resolved);
         const concreteErrors = unresolvedErrors.length > 0 ? unresolvedErrors : snapshot.recentErrors;
-        const topicStatsCount = snapshot.problemTopics.length + snapshot.recurringErrors.length;
+        const topicsCount = snapshot.topicSummaries.length;
+        const topicsNeedingReviewCount = snapshot.topicSummaries.filter((item) => item.needsReview).length;
+        const topicStatsCount = topicsCount + snapshot.recurringErrors.length;
 
         return (
           <div className="space-y-5">
-            <div className="flex flex-wrap items-center gap-1 rounded-xl border border-[#E2E6EC] bg-[#F0F2F5] p-1 w-full sm:w-fit">
-              <button
-                type="button"
-                onClick={() => setErrorsSubTab('errors')}
-                className={`min-h-[38px] flex-1 rounded-lg px-4 text-xs font-medium transition-colors whitespace-nowrap shrink-0 tabular-nums sm:flex-none ${
-                  errorsSubTab === 'errors' ? 'bg-white text-[#141923] shadow-sm' : 'text-[#526071] hover:text-[#141923]'
-                }`}
-              >
+            <div className="space-y-2">
+              <div className="flex flex-wrap items-center gap-1 rounded-xl border border-[#E2E6EC] bg-[#F0F2F5] p-1 w-full sm:w-fit">
+                <button
+                  type="button"
+                  onClick={() => setErrorsSubTab('errors')}
+                  className={`min-h-[38px] flex-1 rounded-lg px-4 text-xs font-medium transition-colors whitespace-nowrap shrink-0 tabular-nums sm:flex-none ${
+                    errorsSubTab === 'errors' ? 'bg-white text-[#141923] shadow-sm' : 'text-[#526071] hover:text-[#141923]'
+                  }`}
+                >
+                  {uiLang === 'ru'
+                    ? `Ошибки (${concreteErrors.length})`
+                    : `Erori (${concreteErrors.length})`}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setErrorsSubTab('topics')}
+                  className={`min-h-[38px] flex-1 rounded-lg px-4 text-xs font-medium transition-colors whitespace-nowrap shrink-0 tabular-nums sm:flex-none ${
+                    errorsSubTab === 'topics' ? 'bg-white text-[#141923] shadow-sm' : 'text-[#526071] hover:text-[#141923]'
+                  }`}
+                >
+                  {uiLang === 'ru'
+                    ? `Темы (${topicsCount})`
+                    : `Teme (${topicsCount})`}
+                </button>
+              </div>
+              <p className="text-xs leading-relaxed text-[#6E7C8E]">
                 {uiLang === 'ru'
-                  ? `Ошибки (${concreteErrors.length})`
-                  : `Erori (${concreteErrors.length})`}
-              </button>
-              <button
-                type="button"
-                onClick={() => setErrorsSubTab('topics')}
-                className={`min-h-[38px] flex-1 rounded-lg px-4 text-xs font-medium transition-colors whitespace-nowrap shrink-0 tabular-nums sm:flex-none ${
-                  errorsSubTab === 'topics' ? 'bg-white text-[#141923] shadow-sm' : 'text-[#526071] hover:text-[#141923]'
-                }`}
-              >
-                {uiLang === 'ru'
-                  ? `Темы (${snapshot.problemTopics.length})`
-                  : `Teme (${snapshot.problemTopics.length})`}
-              </button>
+                  ? `Счётчик «Темы» показывает число уникальных тем из завершённых тестов, занятий и ошибок (сейчас: ${topicsCount}, требуют повторения: ${topicsNeedingReviewCount}).`
+                  : `Contorul «Teme» arată numărul de teme unice din testele finalizate, sesiuni și erori (acum: ${topicsCount}, de recapitulat: ${topicsNeedingReviewCount}).`}
+              </p>
             </div>
 
             {errorsSubTab === 'errors' ? (
@@ -500,31 +579,69 @@ export function ParentCabinet({
               <EmptyState
                 icon={AlertCircle}
                 meta={t.emptyRecurringMeta}
-                title={t.emptyRecurringTitle}
-                description={t.emptyRecurringDesc}
+                title={uiLang === 'ru' ? 'Изученных тем пока нет' : 'Nu există încă teme parcurse'}
+                description={
+                  uiLang === 'ru'
+                    ? 'После первого завершённого теста или учебного занятия здесь появится список тем с результатами и пометками, что повторить.'
+                    : 'După primul test finalizat sau prima sesiune, aici va apărea lista temelor cu rezultate și ce merită recapitulat.'
+                }
               />
             ) : (
               <div className="space-y-4">
-                {snapshot.problemTopics.length > 0 && (
+                {snapshot.topicSummaries.length > 0 && (
                   <div className="overflow-hidden rounded-2xl border border-[#E2E6EC] bg-white">
                     <div className="border-b border-[#E2E6EC] px-6 py-3.5 text-xs font-medium text-[#6E7C8E]">
-                      {uiLang === 'ru' ? 'Сводка по темам' : 'Statistici pe teme'}
+                      {uiLang === 'ru'
+                        ? 'Уникальные темы по тестам, занятиям и ошибкам'
+                        : 'Teme unice din teste, sesiuni și erori'}
                     </div>
                     <div className="divide-y divide-[#E2E6EC]">
-                      {snapshot.problemTopics.map((topic) => (
+                      {snapshot.topicSummaries.map((topic) => (
                         <div
                           key={`${topic.subjectId}-${topic.topicTitle}`}
                           className="flex flex-wrap items-center justify-between gap-3 px-6 py-4"
                         >
-                          <div className="min-w-0">
+                          <div className="min-w-0 space-y-0.5">
                             <p className="text-sm font-semibold text-[#141923]">{topic.topicTitle}</p>
-                            <p className="text-xs text-[#6E7C8E]">
+                            <p className="text-xs text-[#6E7C8E] tabular-nums">
                               {resolveSubjectTitle(topic.subjectId, uiLang, ownerUid)}
+                              {topic.quizAttemptsCount > 0 &&
+                                (uiLang === 'ru'
+                                  ? ` · Тестов: ${topic.quizAttemptsCount}`
+                                  : ` · Teste: ${topic.quizAttemptsCount}`)}
+                              {topic.sessionsCount > 0 &&
+                                (uiLang === 'ru'
+                                  ? ` · Сессий: ${topic.sessionsCount}`
+                                  : ` · Sesiuni: ${topic.sessionsCount}`)}
+                              {topic.lastActivityAt && ` · ${topic.lastActivityAt.slice(0, 10)}`}
                             </p>
                           </div>
-                          <p className="text-xs font-medium text-[#8C4A1C] tabular-nums whitespace-nowrap shrink-0">
-                            {interpolate(t.unresolvedCount, { count: topic.unresolvedErrorsCount })}
-                          </p>
+                          <div className="flex flex-wrap items-center gap-2 text-xs tabular-nums whitespace-nowrap shrink-0">
+                            {topic.latestAccuracyPercent !== null && (
+                              <span
+                                className={`rounded-md px-2 py-0.5 font-semibold ${
+                                  topic.latestAccuracyPercent >= 75
+                                    ? 'bg-[#EDF7F3] text-[#124532]'
+                                    : 'bg-[#FAF3EA] text-[#8C4A1C]'
+                                }`}
+                              >
+                                {topic.latestAccuracyPercent}%
+                              </span>
+                            )}
+                            {topic.unresolvedErrorsCount > 0 ? (
+                              <span className="font-medium text-[#8C4A1C]">
+                                {interpolate(t.unresolvedCount, { count: topic.unresolvedErrorsCount })}
+                              </span>
+                            ) : topic.needsReview ? (
+                              <span className="font-medium text-[#8C4A1C]">
+                                {uiLang === 'ru' ? 'Стоит повторить' : 'De recapitulat'}
+                              </span>
+                            ) : (
+                              <span className="font-medium text-[#1E6B52]">
+                                {uiLang === 'ru' ? 'Пройдено' : 'Parcurs'}
+                              </span>
+                            )}
+                          </div>
                         </div>
                       ))}
                     </div>
@@ -576,14 +693,96 @@ export function ParentCabinet({
         );
       })()}
 
-      {section === 'recommendations' && (
-        <EmptyState
-          icon={Lightbulb}
-          meta={t.emptyRecMeta}
-          title={t.emptyRecTitle}
-          description={t.emptyRecDesc}
-        />
-      )}
+      {section === 'recommendations' && (() => {
+        const meta = snapshot.recommendationsMeta;
+        const toneBorder: Record<RecommendationTone, string> = {
+          attention: 'border-l-[#8F4F0E] bg-[#FFFDFB]',
+          progress: 'border-l-[#1E4E68] bg-white',
+          strength: 'border-l-[#1E6B4F] bg-[#FBFEFC]',
+          pace: 'border-l-[#6E7C8E] bg-white',
+        };
+
+        return (
+          <div className="space-y-4">
+            <div className="flex flex-col gap-3 rounded-2xl border border-[#E2E6EC] bg-white p-5 sm:flex-row sm:items-center sm:justify-between">
+              <div className="min-w-0 space-y-1">
+                <div className="flex items-center gap-2 text-xs font-semibold text-[#1E4E68]">
+                  <Lightbulb className="h-4 w-4 shrink-0" aria-hidden="true" />
+                  <span>
+                    {meta.tier === 'detailed'
+                      ? uiLang === 'ru'
+                        ? 'Подробный разбор'
+                        : 'Analiză detaliată'
+                      : meta.tier === 'initial'
+                        ? uiLang === 'ru'
+                          ? 'Первичная рекомендация'
+                          : 'Recomandare inițială'
+                        : uiLang === 'ru'
+                          ? 'Ожидание данных'
+                          : 'Se așteaptă date'}
+                  </span>
+                </div>
+                <p className="text-sm leading-relaxed text-[#141923]">{meta.statusText}</p>
+                <p className="text-xs text-[#6E7C8E] tabular-nums">
+                  {uiLang === 'ru'
+                    ? `Расчёт по сохранённым результатам (тестов: ${meta.evaluatedQuizzesCount}, сессий: ${meta.evaluatedSessionsCount}, открытых ошибок: ${meta.unresolvedErrorsCount}) · без расхода квоты AI.`
+                    : `Calcul din rezultatele salvate (teste: ${meta.evaluatedQuizzesCount}, sesiuni: ${meta.evaluatedSessionsCount}, greșeli deschise: ${meta.unresolvedErrorsCount}) · fără consum de cotă AI.`}
+                </p>
+              </div>
+
+              <button
+                type="button"
+                disabled={refreshingData}
+                onClick={() => void handleRefreshRecommendations()}
+                className="inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-xl border border-[#1E4E68]/30 bg-[#F4F8FA] px-4 text-xs font-semibold text-[#1E4E68] transition-colors hover:bg-[#E9F0F4] disabled:cursor-not-allowed disabled:opacity-60 whitespace-nowrap shrink-0"
+              >
+                <RefreshCw
+                  className={`h-3.5 w-3.5 ${refreshingData ? 'animate-spin' : ''}`}
+                  aria-hidden="true"
+                />
+                <span>
+                  {uiLang === 'ru' ? 'Обновить советы' : 'Actualizează sfaturile'}
+                </span>
+              </button>
+            </div>
+
+            {recNotice && (
+              <p role="status" className="rounded-xl bg-[#E9F0F4] px-4 py-2.5 text-xs font-medium text-[#173E53]">
+                {recNotice}
+              </p>
+            )}
+
+            {snapshot.recommendations.length === 0 ? (
+              <EmptyState
+                icon={Lightbulb}
+                meta={t.emptyRecMeta}
+                title={t.emptyRecTitle}
+                description={t.emptyRecDesc}
+              />
+            ) : (
+              <div className="space-y-3">
+                {snapshot.recommendations.map((rec) => {
+                  const toneClass = toneBorder[rec.tone ?? 'progress'];
+                  return (
+                    <article
+                      key={rec.id}
+                      className={`rounded-2xl border border-[#E2E6EC] border-l-4 p-5 space-y-1.5 ${toneClass}`}
+                    >
+                      <h2 className="font-editorial text-base font-semibold text-[#141923]">
+                        {rec.title}
+                      </h2>
+                      <p className="text-sm leading-relaxed text-[#526071]">{rec.description}</p>
+                      {rec.actionHint && (
+                        <p className="pt-1 text-xs font-medium text-[#1E4E68]">{rec.actionHint}</p>
+                      )}
+                    </article>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        );
+      })()}
 
       {section === 'settings' && (
         <ParentSettings

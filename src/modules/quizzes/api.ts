@@ -16,7 +16,7 @@ export interface GenerateQuizResponse {
   curriculumAlignment?: CurriculumAlignment;
 }
 
-const REQUEST_TIMEOUT_MS = 60000;
+const REQUEST_TIMEOUT_MS = 75000;
 
 function mapQuizHttpError(status: number, lang: UiLanguage, serverMessage?: string): string {
   const statusTag = status > 0 ? ` (HTTP ${status})` : '';

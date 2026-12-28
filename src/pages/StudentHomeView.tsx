@@ -132,8 +132,8 @@ export function StudentHomeView({
         </h1>
         <p className="max-w-2xl text-sm leading-relaxed text-[#526071]">
           {uiLang === 'ru'
-            ? 'Выбери предмет и введи тему урока — объяснение и тест готовы сразу, без загрузки PDF.'
-            : 'Alege materia și introdu tema lecției — explicația și testul sunt gata imediat, fără încărcare PDF.'}
+            ? 'Выбери предмет и введи тему урока — объяснение и тест готовы сразу.'
+            : 'Alege materia și introdu tema lecției — explicația și testul sunt gata imediat.'}
         </p>
       </div>
 
