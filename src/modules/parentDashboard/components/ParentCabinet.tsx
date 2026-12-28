@@ -48,8 +48,6 @@ interface ParentCabinetProps {
   onChangeUiLang: (lang: UiLanguage) => void;
   selectedProfileId: string | null;
   onSelectProfileId: (profileId: string | null) => void;
-  testMode: boolean;
-  onToggleTestMode: (enabled: boolean) => void;
   onProfilesChanged: (profiles: StudentProfile[]) => void;
   onProfileDeleted?: (deletedProfileId: string, nextProfiles: StudentProfile[]) => void;
   onParentPinChanged: () => void;
@@ -131,8 +129,6 @@ export function ParentCabinet({
   onChangeUiLang,
   selectedProfileId,
   onSelectProfileId,
-  testMode,
-  onToggleTestMode,
   onProfilesChanged,
   onProfileDeleted,
   onParentPinChanged,
@@ -595,8 +591,6 @@ export function ParentCabinet({
           parentUser={parentUser}
           uiLang={uiLang}
           onChangeUiLang={onChangeUiLang}
-          testMode={testMode}
-          onToggleTestMode={onToggleTestMode}
           onProfilesChanged={onProfilesChanged}
           onProfileDeleted={onProfileDeleted}
           onSubjectsChanged={onSubjectsChanged}

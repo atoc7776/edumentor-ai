@@ -223,6 +223,56 @@ const TOPICS_BY_SUBJECT_AND_BAND: Record<
   },
 };
 
+export type AgeGroup = '1-4' | '5-8' | '9-12';
+
+export function getAgeGroupForGrade(grade: number): AgeGroup {
+  const safe = Math.max(1, Math.min(12, Math.round(Number(grade) || 6)));
+  if (safe <= 4) return '1-4';
+  if (safe <= 8) return '5-8';
+  return '9-12';
+}
+
+const PRIMARY_TOPICS_BY_SUBJECT: Record<string, BilingualTopic[]> = {
+  matematica: [
+    { ru: 'Сложение и вычитание в пределах 100', ro: 'Adunarea și scăderea în concentrul 0–100' },
+    { ru: 'Таблица умножения и деления', ro: 'Tabla înmulțirii și a împărțirii' },
+    { ru: 'Задачи в два действия', ro: 'Probleme cu două operații' },
+    { ru: 'Периметр квадрата и прямоугольника', ro: 'Perimetrul pătratului și dreptunghiului' },
+  ],
+  limba_romana: [
+    { ru: 'Звуки, буквы и слоги', ro: 'Sunetele, literele și silabele' },
+    { ru: 'Предложение и знаки препинания', ro: 'Propoziția și semnele de punctuație' },
+    { ru: 'Пересказ короткой сказки или рассказа', ro: 'Povestirea unui text scurt' },
+    { ru: 'Слова с близким и противоположным значением', ro: 'Cuvinte cu sens asemănător și opus' },
+  ],
+  istorie: [
+    { ru: 'Моя семья и родной край (Молдова)', ro: 'Familia mea și plaiul natal (Moldova)' },
+    { ru: 'Как жили люди в старину', ro: 'Cum trăiau oamenii în trecut' },
+    { ru: 'Штефан чел Маре — легенды и факты', ro: 'Ștefan cel Mare — legende și fapte' },
+    { ru: 'Праздники и традиции нашего края', ro: 'Sărbători și tradiții din Moldova' },
+  ],
+  biologia: [
+    { ru: 'Времена года и изменения в природе', ro: 'Anotimpurile și schimbările din natură' },
+    { ru: 'Части растения: корень, стебель, лист, цветок', ro: 'Părțile plantei: rădăcină, tulpină, frunză, floare' },
+    { ru: 'Домашние и дикие животные', ro: 'Animale domestice și sălbatice' },
+    { ru: 'Как беречь природу и здоровье', ro: 'Cum protejăm natura și sănătatea' },
+  ],
+  geografia: [
+    { ru: 'Стороны света: север, юг, восток, запад', ro: 'Punctele cardinale: nord, sud, est, vest' },
+    { ru: 'Реки, леса и холмы Молдовы', ro: 'Râurile, pădurile și dealurile Moldovei' },
+    { ru: 'Погода и наблюдения за природой', ro: 'Vremea și observarea naturii' },
+  ],
+  informatica: [
+    { ru: 'Безопасность за компьютером и в интернете', ro: 'Siguranța la calculator și pe internet' },
+    { ru: 'Пошаговые действия (простые алгоритмы)', ro: 'Pași ordonați (algoritmi simpli)' },
+  ],
+  limba_engleza: [
+    { ru: 'Приветствие, семья и цвета', ro: 'Salutări, familie și culori' },
+    { ru: 'Числа от 1 до 20 и школьные предметы', ro: 'Numerele 1–20 și obiectele școlare' },
+    { ru: 'Животные и простые фразы I like / I have', ro: 'Animale și propoziții simple I like / I have' },
+  ],
+};
+
 function getGradeBand(grade: GradeLevel): 'low' | 'mid' | 'high' {
   if (grade <= 6) return 'low';
   if (grade <= 9) return 'mid';
@@ -234,6 +284,15 @@ export function getSuggestedTopicsForSubject(
   grade: GradeLevel,
   lang: UiLanguage,
 ): string[] {
+  if (grade <= 4) {
+    const primary = PRIMARY_TOPICS_BY_SUBJECT[subjectId];
+    if (primary) {
+      return primary.map((item) => item[lang]);
+    }
+    return lang === 'ro'
+      ? ['Ideile principale ale lecției', 'Cuvinte noi și explicații simple', 'Exemple din viața de zi cu zi']
+      : ['Главные идеи урока', 'Новые слова простыми словами', 'Примеры из повседневной жизни'];
+  }
   const band = getGradeBand(grade);
   const entry = TOPICS_BY_SUBJECT_AND_BAND[subjectId];
   if (entry) {

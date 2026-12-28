@@ -1,6 +1,5 @@
 import { BarChart3 } from 'lucide-react';
 import { EmptyState } from '@/src/components/EmptyState';
-import { InspectionNote } from '@/src/components/InspectionNote';
 import { listErrorRecords } from '@/src/modules/errorAnalysis/service';
 import { listQuizAttempts } from '@/src/modules/quizzes/service';
 import { listSubjects, resolveSubjectTitle } from '@/src/modules/textbookBase';
@@ -28,7 +27,6 @@ interface StudentProgressViewProps {
   grade: GradeLevel;
   uiLang: UiLanguage;
   activeSubjectIds?: SubjectId[];
-  testMode: boolean;
   isDemoMode?: boolean;
 }
 
@@ -38,7 +36,6 @@ export function StudentProgressView({
   grade,
   uiLang,
   activeSubjectIds,
-  testMode,
   isDemoMode = false,
 }: StudentProgressViewProps) {
   const t = UI_TEXT[uiLang].progress;
@@ -119,12 +116,6 @@ export function StudentProgressView({
         </h1>
         <p className="max-w-2xl text-sm leading-relaxed text-[#526071]">{t.subtitle}</p>
       </div>
-
-      <InspectionNote enabled={testMode} title={uiLang === 'ru' ? 'Модуль progress' : 'Modulul progress'}>
-        {uiLang === 'ru'
-          ? 'Показатели вычисляются из реальных записей (localStorage + Firestore). История не очищается при смене класса или предметов.'
-          : 'Indicatorii sunt calculați din înregistrări reale (localStorage + Firestore). Istoricul nu se șterge la schimbarea clasei sau a materiilor.'}
-      </InspectionNote>
 
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
         <div className="rounded-2xl border border-[#E2E6EC] bg-white p-5">

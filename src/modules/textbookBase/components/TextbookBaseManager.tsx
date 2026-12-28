@@ -151,7 +151,7 @@ export function TextbookBaseManager({
   const [manualChapterBook, setManualChapterBook] = useState<TextbookRecord | null>(null);
   const [bulkCleanupOpen, setBulkCleanupOpen] = useState(false);
   const [bulkCleanupGrade, setBulkCleanupGrade] = useState<GradeLevel>(
-    activeProfile && activeProfile.grade > 5 ? ((activeProfile.grade - 1) as GradeLevel) : 6,
+    activeProfile && activeProfile.grade > 1 ? ((activeProfile.grade - 1) as GradeLevel) : 6,
   );
   const [bulkCleanupMode, setBulkCleanupMode] = useState<'delete' | 'archive'>('delete');
   const [showArchiveBlock, setShowArchiveBlock] = useState(false);
@@ -163,7 +163,7 @@ export function TextbookBaseManager({
     setTargetStudentId(activeProfile.id);
     setTargetGrade(clampGradeLevel(activeProfile.grade, 6));
     setTargetLanguage(activeProfile.language === 'ru' ? 'ru' : 'ro');
-    if (activeProfile.grade > 5) {
+    if (activeProfile.grade > 1) {
       setBulkCleanupGrade((activeProfile.grade - 1) as GradeLevel);
     }
     setActiveBookId(null);

@@ -49,7 +49,7 @@ const ROMAN_ALL: Record<number, string> = {
 
 function clampToSupportedGrade(value: number): GradeLevel | null {
   const rounded = Math.round(value);
-  if (Number.isFinite(rounded) && rounded >= 5 && rounded <= 12) {
+  if (Number.isFinite(rounded) && rounded >= 1 && rounded <= 12) {
     return rounded as GradeLevel;
   }
   return null;
@@ -138,9 +138,9 @@ export function buildCurriculumAlignment(params: {
 
   const rawTarget =
     status === 'out_of_grade_higher'
-      ? recClean.find((g) => g >= 5 && g <= 12) ?? null
+      ? recClean.find((g) => g >= 1 && g <= 12) ?? null
       : status === 'out_of_grade_lower'
-        ? [...recClean].reverse().find((g) => g >= 5 && g <= 12) ?? null
+        ? [...recClean].reverse().find((g) => g >= 1 && g <= 12) ?? null
         : minRec;
   const preferredTarget: GradeLevel | null =
     rawTarget === null ? null : clampToSupportedGrade(rawTarget);

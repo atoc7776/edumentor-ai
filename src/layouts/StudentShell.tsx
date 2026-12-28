@@ -8,7 +8,7 @@ import {
   Users,
 } from 'lucide-react';
 import { LanguageToggle } from '@/src/components/LanguageToggle';
-import { LogoLongPress } from '@/src/components/LogoLongPress';
+import { BrandLogo } from '@/src/components/BrandLogo';
 import { ModeToggle } from '@/src/components/ModeToggle';
 import { PWAInstallButton } from '@/src/components/PWAInstallButton';
 import type { StudentProfile } from '@/src/modules/profiles';
@@ -21,8 +21,6 @@ interface StudentShellProps {
   activeTab: StudentTabId;
   uiLang: UiLanguage;
   onChangeUiLang: (lang: UiLanguage) => void;
-  testMode: boolean;
-  onToggleTestMode: () => void;
   onSelectTab: (tab: StudentTabId) => void;
   onSwitchProfile: () => void;
   onOpenParent: () => void;
@@ -45,8 +43,6 @@ export function StudentShell({
   activeTab,
   uiLang,
   onChangeUiLang,
-  testMode,
-  onToggleTestMode,
   onSelectTab,
   onSwitchProfile,
   onOpenParent,
@@ -65,11 +61,7 @@ export function StudentShell({
       {/* Desktop sidebar */}
       <aside className="hidden lg:flex lg:w-64 lg:shrink-0 lg:flex-col lg:border-r lg:border-[#E2E6EC] lg:bg-white">
         <div className="flex h-16 items-center border-b border-[#E2E6EC] px-6">
-          <LogoLongPress
-            onLongPress={onToggleTestMode}
-            onClick={() => onSelectTab('home')}
-            testMode={testMode}
-          />
+          <BrandLogo onClick={() => onSelectTab('home')} />
         </div>
 
         <nav
@@ -146,19 +138,6 @@ export function StudentShell({
           </div>
         )}
 
-        {testMode && (
-          <div className="flex items-center justify-between gap-4 border-b border-[#E5C9A8] bg-[#FAF3EA] px-4 py-1.5 text-xs text-[#5C3409] sm:px-6">
-            <span className="truncate font-medium">{c.testModeBannerStudent}</span>
-            <button
-              type="button"
-              onClick={onToggleTestMode}
-              className="font-semibold text-[#8F4F0E] hover:underline whitespace-nowrap shrink-0"
-            >
-              {c.off}
-            </button>
-          </div>
-        )}
-
         {/* Desktop sticky top header */}
         <header className="sticky top-0 z-30 hidden h-16 items-center justify-between gap-4 border-b border-[#E2E6EC] bg-white/95 px-6 backdrop-blur-md lg:flex lg:px-10">
           <div className="flex min-w-0 items-center gap-2.5 text-sm">
@@ -185,10 +164,8 @@ export function StudentShell({
         {/* Mobile compact top bar */}
         <header className="sticky top-0 z-30 flex w-full min-w-0 items-center gap-2 border-b border-[#E2E6EC] bg-white/95 px-2.5 py-2 backdrop-blur-md sm:px-3 lg:hidden">
           <div className="min-w-0 flex-1 overflow-hidden">
-            <LogoLongPress
-              onLongPress={onToggleTestMode}
+            <BrandLogo
               onClick={() => onSelectTab('home')}
-              testMode={testMode}
               responsiveShort
               className="w-full text-[15px] sm:text-base"
             />

@@ -32,7 +32,6 @@ export interface ParentAuthProvidersInfo {
 
 export interface ParentCloudSettings {
   exists: boolean;
-  testMode: boolean | null;
   hasPinFields: boolean;
   pinHash: PinHashRecord | null;
 }
@@ -192,35 +191,12 @@ export async function ensureParentAccountDocument(parent: ParentAuthUser): Promi
   }
 }
 
-export async function saveParentTestModeToCloud(
-  parent: ParentAuthUser,
-  testMode: boolean,
-): Promise<void> {
-  if (!db || !parent.emailVerified) return;
-  const path = `parents/${parent.uid}/settings/app`;
-  const ref = doc(db, 'parents', parent.uid, 'settings', 'app');
-  try {
-    await setDoc(
-      ref,
-      {
-        ownerUid: parent.uid,
-        testMode,
-        updatedAt: serverTimestamp(),
-      },
-      { merge: true },
-    );
-  } catch (error) {
-    handleFirestoreError(error, OperationType.WRITE, path);
-  }
-}
-
 /**
  * Сохраняет или удаляет хеш PIN-кода родителя (только соль и SHA-256) в parents/{parentUid}/settings/app.
  */
 export async function saveParentPinToCloud(
   parent: ParentAuthUser,
   pinHash: PinHashRecord | null,
-  fallbackTestMode = false,
 ): Promise<void> {
   if (!db || !parent.emailVerified) return;
   const path = `parents/${parent.uid}/settings/app`;
@@ -232,7 +208,6 @@ export async function saveParentPinToCloud(
     if (!snapshot.exists()) {
       await setDoc(ref, {
         ownerUid: parent.uid,
-        testMode: fallbackTestMode,
         ...(validPin
           ? {
               pinAlgorithm: 'SHA-256',
@@ -279,14 +254,14 @@ export async function loadParentSettingsFromCloud(
   parent: ParentAuthUser,
 ): Promise<ParentCloudSettings> {
   if (!db) {
-    return { exists: false, testMode: null, hasPinFields: false, pinHash: null };
+    return { exists: false, hasPinFields: false, pinHash: null };
   }
   const path = `parents/${parent.uid}/settings/app`;
   const ref = doc(db, 'parents', parent.uid, 'settings', 'app');
   try {
     const snapshot = await getDoc(ref);
     if (!snapshot.exists()) {
-      return { exists: false, testMode: null, hasPinFields: false, pinHash: null };
+      return { exists: false, hasPinFields: false, pinHash: null };
     }
     const data = snapshot.data();
     const hasPin =
@@ -295,7 +270,6 @@ export async function loadParentSettingsFromCloud(
       typeof data.pinHashHex === 'string';
     return {
       exists: true,
-      testMode: typeof data.testMode === 'boolean' ? data.testMode : null,
       hasPinFields: hasPin,
       pinHash: hasPin
         ? {
@@ -309,9 +283,4 @@ export async function loadParentSettingsFromCloud(
   } catch (error) {
     handleFirestoreError(error, OperationType.GET, path);
   }
-}
-
-export async function loadParentTestModeFromCloud(parent: ParentAuthUser): Promise<boolean | null> {
-  const settings = await loadParentSettingsFromCloud(parent);
-  return settings.testMode;
 }

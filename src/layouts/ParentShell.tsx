@@ -13,7 +13,7 @@ import {
   X,
 } from 'lucide-react';
 import { LanguageToggle } from '@/src/components/LanguageToggle';
-import { LogoLongPress } from '@/src/components/LogoLongPress';
+import { BrandLogo } from '@/src/components/BrandLogo';
 import { ModeToggle } from '@/src/components/ModeToggle';
 import { PWAInstallButton } from '@/src/components/PWAInstallButton';
 import { UI_TEXT, getParentNavItems } from '@/src/shared/i18n';
@@ -23,8 +23,6 @@ interface ParentShellProps {
   activeSection: ParentSectionId;
   uiLang: UiLanguage;
   onChangeUiLang: (lang: UiLanguage) => void;
-  testMode: boolean;
-  onToggleTestMode: () => void;
   onSelectSection: (section: ParentSectionId) => void;
   onExitParent: () => void;
   onLockParent?: () => void;
@@ -48,8 +46,6 @@ export function ParentShell({
   activeSection,
   uiLang,
   onChangeUiLang,
-  testMode,
-  onToggleTestMode,
   onSelectSection,
   onExitParent,
   onLockParent,
@@ -84,7 +80,7 @@ export function ParentShell({
       {/* Desktop sidebar */}
       <aside className="hidden lg:flex lg:w-72 lg:shrink-0 lg:flex-col lg:border-r lg:border-[#E2E6EC] lg:bg-white">
         <div className="flex h-16 items-center border-b border-[#E2E6EC] px-6">
-          <LogoLongPress onLongPress={onToggleTestMode} testMode={testMode} />
+          <BrandLogo />
         </div>
 
         <nav
@@ -153,19 +149,6 @@ export function ParentShell({
           </div>
         )}
 
-        {testMode && (
-          <div className="flex items-center justify-between gap-4 border-b border-[#E5C9A8] bg-[#FAF3EA] px-4 py-1.5 text-xs text-[#5C3409] sm:px-6">
-            <span className="truncate font-medium">{c.testModeBannerParent}</span>
-            <button
-              type="button"
-              onClick={onToggleTestMode}
-              className="font-semibold text-[#8F4F0E] hover:underline whitespace-nowrap shrink-0"
-            >
-              {c.off}
-            </button>
-          </div>
-        )}
-
         {/* Desktop sticky top header */}
         <header className="sticky top-0 z-30 hidden h-16 items-center justify-between gap-4 border-b border-[#E2E6EC] bg-white/95 px-6 backdrop-blur-md lg:flex lg:px-10">
           <div className="flex min-w-0 items-center gap-2.5 text-sm">
@@ -210,12 +193,7 @@ export function ParentShell({
               <Menu className="h-4.5 w-4.5" aria-hidden="true" />
             </button>
             <div className="min-w-0 flex-1 overflow-hidden">
-              <LogoLongPress
-                onLongPress={onToggleTestMode}
-                testMode={testMode}
-                responsiveShort
-                className="w-full text-[15px] sm:text-base"
-              />
+              <BrandLogo responsiveShort className="w-full text-[15px] sm:text-base" />
             </div>
             <div className="flex shrink-0 items-center gap-1 whitespace-nowrap sm:gap-1.5">
               <PWAInstallButton lang={uiLang} compact />

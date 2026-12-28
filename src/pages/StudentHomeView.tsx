@@ -7,7 +7,6 @@ import {
   RotateCcw,
   Sparkles,
 } from 'lucide-react';
-import { InspectionNote } from '@/src/components/InspectionNote';
 import { getOverallProgress } from '@/src/modules/progress';
 import { getProfileActiveSubjectIds, type StudentProfile } from '@/src/modules/profiles';
 import { listSubjects, resolveSubjectTitle } from '@/src/modules/textbookBase';
@@ -38,7 +37,6 @@ interface StudentHomeViewProps {
   profile: StudentProfile;
   parentUid: string | null;
   uiLang: UiLanguage;
-  testMode: boolean;
   isDemoMode?: boolean;
   onNavigate: (tab: StudentTabId) => void;
   onOpenSubject: (subjectId: SubjectId) => void;
@@ -50,7 +48,6 @@ export function StudentHomeView({
   profile,
   parentUid,
   uiLang,
-  testMode,
   isDemoMode = false,
   onNavigate,
   onOpenSubject,
@@ -139,15 +136,6 @@ export function StudentHomeView({
             : 'Alege materia și introdu tema lecției — explicația și testul sunt gata imediat, fără încărcare PDF.'}
         </p>
       </div>
-
-      <InspectionNote
-        enabled={testMode}
-        title={uiLang === 'ru' ? 'Режим обучения по теме' : 'Mod de studiu pe temă'}
-      >
-        {uiLang === 'ru'
-          ? `Профиль «${profile.displayName}» (${curriculumLabel}, ${gradeLabel}, ${langBadge}). Занятия и тесты работают напрямую по теме без обязательного PDF.`
-          : `Profil „${profile.displayName}” (${curriculumLabel}, ${gradeLabel}, ${langBadge}). Lecțiile și testele pornesc direct pe temă, fără PDF obligatoriu.`}
-      </InspectionNote>
 
       {/* Main topic-based learning launcher */}
       <div className="rounded-2xl border border-[#E2E6EC] bg-white p-6 sm:p-7 space-y-6">

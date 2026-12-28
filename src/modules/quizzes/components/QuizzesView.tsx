@@ -10,7 +10,6 @@ import {
   X,
   XCircle,
 } from 'lucide-react';
-import { InspectionNote } from '@/src/components/InspectionNote';
 import {
   recordQuizCompletion,
   sanitizeSessionChecks,
@@ -69,7 +68,6 @@ interface QuizzesViewProps {
   syncCloud: boolean;
   subjectId: SubjectId;
   activeSubjectIds?: SubjectId[];
-  testMode: boolean;
   isDemoMode?: boolean;
   initialChunks?: TextbookChunkRecord[] | null;
   initialTopicTitle?: string;
@@ -93,7 +91,6 @@ export function QuizzesView({
   syncCloud,
   subjectId,
   activeSubjectIds,
-  testMode,
   isDemoMode = false,
   initialChunks,
   initialTopicTitle,
@@ -512,12 +509,6 @@ export function QuizzesView({
           })}
         </div>
       </div>
-
-      <InspectionNote enabled={testMode} title={uiLang === 'ru' ? 'Тесты по теме (MEC)' : 'Teste pe temă (MEC)'}>
-        {uiLang === 'ru'
-          ? `Генерация тестов напрямую по теме для «${curriculumLabel}» (${gradeLabel}, ${langBadge}). Проверка ответов детерминирована (grader.ts).`
-          : `Generare directă pe temă conform „${curriculumLabel}” (${gradeLabel}, ${langBadge}). Verificarea este deterministă (grader.ts).`}
-      </InspectionNote>
 
       {activeQuiz ? (
         <div className="space-y-5">

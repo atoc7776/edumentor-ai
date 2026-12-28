@@ -1,7 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Check, RotateCcw } from 'lucide-react';
 import { EmptyState } from '@/src/components/EmptyState';
-import { InspectionNote } from '@/src/components/InspectionNote';
 import { markErrorResolved } from '@/src/modules/progress';
 import { DEMO_ERROR_RECORDS } from '@/src/shared/demoData';
 import {
@@ -21,7 +20,6 @@ interface ErrorReviewViewProps {
   uiLang: UiLanguage;
   parentUid: string | null;
   syncCloud: boolean;
-  testMode: boolean;
   isDemoMode?: boolean;
 }
 
@@ -31,7 +29,6 @@ export function ErrorReviewView({
   uiLang,
   parentUid,
   syncCloud,
-  testMode,
   isDemoMode = false,
 }: ErrorReviewViewProps) {
   const t = UI_TEXT[uiLang].errors;
@@ -65,12 +62,6 @@ export function ErrorReviewView({
         <p className="max-w-2xl text-sm leading-relaxed text-[#526071]">{t.subtitle}</p>
       </div>
 
-      <InspectionNote enabled={testMode} title={uiLang === 'ru' ? 'Модуль errorAnalysis' : 'Modulul errorAnalysis'}>
-        {uiLang === 'ru'
-          ? `Записей: ${errors.length}, открыто: ${unresolved.length}. История сохраняется с меткой класса при смене класса ученика.`
-          : `Înregistrări: ${errors.length}, deschise: ${unresolved.length}. Istoricul se păstrează cu eticheta clasei la promovare.`}
-      </InspectionNote>
-
       {unresolved.length === 0 ? (
         <EmptyState
           icon={RotateCcw}
@@ -82,7 +73,6 @@ export function ErrorReviewView({
         <div className="divide-y divide-[#E2E6EC] rounded-2xl border border-[#E2E6EC] bg-white">
           {unresolved.map((record) => {
             const primaryNote = uiLang === 'ru' ? record.noteRu || record.noteRo : record.noteRo || record.noteRu;
-            const secondaryNote = uiLang === 'ru' ? record.noteRo : record.noteRu;
             return (
               <div key={record.id} className="space-y-3 px-6 py-5">
                 <div className="flex flex-wrap items-start justify-between gap-3">
@@ -108,12 +98,6 @@ export function ErrorReviewView({
                   </button>
                 </div>
                 {primaryNote && <p className="text-sm leading-relaxed text-[#526071]">{primaryNote}</p>}
-                {testMode && secondaryNote && secondaryNote !== primaryNote && (
-                  <p className="rounded-xl bg-[#FAF3EA] px-3 py-2 text-xs text-[#5C3409]">
-                    {uiLang === 'ru' ? 'RO: ' : 'RU: '}
-                    {secondaryNote}
-                  </p>
-                )}
               </div>
             );
           })}

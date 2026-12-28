@@ -3,19 +3,6 @@ import type { PinHashRecord } from '@/src/shared/types';
 import { hashPin, isWebCryptoAvailable, verifyPin } from './crypto';
 import type { PinChallengeResult } from './types';
 
-export function getTestMode(): boolean {
-  return readStorage<boolean>(STORAGE_KEYS.testMode, false);
-}
-
-export function setTestMode(enabled: boolean): boolean {
-  writeStorage(STORAGE_KEYS.testMode, enabled);
-  return enabled;
-}
-
-export function toggleTestMode(): boolean {
-  return setTestMode(!getTestMode());
-}
-
 export function getParentPinRecord(): PinHashRecord | null {
   return readStorage<PinHashRecord | null>(STORAGE_KEYS.parentPin, null);
 }

@@ -7,13 +7,10 @@ import { StudentShell } from '@/src/layouts/StudentShell';
 import {
   ParentAuthPanel,
   ensureParentAccountDocument,
-  getTestMode,
   hasParentPin,
   isFirebaseConfigured,
   loadParentSettingsFromCloud,
-  saveParentTestModeToCloud,
   setParentPinRecord,
-  setTestMode as persistTestMode,
   signOutParent,
   subscribeParentAuth,
   testFirestoreConnection,
@@ -114,7 +111,6 @@ export default function App() {
     () => initialNav.parentSection ?? 'overview',
   );
   const [uiLang, setUiLangState] = useState<UiLanguage>(() => loadInitialUiLang());
-  const [testMode, setTestModeState] = useState<boolean>(() => getTestMode());
   const [pinPrompt, setPinPrompt] = useState<PinPromptState>(null);
   const [pinError, setPinError] = useState<string | null>(null);
   const [forgotParentPinOpen, setForgotParentPinOpen] = useState(false);
@@ -211,10 +207,6 @@ export default function App() {
     });
 
     const cloudSettings = await loadParentSettingsFromCloud(user);
-    if (cloudSettings.testMode !== null) {
-      persistTestMode(cloudSettings.testMode);
-      setTestModeState(cloudSettings.testMode);
-    }
     if (cloudSettings.hasPinFields && cloudSettings.pinHash) {
       setParentPinRecord(cloudSettings.pinHash);
       setParentPinVersion((v) => v + 1);
@@ -389,16 +381,6 @@ export default function App() {
       document.removeEventListener('visibilitychange', handleVisibility);
     };
   }, [isDemoMode, parentSection, parentUser, role, uiLang]);
-
-  const handleToggleTestMode = (nextValue?: boolean) => {
-    if (isDemoMode) return;
-    const resolved = typeof nextValue === 'boolean' ? nextValue : !testMode;
-    persistTestMode(resolved);
-    setTestModeState(resolved);
-    if (parentUser?.emailVerified) {
-      void saveParentTestModeToCloud(parentUser, resolved).catch(() => {});
-    }
-  };
 
   const handleEnterDemo = () => {
     setPinPrompt(null);
@@ -601,8 +583,6 @@ export default function App() {
         <ParentAuthPanel
           uiLang={uiLang}
           onChangeUiLang={handleChangeUiLang}
-          testMode={testMode}
-          onToggleTestMode={() => handleToggleTestMode()}
           onAuthenticated={(user) => {
             setIsDemoMode(false);
             setParentUser(user);
@@ -625,8 +605,6 @@ export default function App() {
           activeSection={parentSection}
           uiLang={uiLang}
           onChangeUiLang={handleChangeUiLang}
-          testMode={testMode}
-          onToggleTestMode={() => handleToggleTestMode()}
           onSelectSection={setParentSection}
           onExitParent={handleSwitchToStudent}
           onLockParent={handleLockParent}
@@ -643,8 +621,6 @@ export default function App() {
             onChangeUiLang={handleChangeUiLang}
             selectedProfileId={isDemoMode ? DEMO_PROFILE.id : parentSelectedProfileId}
             onSelectProfileId={setParentSelectedProfileId}
-            testMode={testMode}
-            onToggleTestMode={(enabled) => handleToggleTestMode(enabled)}
             onProfilesChanged={(next) => {
               if (isDemoMode || !parentUser) return;
               const scoped = next.filter((item) => item.ownerUid === parentUser.uid);
@@ -705,8 +681,6 @@ export default function App() {
           activeTab={studentTab}
           uiLang={uiLang}
           onChangeUiLang={handleChangeUiLang}
-          testMode={testMode}
-          onToggleTestMode={() => handleToggleTestMode()}
           onSelectTab={setStudentTab}
           onSwitchProfile={() => {
             if (isDemoMode) {
@@ -726,7 +700,6 @@ export default function App() {
               profile={activeProfile}
               parentUid={effectiveParentUid}
               uiLang={uiLang}
-              testMode={testMode}
               isDemoMode={isDemoMode}
               onNavigate={setStudentTab}
               onOpenSubject={handleOpenSubject}
@@ -744,7 +717,6 @@ export default function App() {
               syncCloud={canSyncCloud}
               subjectId={selectedSubjectId}
               activeSubjectIds={activeProfileSubjectIds}
-              testMode={testMode}
               isDemoMode={isDemoMode}
               initialTopic={pendingTutorTopic}
               autoAskInitialTopic={pendingTutorAutoAsk}
@@ -767,7 +739,6 @@ export default function App() {
               syncCloud={canSyncCloud}
               subjectId={selectedSubjectId}
               activeSubjectIds={activeProfileSubjectIds}
-              testMode={testMode}
               isDemoMode={isDemoMode}
               initialChunks={pendingQuizChunks}
               initialTopicTitle={pendingQuizTopic}
@@ -786,7 +757,6 @@ export default function App() {
               uiLang={uiLang}
               parentUid={effectiveParentUid}
               syncCloud={canSyncCloud}
-              testMode={testMode}
               isDemoMode={isDemoMode}
             />
           )}
@@ -798,7 +768,6 @@ export default function App() {
               grade={activeProfile.grade}
               uiLang={uiLang}
               activeSubjectIds={activeProfileSubjectIds}
-              testMode={testMode}
               isDemoMode={isDemoMode}
             />
           )}
@@ -813,8 +782,6 @@ export default function App() {
         isAuthenticated={Boolean(parentUser)}
         uiLang={uiLang}
         onChangeUiLang={handleChangeUiLang}
-        testMode={testMode}
-        onToggleTestMode={() => handleToggleTestMode()}
         onSelectProfile={handleRequestSelectProfile}
         onOpenParent={handleOpenParent}
         onEnterDemo={handleEnterDemo}
@@ -863,7 +830,6 @@ export default function App() {
         open={forgotParentPinOpen}
         parentUser={parentUser}
         canSyncCloud={canSyncCloud}
-        testMode={testMode}
         uiLang={uiLang}
         onCancel={() => setForgotParentPinOpen(false)}
         onResetComplete={({ mode, cloudSynced }) => {

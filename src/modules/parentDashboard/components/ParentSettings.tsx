@@ -1,7 +1,6 @@
 import { useRef, useState } from 'react';
 import {
   Cloud,
-  Eye,
   Globe,
   KeyRound,
   Lock,
@@ -63,8 +62,6 @@ interface ParentSettingsProps {
   parentUser: ParentAuthUser | null;
   uiLang: UiLanguage;
   onChangeUiLang: (lang: UiLanguage) => void;
-  testMode: boolean;
-  onToggleTestMode: (enabled: boolean) => void;
   onProfilesChanged: (profiles: StudentProfile[]) => void;
   onProfileDeleted?: (deletedProfileId: string, nextProfiles: StudentProfile[]) => void;
   onSubjectsChanged?: () => void;
@@ -86,8 +83,6 @@ export function ParentSettings({
   parentUser,
   uiLang,
   onChangeUiLang: _onChangeUiLang,
-  testMode,
-  onToggleTestMode,
   onProfilesChanged,
   onProfileDeleted,
   onSubjectsChanged,
@@ -385,7 +380,7 @@ export function ParentSettings({
 
     if (canWriteCloud && parentUser) {
       try {
-        await saveParentPinToCloud(parentUser, null, testMode);
+        await saveParentPinToCloud(parentUser, null);
         setFeedback(
           uiLang === 'ru'
             ? 'PIN-код родителя отключён (локально и в Firestore).'
@@ -416,7 +411,7 @@ export function ParentSettings({
         onParentPinChanged();
         if (canWriteCloud && parentUser) {
           try {
-            await saveParentPinToCloud(parentUser, record, testMode);
+            await saveParentPinToCloud(parentUser, record);
             setFeedback(
               uiLang === 'ru'
                 ? 'PIN-код родителя сохранён (SHA-256, локально и в Firestore).'
@@ -660,36 +655,7 @@ export function ParentSettings({
         )}
       </div>
 
-      {/* Режим «Тест / Проверка» */}
-      <div className="rounded-2xl border border-[#E2E6EC] bg-white p-6">
-        <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-          <div className="space-y-1">
-            <div className="flex items-center gap-2">
-              <Eye className="h-4 w-4 text-[#8F4F0E]" aria-hidden="true" />
-              <h2 className="font-editorial text-lg font-semibold text-[#141923]">
-                {t.testModeTitle}
-              </h2>
-            </div>
-            <p className="max-w-xl text-sm leading-relaxed text-[#526071]">{t.testModeDesc}</p>
-          </div>
-          <button
-            type="button"
-            role="switch"
-            aria-checked={testMode}
-            disabled={isDemoMode}
-            onClick={() => onToggleTestMode(!testMode)}
-            className={`inline-flex min-h-[44px] items-center justify-center rounded-xl px-4 py-2 text-sm font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-50 whitespace-nowrap shrink-0 ${
-              testMode
-                ? 'bg-[#8F4F0E] text-white hover:bg-[#75400B]'
-                : 'border border-[#CBD2DC] bg-[#F6F7F9] text-[#141923] hover:bg-[#E9F0F4]'
-            }`}
-          >
-            {testMode ? t.testModeOn : t.testModeOff}
-          </button>
-        </div>
-      </div>
-
-      {/* Профили учеников (5–12 классы) */}
+      {/* Профили учеников (1–12 классы) */}
       <div className="rounded-2xl border border-[#E2E6EC] bg-white p-6 space-y-5">
         <div className="space-y-1">
           <h2 className="font-editorial text-lg font-semibold text-[#141923]">

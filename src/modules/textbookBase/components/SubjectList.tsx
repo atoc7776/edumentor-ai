@@ -1,5 +1,4 @@
 import { ArrowRight, BookOpen, Clock3 } from 'lucide-react';
-import { InspectionNote } from '@/src/components/InspectionNote';
 import { getDemoChunksForSubject } from '@/src/shared/demoData';
 import {
   UI_TEXT,
@@ -28,7 +27,6 @@ interface SubjectListProps {
   selectedSubjectId: SubjectId;
   activeSubjectIds?: SubjectId[];
   onOpenSubject: (subjectId: SubjectId) => void;
-  testMode: boolean;
   isDemoMode?: boolean;
 }
 
@@ -40,7 +38,6 @@ export function SubjectList({
   selectedSubjectId,
   activeSubjectIds,
   onOpenSubject,
-  testMode,
   isDemoMode = false,
 }: SubjectListProps) {
   const allSubjects = listSubjects(isDemoMode ? null : parentUid);
@@ -84,12 +81,6 @@ export function SubjectList({
           {interpolate(t.subtitle, { grade: gradeLabel })}
         </p>
       </div>
-
-      <InspectionNote enabled={testMode} title={uiLang === 'ru' ? 'Модуль textbookBase' : 'Modulul textbookBase'}>
-        {uiLang === 'ru'
-          ? `Карточки показывают активные предметы ученика и число чистых фрагментов для класса «${gradeLabel}» (needsReview != true и без битых символов). Показано предметов: ${visibleSubjects.length}.`
-          : `Cardurile arată materiile active ale elevului și numărul real de fragmente curate pentru ${gradeLabel} (needsReview != true și fără simboluri defecte). Materii afișate: ${visibleSubjects.length}.`}
-      </InspectionNote>
 
       <div
         className={`grid grid-cols-1 gap-4 md:grid-cols-2 ${

@@ -194,7 +194,7 @@ export function resolveSubjectDescription(
   }
   if (found) {
     const raw = lang === 'ro' ? found.descriptionRo : found.descriptionRu;
-    return raw.replace(/^(Clasele V–XII|5–12 классы)/, g);
+    return raw.replace(/^(Clasele (?:I|V)–XII|(?:1|5)–12 классы)/, g);
   }
   return lang === 'ro'
     ? `${g} · Materie pregătită pentru manual și fragmente.`

@@ -74,10 +74,9 @@ service cloud.firestore {
     }
 
     function isValidParentSettings(data, parentUid) {
-      return data.keys().hasAll(['ownerUid', 'testMode', 'updatedAt'])
+      return data.keys().hasAll(['ownerUid', 'updatedAt'])
         && data.keys().hasOnly([
           'ownerUid',
-          'testMode',
           'pinAlgorithm',
           'pinSaltHex',
           'pinHashHex',
@@ -87,7 +86,6 @@ service cloud.firestore {
         && isValidId(data.ownerUid)
         && data.ownerUid == parentUid
         && data.ownerUid == request.auth.uid
-        && data.testMode is bool
         && hasValidOptionalPinFields(data)
         && data.updatedAt is timestamp;
     }
@@ -133,7 +131,7 @@ service cloud.firestore {
         && data.ownerUid == parentUid
         && data.ownerUid == request.auth.uid
         && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 60
-        && data.grade is int && data.grade >= 5 && data.grade <= 12
+        && data.grade is int && data.grade >= 1 && data.grade <= 12
         && data.language is string && data.language in ['ru', 'ro']
         && hasValidOptionalActiveSubjects(data)
         && hasValidOptionalPinFields(data)
@@ -243,7 +241,7 @@ service cloud.firestore {
         && isValidId(data.ownerUid) && data.ownerUid == parentUid && data.ownerUid == request.auth.uid
         && isValidId(data.studentId) && data.studentId == studentId
         && isValidSubjectId(data.subjectId)
-        && (!('grade' in data) || (data.grade is int && data.grade >= 5 && data.grade <= 12))
+        && (!('grade' in data) || (data.grade is int && data.grade >= 1 && data.grade <= 12))
         && (!('academicYear' in data) || isValidAcademicYear(data.academicYear))
         && (!('language' in data) || (data.language is string && data.language in ['ru', 'ro']))
         && data.topicTitle is string && data.topicTitle.size() >= 1 && data.topicTitle.size() <= 160
@@ -285,7 +283,7 @@ service cloud.firestore {
         && isValidId(data.studentId) && data.studentId == studentId
         && isValidId(data.quizId)
         && isValidSubjectId(data.subjectId)
-        && (!('grade' in data) || (data.grade is int && data.grade >= 5 && data.grade <= 12))
+        && (!('grade' in data) || (data.grade is int && data.grade >= 1 && data.grade <= 12))
         && (!('academicYear' in data) || isValidAcademicYear(data.academicYear))
         && (!('percentage' in data) || (data.percentage is int && data.percentage >= 0 && data.percentage <= 100))
         && hasValidOptionalWeakTopics(data)
@@ -328,7 +326,7 @@ service cloud.firestore {
         && isValidId(data.ownerUid) && data.ownerUid == parentUid && data.ownerUid == request.auth.uid
         && isValidId(data.studentId) && data.studentId == studentId
         && isValidSubjectId(data.subjectId)
-        && (!('grade' in data) || (data.grade is int && data.grade >= 5 && data.grade <= 12))
+        && (!('grade' in data) || (data.grade is int && data.grade >= 1 && data.grade <= 12))
         && (!('academicYear' in data) || isValidAcademicYear(data.academicYear))
         && data.topicTitle is string && data.topicTitle.size() >= 1 && data.topicTitle.size() <= 160
         && data.questionSummary is string && data.questionSummary.size() >= 1 && data.questionSummary.size() <= 300
@@ -375,7 +373,7 @@ service cloud.firestore {
         && data.authors is string && data.authors.size() <= 200
         && data.publisher is string && data.publisher.size() <= 160
         && data.year is int && data.year >= 1990 && data.year <= 2100
-        && data.grade is int && data.grade >= 5 && data.grade <= 12
+        && data.grade is int && data.grade >= 1 && data.grade <= 12
         && data.language is string && data.language in ['ru', 'ro']
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
@@ -449,7 +447,7 @@ service cloud.firestore {
       allow delete: if isVerifiedOwner(parentUid) && isValidId(parentUid);
 
       // -----------------------------------------------------------------------
-      // Parent Settings (e.g., hidden testMode flag)
+      // Parent Settings (salted SHA-256 PIN hash only)
       // -----------------------------------------------------------------------
       match /settings/{settingId} {
         allow get: if isValidId(parentUid) && isValidId(settingId) && isOwner(parentUid);
@@ -469,24 +467,13 @@ service cloud.firestore {
           && isValidParentSettings(incoming(), parentUid)
           && incoming().ownerUid == existing().ownerUid
           && incoming().updatedAt == request.time
-          && (
-            incoming().diff(existing()).affectedKeys().hasOnly(['testMode', 'updatedAt'])
-            || incoming().diff(existing()).affectedKeys().hasOnly([
-              'pinAlgorithm',
-              'pinSaltHex',
-              'pinHashHex',
-              'pinUpdatedAt',
-              'updatedAt'
-            ])
-            || incoming().diff(existing()).affectedKeys().hasOnly([
-              'testMode',
-              'pinAlgorithm',
-              'pinSaltHex',
-              'pinHashHex',
-              'pinUpdatedAt',
-              'updatedAt'
-            ])
-          );
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'pinAlgorithm',
+            'pinSaltHex',
+            'pinHashHex',
+            'pinUpdatedAt',
+            'updatedAt'
+          ]);
 
         allow delete: if isVerifiedOwner(parentUid) && isValidId(parentUid) && isValidId(settingId);
       }
@@ -514,7 +501,7 @@ service cloud.firestore {
           && incoming().createdAt == existing().createdAt
           && incoming().updatedAt == request.time
           && (
-            // Action: Rename profile, change grade (5-12), or change language (ru/ro)
+            // Action: Rename profile, change grade (1-12), or change language (ru/ro)
             incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'updatedAt'])
             || incoming().diff(existing()).affectedKeys().hasOnly(['grade', 'updatedAt'])
             || incoming().diff(existing()).affectedKeys().hasOnly(['language', 'updatedAt'])

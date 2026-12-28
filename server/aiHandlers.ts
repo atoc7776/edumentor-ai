@@ -10,7 +10,8 @@ import {
 
 export type SubjectId = string;
 export type UiLanguage = 'ru' | 'ro';
-export type GradeLevel = 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12;
+export type GradeLevel = 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12;
+export type AgeGroup = '1-4' | '5-8' | '9-12';
 export type ErrorCategory = 'chronology' | 'terminology' | 'comprehension' | 'carelessness' | 'other';
 export type QuizQuestionType = 'multiple_choice' | 'true_false' | 'short_answer';
 
@@ -109,6 +110,10 @@ async function callGeminiWithBackoff<T>(fn: () => Promise<T>): Promise<T> {
 }
 
 const ROMAN_GRADE: Record<GradeLevel, string> = {
+  1: 'I',
+  2: 'II',
+  3: 'III',
+  4: 'IV',
   5: 'V',
   6: 'VI',
   7: 'VII',
@@ -248,10 +253,37 @@ function ensurePostMethod(req: HttpRequestLike, res: HttpResponseLike): boolean 
 
 function clampGrade(value: unknown): GradeLevel {
   const num = Math.round(Number(value));
-  if (Number.isFinite(num) && num >= 5 && num <= 12) {
+  if (Number.isFinite(num) && num >= 1 && num <= 12) {
     return num as GradeLevel;
   }
   return 6;
+}
+
+function resolveAgeGroup(grade: GradeLevel, raw?: unknown): AgeGroup {
+  if (grade <= 4) return '1-4';
+  if (grade <= 8) return '5-8';
+  if (grade >= 9) return '9-12';
+  if (raw === '1-4' || raw === '5-8' || raw === '9-12') return raw;
+  return '5-8';
+}
+
+function getAgeGroupMiniCheckGuide(ageGroup: AgeGroup, lang: UiLanguage): string {
+  if (lang === 'ru') {
+    if (ageGroup === '1-4') {
+      return 'Мини-проверка (1–4 кл.): задавай в конце 1 очень короткий и простой вопрос в дружелюбном тоне, который легко понять с первого раза и на который можно ответить одним словом, числом или короткой фразой.';
+    }
+    if (ageGroup === '5-8') {
+      return 'Мини-проверка (5–8 кл.): задавай 1 живой вопрос на понимание связи «почему → что получилось». Если ребёнок ошибается, мягко подскажи направление вместо сухого «неверно».';
+    }
+    return 'Мини-проверка (9–12 кл.): задавай 1 точный вопрос в формате теста/экзамена на логику, аргумент или ключевую формулировку без воды.';
+  }
+  if (ageGroup === '1-4') {
+    return 'Mini-verificare (cl. I–IV): pune la final o singură întrebare foarte scurtă și simplă, prietenoasă, la care elevul poate răspunde cu un cuvânt, un număr sau o propoziție scurtă.';
+  }
+  if (ageGroup === '5-8') {
+    return 'Mini-verificare (cl. V–VIII): pune o întrebare firească de tip „de ce → ce a rezultat”. Dacă elevul greșește, oferă un indiciu blând în loc de un sec „greșit”.';
+  }
+  return 'Mini-verificare (cl. IX–XII): pune o întrebare concisă în stil de test/examen, axată pe logică, argumentare sau formulare exactă, fără umplutură.';
 }
 
 function normalizeUiLang(value: unknown): UiLanguage {
@@ -292,23 +324,24 @@ function formatSubjectLabel(
   return `${name} (clasa a ${ROMAN_GRADE[grade]}-a)`;
 }
 
-function getGradeAdaptationGuide(grade: GradeLevel, lang: UiLanguage): string {
+function getGradeAdaptationGuide(grade: GradeLevel, lang: UiLanguage, ageGroup?: AgeGroup): string {
+  const resolved = ageGroup ?? resolveAgeGroup(grade);
   if (lang === 'ru') {
-    if (grade <= 6) {
-      return `Уровень: ${grade} класс (10–12 лет). Объясняй просто, спокойно, с понятными примерами из текста учебника, без перегруженных академических терминов и без детского сюсюканья.`;
+    if (resolved === '1-4') {
+      return `Возрастная группа: 1–4 классы (сейчас ${grade} класс). Говори дружелюбно, простыми словами, с короткими предложениями и примерами из повседневной жизни (игрушки, магазин, двор, семья). Без канцелярита, без сложных терминов без пояснения и без сюсюканья. Мини-проверки делай короткими и понятными.`;
     }
-    if (grade <= 8) {
-      return `Уровень: ${grade} класс (12–14 лет). Давай чёткие причинно-следственные связи, используй стандартную школьную терминологию по предмету и аккуратную структуру ответа.`;
+    if (resolved === '5-8') {
+      return `Возрастная группа: 5–8 классы (сейчас ${grade} класс). Живой разговорный тон без канцелярита и заумных фраз. Объясняй через понятные причинно-следственные связи («почему это произошло и к чему привело»). Если ученик ошибается или путается — мягко давай подсказку, а не сухой упрёк.`;
     }
-    return `Уровень: ${grade} класс (14–18 лет). Объясняй аналитически и аргументированно, с точной академической терминологией и глубиной уровня старшей школы/лицея (строго опираясь на загруженные фрагменты).`;
+    return `Возрастная группа: 9–12 классы (сейчас ${grade} класс). Уважительный, деловой и лаконичный тон без воды и поучений. Делай акцент на логике, аргументах, точных терминах и формулировках, которые реально встречаются на тестах и экзаменах (в том числе BAC).`;
   }
-  if (grade <= 6) {
-    return `Nivel: clasa a ${ROMAN_GRADE[grade]}-a (10–12 ani). Explică simplu, calm, cu exemple concrete din fragment, fără termeni excesiv de dificili și fără ton infantil.`;
+  if (resolved === '1-4') {
+    return `Grupa de vârstă: clasele I–IV (clasa a ${ROMAN_GRADE[grade]}-a). Vorbește prietenos, cu cuvinte simple, propoziții scurte și exemple din viața de zi cu zi (jucării, magazin, curte, familie). Fără limbaj de lemn, fără termeni complicați neexplicați și fără ton infantil. Mini-verificările să fie scurte și ușor de înțeles.`;
   }
-  if (grade <= 8) {
-    return `Nivel: clasa a ${ROMAN_GRADE[grade]}-a (12–14 ani). Explică clar relațiile de cauză–efect, folosește terminologia școlară standard și o structură logică.`;
+  if (resolved === '5-8') {
+    return `Grupa de vârstă: clasele V–VIII (clasa a ${ROMAN_GRADE[grade]}-a). Ton viu, firesc, fără limbaj birocratic sau prețios. Explică limpede legăturile de cauză–efect („de ce s-a întâmplat și ce a urmat”). Dacă elevul greșește, oferă un indiciu prietenos, nu un reproș sec.`;
   }
-  return `Nivel: clasa a ${ROMAN_GRADE[grade]}-a (14–18 ani). Folosește un stil analitic, argumentat, cu terminologie de liceu și profunzime conceptuală (strict în limitele fragmentelor din manual).`;
+  return `Grupa de vârstă: clasele IX–XII (clasa a ${ROMAN_GRADE[grade]}-a). Ton respectuos, clar și la obiect, fără umplutură. Pune accent pe logică, argumente, termeni preciși și formulări utile la teste și examene (inclusiv BAC).`;
 }
 
 function getAiClient(): GoogleGenAI | null {
@@ -596,8 +629,11 @@ function buildTopicTutorSystemInstruction(
   customNameRu?: string,
   customNameRo?: string,
   detectedMismatch?: CurriculumAlignment | null,
+  ageGroup?: AgeGroup,
 ): string {
-  const gradeGuide = getGradeAdaptationGuide(grade, uiLang);
+  const resolvedAgeGroup = ageGroup ?? resolveAgeGroup(grade);
+  const gradeGuide = getGradeAdaptationGuide(grade, uiLang, resolvedAgeGroup);
+  const miniCheckGuide = getAgeGroupMiniCheckGuide(resolvedAgeGroup, uiLang);
   const subjectLabel = formatSubjectLabel(subjectId, grade, uiLang, customNameRu, customNameRo);
 
   const mismatchDirectiveRu = detectedMismatch
@@ -610,12 +646,13 @@ function buildTopicTutorSystemInstruction(
 
   if (uiLang === 'ru') {
     return [
-      `Ты — EduMentor AI, спокойный, ясный и терпеливый репетитор по программе «Молдова — Национальный куррикулум (MEC)» для ученика ${grade} класса.`,
+      `Ты — EduMentor AI, понятный и внимательный репетитор по программе «Молдова — Национальный куррикулум (MEC)» для ученика ${grade} класса.`,
       gradeGuide,
+      miniCheckGuide,
       `Предмет: ${subjectLabel}.`,
       mismatchDirectiveRu,
       'Обязательные правила:',
-      '1. Объясняй тему точно, понятно и структурированно (короткие абзацы, списки, ключевые термины, пример или мини-проверка в конце).',
+      '1. Объясняй тему точно, живо и структурированно (короткие абзацы, ключевые мысли, пример и уместная мини-проверка в конце).',
       hasAttachment
         ? '2. Ученик прикрепил дополнительный фрагмент текста или фото страницы. Сначала разбери именно материал из прикреплённого фрагмента/фото, а при необходимости кратко дополни по программе MEC.'
         : '2. Опирайся на содержание Национального куррикулума Республики Молдова (MEC) для указанного класса. Не выдумывай спорных фактов; если тема неясна, спокойно уточни её.',
@@ -627,12 +664,13 @@ function buildTopicTutorSystemInstruction(
   }
 
   return [
-    `Ești EduMentor AI, un meditator calm, clar și răbdător aliniat la «Moldova — Curriculumul Național (MEC)» pentru un elev din clasa a ${ROMAN_GRADE[grade]}-a.`,
+    `Ești EduMentor AI, un meditator clar și atent aliniat la «Moldova — Curriculumul Național (MEC)» pentru un elev din clasa a ${ROMAN_GRADE[grade]}-a.`,
     gradeGuide,
+    miniCheckGuide,
     `Materia: ${subjectLabel}.`,
     mismatchDirectiveRo,
     'Reguli obligatorii:',
-    '1. Explică tema clar, corect și structurat (paragrafe scurte, idei-cheie, un exemplu concret și, la nevoie, o întrebare scurtă de verificare).',
+    '1. Explică tema clar, firesc și structurat (paragrafe scurte, idei-cheie, un exemplu concret și o mini-verificare potrivită vârstei).',
     hasAttachment
       ? '2. Elevul a atașat un fragment de text sau o fotografie a unei pagini. Bazează explicația în primul rând pe materialul atașat și completează scurt conform Curriculumului Național (MEC).'
       : '2. Sprijină-te pe Curriculumul Național al Republicii Moldova (MEC) pentru clasa selectată. Nu inventa fapte; dacă cerința e neclară, cere politicos o clarificare.',
@@ -654,26 +692,28 @@ function buildTopicQuizSystemInstruction(
   options?: {
     quizScope?: QuizCurriculumScope;
     detectedMismatch?: CurriculumAlignment | null;
+    ageGroup?: AgeGroup;
   },
 ): string {
   const shortAnswerTarget = questionCount >= 7 ? '2' : '1–2';
-  const gradeGuide = getGradeAdaptationGuide(grade, uiLang);
+  const resolvedAgeGroup = options?.ageGroup ?? resolveAgeGroup(grade);
+  const gradeGuide = getGradeAdaptationGuide(grade, uiLang, resolvedAgeGroup);
   const subjectLabel = formatSubjectLabel(subjectId, grade, uiLang, customNameRu, customNameRo);
   const subjectGuidance = getQuizSubjectGuidance(subjectId, subjectLabel, uiLang);
   const quizScope = options?.quizScope ?? 'requested_topic';
   const detectedMismatch = options?.detectedMismatch ?? null;
   const difficultyGuide =
-    grade <= 6
+    resolvedAgeGroup === '1-4'
       ? uiLang === 'ru'
-        ? 'Сложность вопросов: базовая и понятная (главные понятия, факты, простые примеры).'
-        : 'Dificultate: accesibilă (noțiuni de bază, fapte clare, exemple simple).'
-      : grade <= 8
+        ? 'Сложность вопросов (1–4 кл.): короткие, очень понятные формулировки и примеры из жизни; открытый ответ — 1–2 простых слова или число.'
+        : 'Dificultate (cl. I–IV): enunțuri scurte, foarte clare, cu exemple din viața de zi cu zi; răspunsul scurt — 1–2 cuvinte simple sau un număr.'
+      : resolvedAgeGroup === '5-8'
         ? uiLang === 'ru'
-          ? 'Сложность вопросов: средняя (причинно-следственные связи, применение правил и терминов).'
-          : 'Dificultate: medie (relații cauză–efect, aplicarea regulilor și termenilor).'
+          ? 'Сложность вопросов (5–8 кл.): средняя, живые формулировки без канцелярита, акцент на причинно-следственных связях и мягких пояснениях.'
+          : 'Dificultate (cl. V–VIII): medie, formulări firești fără limbaj birocratic, accent pe cauză–efect și explicații prietenoase.'
         : uiLang === 'ru'
-          ? 'Сложность вопросов: повышенная, лицейская (анализ, точные определения, формулы, аргументация).'
-          : 'Dificultate: nivel de liceu (analiză, definiții precise, formule, argumentare).';
+          ? 'Сложность вопросов (9–12 кл.): уровень старшей школы/лицея, чёткие экзаменационные формулировки, логика и аргументация без воды.'
+          : 'Dificultate (cl. IX–XII): nivel de liceu, formulări clare de test/examen, logică și argumentare fără umplutură.';
 
   const scopeDirectiveRu =
     quizScope === 'current_grade_course'
@@ -777,23 +817,25 @@ function buildQuizSystemInstruction(
   questionCount: number,
   customNameRu?: string,
   customNameRo?: string,
+  ageGroup?: AgeGroup,
 ): string {
   const shortAnswerTarget = questionCount >= 7 ? '2' : '1–2';
-  const gradeGuide = getGradeAdaptationGuide(grade, uiLang);
+  const resolvedAgeGroup = ageGroup ?? resolveAgeGroup(grade);
+  const gradeGuide = getGradeAdaptationGuide(grade, uiLang, resolvedAgeGroup);
   const subjectLabel = formatSubjectLabel(subjectId, grade, uiLang, customNameRu, customNameRo);
   const subjectGuidance = getQuizSubjectGuidance(subjectId, subjectLabel, uiLang);
   const difficultyGuide =
-    grade <= 6
+    resolvedAgeGroup === '1-4'
       ? uiLang === 'ru'
-        ? 'Сложность вопросов: базовая и понятная (прямые факты, простые причины, главные термины).'
-        : 'Dificultate: accesibilă (fapte clare, cauze simple, termeni de bază).'
-      : grade <= 8
+        ? 'Сложность вопросов (1–4 кл.): простые и короткие формулировки, наглядные факты и примеры из жизни.'
+        : 'Dificultate (cl. I–IV): enunțuri simple și scurte, fapte clare și exemple din viața de zi cu zi.'
+      : resolvedAgeGroup === '5-8'
         ? uiLang === 'ru'
-          ? 'Сложность вопросов: средняя (связи между событиями/понятиями, применение терминов, сравнение фактов).'
-          : 'Dificultate: medie (relații cauză-efect, aplicarea noțiunilor, compararea faptelor).'
+          ? 'Сложность вопросов (5–8 кл.): средняя, без канцелярита, с акцентом на причинно-следственные связи и сравнение фактов.'
+          : 'Dificultate (cl. V–VIII): medie, fără limbaj birocratic, accent pe cauză–efect și compararea faptelor.'
         : uiLang === 'ru'
-          ? 'Сложность вопросов: повышенная, лицейская (анализ тезисов, точные определения, аргументация на основе текста).'
-          : 'Dificultate: nivel de liceu (analiză de text, definiții precise, argumentare pe baza fragmentelor).';
+          ? 'Сложность вопросов (9–12 кл.): уровень лицея, точные экзаменационные формулировки, логика и аргументация по тексту.'
+          : 'Dificultate (cl. IX–XII): nivel de liceu, formulări de examen, logică și argumentare pe baza fragmentelor.';
 
   if (uiLang === 'ru') {
     return [
@@ -1062,10 +1104,10 @@ export async function handleTutorAsk(req: HttpRequestLike, res: HttpResponseLike
 
   const subjectId = body.subjectId;
   const grade = clampGrade(body.grade);
+  const ageGroup = resolveAgeGroup(grade, body.ageGroup);
   const uiLang = normalizeUiLang(body.uiLang);
   const question =
     typeof body.question === 'string' ? body.question.trim().slice(0, MAX_QUESTION_LENGTH) : '';
-  const testMode = Boolean(body.testMode);
 
   if (!isSubjectId(subjectId)) {
     sendJson(res, 400, {
@@ -1117,6 +1159,7 @@ export async function handleTutorAsk(req: HttpRequestLike, res: HttpResponseLike
     `Programa / Программа: ${curriculumLabel}`,
     `Materie / Предмет: ${subjectLabel}`,
     `Clasa / Класс: ${grade}`,
+    `Grupa de vârstă / Возрастная группа: ${ageGroup}`,
     `Limba răspunsului / Язык ответа: ${uiLang === 'ru' ? 'Русский (с сохранением оригинальных терминов/цитат)' : 'Română'}`,
   ];
 
@@ -1184,6 +1227,7 @@ export async function handleTutorAsk(req: HttpRequestLike, res: HttpResponseLike
               customNameRu,
               customNameRo,
               ruleMismatch,
+              ageGroup,
             ),
         input: interactionInput,
         response_format: {
@@ -1298,7 +1342,7 @@ export async function handleTutorAsk(req: HttpRequestLike, res: HttpResponseLike
           }))
         : sources.slice(0, 4);
 
-    const noteRu = testMode ? sanitizeOutputText(parsed.noteRu, 500) : '';
+    const noteRu = sanitizeOutputText(parsed.noteRu, 500);
     const miniCheckEvaluation =
       history.length > 0 ? sanitizeMiniCheckEvaluation(parsed.miniCheckEvaluation) : undefined;
 
@@ -1337,6 +1381,7 @@ export async function handleQuizGenerate(
 
   const subjectId = body.subjectId;
   const grade = clampGrade(body.grade);
+  const ageGroup = resolveAgeGroup(grade, body.ageGroup);
   const uiLang = normalizeUiLang(body.uiLang);
   const rawCount = Number(body.questionCount);
   const questionCount = Number.isFinite(rawCount)
@@ -1402,6 +1447,7 @@ export async function handleQuizGenerate(
     `Programa / Программа: ${curriculumLabel}`,
     `Materie / Предмет: ${subjectLabel}`,
     `Clasa / Класс: ${grade}`,
+    `Grupa de vârstă / Возрастная группа: ${ageGroup}`,
     `Limba testului / Язык теста: ${uiLang === 'ru' ? 'Русский (с сохранением оригинальных терминов/цитат)' : 'Română'}`,
     `Tema principală: ${fallbackTopic}`,
     `Număr dorit de întrebări: ${questionCount}`,
@@ -1450,6 +1496,7 @@ export async function handleQuizGenerate(
               questionCount,
               customNameRu,
               customNameRo,
+              ageGroup,
             )
           : buildTopicQuizSystemInstruction(
               subjectId,
@@ -1462,6 +1509,7 @@ export async function handleQuizGenerate(
               {
                 quizScope,
                 detectedMismatch: quizRuleMismatch,
+                ageGroup,
               },
             ),
         input: interactionInput,

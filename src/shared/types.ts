@@ -6,7 +6,7 @@ export const DEFAULT_ACTIVE_SUBJECT_IDS: SubjectId[] = ['istorie', 'limba_romana
 
 export type SubjectStatus = 'active' | 'coming_soon';
 
-export const GRADE_LEVELS = [5, 6, 7, 8, 9, 10, 11, 12] as const;
+export const GRADE_LEVELS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12] as const;
 
 export type GradeLevel = (typeof GRADE_LEVELS)[number];
 
@@ -44,7 +44,7 @@ export interface PinHashRecord {
 
 export function clampGradeLevel(value: unknown, fallback: GradeLevel = 6): GradeLevel {
   const num = Number(value);
-  if (Number.isInteger(num) && num >= 5 && num <= 12) {
+  if (Number.isInteger(num) && num >= 1 && num <= 12) {
     return num as GradeLevel;
   }
   return fallback;

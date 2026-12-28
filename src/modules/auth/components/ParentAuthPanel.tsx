@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { KeyRound, MailCheck } from 'lucide-react';
+import { BrandLogo } from '@/src/components/BrandLogo';
 import { LanguageToggle } from '@/src/components/LanguageToggle';
-import { LogoLongPress } from '@/src/components/LogoLongPress';
 import { ModeToggle } from '@/src/components/ModeToggle';
 import { PWAInstallButton } from '@/src/components/PWAInstallButton';
 import type { UiLanguage } from '@/src/shared/types';
@@ -17,8 +17,6 @@ import {
 interface ParentAuthPanelProps {
   uiLang: UiLanguage;
   onChangeUiLang: (lang: UiLanguage) => void;
-  testMode: boolean;
-  onToggleTestMode: () => void;
   onAuthenticated: (user: ParentAuthUser) => void;
   onEnterDemo: () => void;
   onBack: () => void;
@@ -37,7 +35,7 @@ const COPY = {
     descMissing:
       'Параметры подключения ещё не заданы. Создание профилей и сохранение данных станут доступны после подключения аккаунта родителя. Пока вы можете открыть безопасный демо-просмотр (только чтение).',
     descAuth:
-      'Аккаунт родителя управляет профилями учеников (до 2, классы 5–12), PIN-кодами и синхронизацией прогресса.',
+      'Аккаунт родителя управляет профилями учеников (до 2, классы 1–12), PIN-кодами и синхронизацией прогресса.',
     missingTitle: 'Не заданы переменные окружения:',
     missingHint:
       'Добавьте параметры проекта в .env.local или в панель переменных окружения и включите вход по почте в консоли проекта.',
@@ -72,7 +70,7 @@ const COPY = {
     descMissing:
       'Parametrii de conectare nu sunt configurați încă. Crearea profilurilor și salvarea datelor vor fi disponibile după conectarea contului de părinte. Poți explora aplicația în modul demo (doar citire).',
     descAuth:
-      'Contul părintelui administrează profilurile elevilor (până la 2, clasele V–XII), codurile PIN și sincronizarea progresului.',
+      'Contul părintelui administrează profilurile elevilor (până la 2, clasele I–XII), codurile PIN și sincronizarea progresului.',
     missingTitle: 'Lipsesc variabilele de mediu:',
     missingHint:
       'Adaugă parametrii proiectului în .env.local și activează autentificarea prin email în consola proiectului.',
@@ -102,8 +100,6 @@ const COPY = {
 export function ParentAuthPanel({
   uiLang,
   onChangeUiLang,
-  testMode,
-  onToggleTestMode,
   onAuthenticated,
   onEnterDemo,
   onBack,
@@ -174,7 +170,7 @@ export function ParentAuthPanel({
     <div className="min-h-screen bg-[#F6F7F9] flex flex-col" lang={uiLang}>
       <header className="sticky top-0 z-30 border-b border-[#E2E6EC] bg-white/95 backdrop-blur-md">
         <div className="mx-auto flex w-full max-w-5xl flex-wrap items-center justify-between gap-2 px-4 py-2.5 sm:px-8 sm:py-3">
-          <LogoLongPress onLongPress={onToggleTestMode} testMode={testMode} />
+          <BrandLogo />
           <div className="flex items-center gap-2 shrink-0">
             <PWAInstallButton lang={uiLang} compact />
             <ModeToggle

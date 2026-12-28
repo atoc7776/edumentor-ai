@@ -18,7 +18,6 @@ interface ForgotParentPinModalProps {
   open: boolean;
   parentUser: ParentAuthUser | null;
   canSyncCloud: boolean;
-  testMode: boolean;
   uiLang: UiLanguage;
   onCancel: () => void;
   onResetComplete: (result: { mode: 'changed' | 'disabled'; cloudSynced: boolean }) => void;
@@ -83,7 +82,6 @@ export function ForgotParentPinModal({
   open,
   parentUser,
   canSyncCloud,
-  testMode,
   uiLang,
   onCancel,
   onResetComplete,
@@ -181,7 +179,7 @@ export function ForgotParentPinModal({
       let cloudSynced = false;
       if (canSyncCloud && parentUser) {
         try {
-          await saveParentPinToCloud(parentUser, record, testMode);
+          await saveParentPinToCloud(parentUser, record);
           cloudSynced = true;
         } catch {
           cloudSynced = false;
@@ -204,7 +202,7 @@ export function ForgotParentPinModal({
       let cloudSynced = false;
       if (canSyncCloud && parentUser) {
         try {
-          await saveParentPinToCloud(parentUser, null, testMode);
+          await saveParentPinToCloud(parentUser, null);
           cloudSynced = true;
         } catch {
           cloudSynced = false;

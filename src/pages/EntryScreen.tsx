@@ -1,7 +1,6 @@
 import { BookOpen, Eye, LogIn } from 'lucide-react';
-import { InspectionNote } from '@/src/components/InspectionNote';
+import { BrandLogo } from '@/src/components/BrandLogo';
 import { LanguageToggle } from '@/src/components/LanguageToggle';
-import { LogoLongPress } from '@/src/components/LogoLongPress';
 import { ModeToggle } from '@/src/components/ModeToggle';
 import { PWAInstallButton } from '@/src/components/PWAInstallButton';
 import {
@@ -18,8 +17,6 @@ interface EntryScreenProps {
   isAuthenticated: boolean;
   uiLang: UiLanguage;
   onChangeUiLang: (lang: UiLanguage) => void;
-  testMode: boolean;
-  onToggleTestMode: () => void;
   onSelectProfile: (profile: StudentProfile) => void;
   onOpenParent: () => void;
   onEnterDemo: () => void;
@@ -31,36 +28,17 @@ export function EntryScreen({
   isAuthenticated,
   uiLang,
   onChangeUiLang,
-  testMode,
-  onToggleTestMode,
   onSelectProfile,
   onOpenParent,
   onEnterDemo,
 }: EntryScreenProps) {
   const t = UI_TEXT[uiLang].entry;
-  const c = UI_TEXT[uiLang].common;
 
   return (
     <div className="min-h-screen bg-[#F6F7F9] flex flex-col" lang={uiLang}>
-      {testMode && (
-        <div
-          lang={uiLang}
-          className="flex items-center justify-between gap-4 border-b border-[#E5C9A8] bg-[#FAF3EA] px-4 py-2 text-xs text-[#5C3409]"
-        >
-          <span className="font-medium truncate">{c.testModeBannerEntry}</span>
-          <button
-            type="button"
-            onClick={onToggleTestMode}
-            className="font-semibold text-[#8F4F0E] hover:underline whitespace-nowrap shrink-0"
-          >
-            {c.off}
-          </button>
-        </div>
-      )}
-
       <header className="sticky top-0 z-30 border-b border-[#E2E6EC] bg-white/95 backdrop-blur-md">
         <div className="mx-auto flex w-full max-w-6xl flex-wrap items-center justify-between gap-2 px-4 py-2.5 sm:px-8 sm:py-3">
-          <LogoLongPress onLongPress={onToggleTestMode} testMode={testMode} />
+          <BrandLogo />
           <div className="flex items-center gap-2 shrink-0">
             <PWAInstallButton lang={uiLang} compact />
             <ModeToggle
@@ -104,12 +82,6 @@ export function EntryScreen({
                     </p>
                   </div>
 
-                  <InspectionNote enabled={testMode} title={uiLang === 'ru' ? 'Вход и профили' : 'Acces și profiluri'}>
-                    {uiLang === 'ru'
-                      ? 'Открытый PIN нигде не хранится. Сохраняется только соль и хеш SHA-256. Новых учеников можно создавать только в кабинете родителя.'
-                      : 'Codul PIN nu este salvat în clar. Se păstrează doar sarea și hash-ul SHA-256. Elevii noi se creează doar în cabinetul părintelui.'}
-                  </InspectionNote>
-
                   <ProfileSwitcher
                     profiles={profiles}
                     activeProfileId={activeProfileId}
@@ -128,12 +100,6 @@ export function EntryScreen({
                       {t.signInRequiredDesc}
                     </p>
                   </div>
-
-                  <InspectionNote enabled={testMode} title={uiLang === 'ru' ? 'Защита профилей' : 'Protecția profilurilor'}>
-                    {uiLang === 'ru'
-                      ? 'Без входа родителя создание учеников, смена класса и запись прогресса отключены. Доступен только безопасный демо-режим.'
-                      : 'Fără autentificarea părintelui, crearea elevilor, schimbarea clasei și salvarea progresului sunt dezactivate. Doar modul demo este activ.'}
-                  </InspectionNote>
 
                   <div className="flex flex-col gap-3">
                     <button

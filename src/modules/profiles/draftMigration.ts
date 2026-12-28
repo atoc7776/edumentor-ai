@@ -81,7 +81,7 @@ export interface ImportLegacyResult {
 
 /**
  * Явный перенос локального черновика в аккаунт авторизованного родителя.
- * Проверяет ограничения firestore.rules (имя, класс 5–12, язык ro/ru, год, размер текста и кол-во профилей <= 2).
+ * Проверяет ограничения firestore.rules (имя, класс 1–12, язык ro/ru, год, размер текста и кол-во профилей <= 2).
  */
 export async function importLegacyDraftsToParent(
   parentUid: string,

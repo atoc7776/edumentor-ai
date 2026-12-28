@@ -1,5 +1,6 @@
 import type { TextbookChunkRecord } from '@/src/modules/textbookBase';
 import { fetchWithAiRateLimit } from '@/src/shared/aiRateLimit';
+import { getAgeGroupForGrade, type AgeGroup } from '@/src/shared/curriculum';
 import type { CurriculumAlignment, QuizCurriculumScope } from '@/src/shared/curriculumAlignment';
 import type { GradeLevel, SubjectId, UiLanguage } from '@/src/shared/types';
 import type { QuizQuestion } from './types';
@@ -66,6 +67,7 @@ export async function generateQuizApi(params: {
   imageBase64?: string;
   imageMimeType?: string;
   quizScope?: QuizCurriculumScope;
+  ageGroup?: AgeGroup;
 }): Promise<GenerateQuizResponse> {
   const { uiLang } = params;
   if (typeof navigator !== 'undefined' && navigator.onLine === false) {
@@ -100,6 +102,7 @@ export async function generateQuizApi(params: {
           imageBase64: params.imageBase64,
           imageMimeType: params.imageMimeType,
           quizScope: params.quizScope ?? 'requested_topic',
+          ageGroup: params.ageGroup ?? getAgeGroupForGrade(params.grade),
           chunks: (params.chunks ?? []).map((chunk) => ({
             id: chunk.id,
             chapter: chunk.chapter,

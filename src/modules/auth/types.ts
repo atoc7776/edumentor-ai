@@ -3,7 +3,6 @@ import type { PinHashRecord } from '@/src/shared/types';
 export interface AuthState {
   isParentUnlocked: boolean;
   hasParentPin: boolean;
-  testMode: boolean;
 }
 
 export interface PinChallengeResult {

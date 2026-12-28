@@ -11,7 +11,6 @@ import {
   Sparkles,
   X,
 } from 'lucide-react';
-import { InspectionNote } from '@/src/components/InspectionNote';
 import {
   computeChecksTotals,
   extractFallbackMiniCheck,
@@ -66,7 +65,6 @@ interface TutorWorkspaceProps {
   syncCloud: boolean;
   subjectId: SubjectId;
   activeSubjectIds?: SubjectId[];
-  testMode: boolean;
   isDemoMode?: boolean;
   initialTopic?: string;
   autoAskInitialTopic?: boolean;
@@ -180,7 +178,6 @@ export function TutorWorkspace({
   syncCloud,
   subjectId,
   activeSubjectIds,
-  testMode,
   isDemoMode = false,
   initialTopic = '',
   autoAskInitialTopic = false,
@@ -361,7 +358,6 @@ export function TutorWorkspace({
           imageBase64: attachedImage?.base64,
           imageMimeType: attachedImage?.mimeType,
           history: historyPayload,
-          testMode,
         });
 
         const mentorMessage: TutorMessage = {
@@ -507,7 +503,6 @@ export function TutorWorkspace({
       profileId,
       subjectId,
       syncCloud,
-      testMode,
       topicInput,
       uiLang,
     ],
@@ -649,12 +644,6 @@ export function TutorWorkspace({
           })}
         </div>
       </div>
-
-      <InspectionNote enabled={testMode} title={uiLang === 'ru' ? 'Режим по теме (MEC)' : 'Mod pe temă (MEC)'}>
-        {uiLang === 'ru'
-          ? `Уроки работают по программе «${curriculumLabel}» для ${gradeLabel} (${langBadge}) без обязательного PDF. Доступно опциональное вложение текста или фото.`
-          : `Lecțiile funcționează conform „${curriculumLabel}” pentru ${gradeLabel} (${langBadge}), fără PDF obligatoriu. Atașarea textului sau pozei este opțională.`}
-      </InspectionNote>
 
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
         <div className="space-y-4 lg:col-span-2">
@@ -925,14 +914,6 @@ export function TutorWorkspace({
                         </div>
                       )}
 
-                      {testMode && msg.role === 'mentor' && msg.noteRu && (
-                        <div
-                          lang="ru"
-                          className="rounded-xl bg-[#FAF3EA] px-3 py-2 text-xs text-[#5C3409]"
-                        >
-                          {msg.noteRu}
-                        </div>
-                      )}
                     </div>
                   </div>
                 ))

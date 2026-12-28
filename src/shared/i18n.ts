@@ -1,6 +1,10 @@
 import type { GradeLevel, ParentSectionId, StudentTabId, SubjectId, UiLanguage } from './types';
 
 const ROMANIAN_GRADE_ORDINALS: Record<GradeLevel, string> = {
+  1: 'I',
+  2: 'II',
+  3: 'III',
+  4: 'IV',
   5: 'V',
   6: 'VI',
   7: 'VII',
@@ -240,7 +244,7 @@ export function getParentNavItems(
       settings: {
         label: 'Setări',
         shortLabel: 'Setări',
-        subtitle: 'Profilurile elevilor (clasele V–XII), materiile, codurile PIN și modul de verificare.',
+        subtitle: 'Profilurile elevilor (clasele I–XII), materiile și codurile PIN.',
       },
     };
   }
@@ -285,7 +289,7 @@ export function getParentNavItems(
     settings: {
       label: 'Настройки',
       shortLabel: 'Настройки',
-      subtitle: 'Управление профилями учеников (5–12 классы), предметами, PIN-кодами и режимом проверки.',
+      subtitle: 'Управление профилями учеников (1–12 классы), предметами и PIN-кодами.',
     },
   };
 }
@@ -313,9 +317,6 @@ export const UI_TEXT = {
       language: 'Язык',
       pinActive: 'PIN включён',
       noPin: 'Без PIN',
-      testModeBannerStudent: 'Тест / Проверка · подсказки включены',
-      testModeBannerParent: 'Тест / Проверка · активен в режиме ученика',
-      testModeBannerEntry: 'Тест / Проверка · режим активен',
       langSwitchAria: 'Переключение языка интерфейса',
       modeSwitchAria: 'Переключение режима: ученик или родитель',
       studentMode: 'Ученик',
@@ -324,14 +325,14 @@ export const UI_TEXT = {
       add: 'Добавить',
     },
     entry: {
-      eyebrow: 'Классы 5–12 · Учебное пространство',
+      eyebrow: 'Классы 1–12 · Учебное пространство',
       heroTitle: 'Учись спокойно, в своём темпе.',
       heroDesc:
         'Выбери свой профиль, чтобы перейти к урокам, тестам и повторению ошибок. Все данные сохраняются на этом устройстве и при необходимости синхронизируются с Firestore.',
       istorieActive: 'Молдова — Национальный куррикулум (MEC)',
       romanaReady: 'Уроки и тесты по темам (RU / RO)',
       cardTitle: 'Кто занимается сейчас?',
-      cardDesc: 'Можно создать до {max} профилей учеников (5–12 классы).',
+      cardDesc: 'Можно создать до {max} профилей учеников (1–12 классы).',
       addProfile: 'Добавить профиль',
       emptyProfiles: 'Профили учеников ещё не созданы.',
       newStudentName: 'Имя ученика',
@@ -494,7 +495,7 @@ export const UI_TEXT = {
       avgAccuracy: 'Средняя точность',
       noProfilesMeta: 'Профили учеников: 0',
       noProfilesTitle: 'Сначала создайте профиль ученика',
-      noProfilesDesc: 'Перейдите в раздел «Настройки», чтобы добавить 1–2 учеников (5–12 классы) и при желании задать PIN-коды.',
+      noProfilesDesc: 'Перейдите в раздел «Настройки», чтобы добавить 1–2 учеников (1–12 классы) и при желании задать PIN-коды.',
       noDataTitle: 'Данных о занятиях пока нет',
       noDataDesc: 'Оценки и статистика не подставляются заранее. Как только ученик задаст вопрос по теме или пройдёт тест, здесь появится реальная картина.',
       recentTests: 'Последние тесты',
@@ -564,12 +565,7 @@ export const UI_TEXT = {
         'Подтвердите email по ссылке из письма, чтобы Security Rules разрешили запись профилей и настроек в Firestore.',
       checkStatus: 'Проверить статус',
       resendEmail: 'Отправить снова',
-      testModeTitle: 'Режим «Тест / Проверка»',
-      testModeDesc:
-        'Когда режим включён, в интерфейсе ученика появляются дополнительные пояснения для проверки. Также переключается долгим нажатием на логотип «EduMentor AI».',
-      testModeOn: 'Включён · Выключить',
-      testModeOff: 'Выключен · Включить',
-      profilesTitle: 'Профили учеников (5–12 классы)',
+      profilesTitle: 'Профили учеников (1–12 классы)',
       profilesDesc:
         'Поддерживается до {max} учеников. Можно менять класс при переходе в следующий — старая история сохраняется с меткой класса. В Firestore хранятся только соль и хеш SHA-256 PIN-кода.',
       noProfiles: 'Пока не добавлен ни один профиль.',
@@ -752,9 +748,6 @@ export const UI_TEXT = {
       language: 'Limbă',
       pinActive: 'PIN activ',
       noPin: 'Fără PIN',
-      testModeBannerStudent: 'Test / Verificare · indicii active',
-      testModeBannerParent: 'Test / Verificare · activ în modul elev',
-      testModeBannerEntry: 'Test / Verificare · mod activ',
       langSwitchAria: 'Schimbă limba interfeței',
       modeSwitchAria: 'Comutare mod: elev sau părinte',
       studentMode: 'Elev',
@@ -763,14 +756,14 @@ export const UI_TEXT = {
       add: 'Adaugă',
     },
     entry: {
-      eyebrow: 'Clasele V–XII · Spațiu de studiu',
+      eyebrow: 'Clasele I–XII · Spațiu de studiu',
       heroTitle: 'Învață liniștit, în ritmul tău.',
       heroDesc:
         'Alege profilul tău pentru a intra la lecții, teste și repetarea greșelilor. Toate datele rămân salvate pe acest dispozitiv și se sincronizează opțional cu Firestore.',
       istorieActive: 'Moldova — Curriculumul Național (MEC)',
       romanaReady: 'Lecții și teste pe teme (RO / RU)',
       cardTitle: 'Cine studiază acum?',
-      cardDesc: 'Poți crea până la {max} profiluri de elevi (clasele V–XII).',
+      cardDesc: 'Poți crea până la {max} profiluri de elevi (clasele I–XII).',
       addProfile: 'Adaugă profil',
       emptyProfiles: 'Niciun profil creat încă.',
       newStudentName: 'Numele elevului',
@@ -933,7 +926,7 @@ export const UI_TEXT = {
       avgAccuracy: 'Acuratețe medie',
       noProfilesMeta: 'Profiluri elevi: 0',
       noProfilesTitle: 'Creează mai întâi un profil de elev',
-      noProfilesDesc: 'Mergi la „Setări” pentru a adăuga 1–2 elevi (clasele V–XII) și opțional coduri PIN.',
+      noProfilesDesc: 'Mergi la „Setări” pentru a adăuga 1–2 elevi (clasele I–XII) și opțional coduri PIN.',
       noDataTitle: 'Încă nu există date despre lecții',
       noDataDesc: 'Notele și statisticile nu sunt simulate. De îndată ce elevul pune o întrebare pe o temă sau rezolvă un test, datele apar aici.',
       recentTests: 'Ultimele teste',
@@ -1003,12 +996,7 @@ export const UI_TEXT = {
         'Confirmă adresa de email din mesajul primit pentru ca Security Rules să permită salvarea în Firestore.',
       checkStatus: 'Verifică starea',
       resendEmail: 'Retrimite emailul',
-      testModeTitle: 'Modul „Test / Verificare”',
-      testModeDesc:
-        'Când modul este activ, în interfața elevului apar explicații suplimentare pentru testare. Poate fi comutat și prin apăsare lungă pe sigla „EduMentor AI”.',
-      testModeOn: 'Activ · Oprește',
-      testModeOff: 'Oprit · Pornește',
-      profilesTitle: 'Profilurile elevilor (clasele V–XII)',
+      profilesTitle: 'Profilurile elevilor (clasele I–XII)',
       profilesDesc:
         'Sunt acceptați până la {max} elevi. Clasa poate fi schimbată oricând la trecerea în anul următor — istoricul vechi se păstrează cu eticheta clasei. În Firestore se salvează doar sarea și hash-ul SHA-256 al codului PIN.',
       noProfiles: 'Încă nu a fost adăugat niciun profil.',

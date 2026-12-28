@@ -1,7 +1,6 @@
 const STORAGE_PREFIX = 'edumentor.v1.';
 
 export const STORAGE_KEYS = {
-  testMode: `${STORAGE_PREFIX}auth.testMode`,
   parentPin: `${STORAGE_PREFIX}auth.parentPin`,
   profiles: `${STORAGE_PREFIX}profiles.list`,
   activeProfileId: `${STORAGE_PREFIX}profiles.activeId`,
@@ -21,6 +20,7 @@ export const STORAGE_KEYS = {
 } as const;
 
 export const LEGACY_TEXTBOOK_DRAFT_KEYS: readonly string[] = [
+  `${STORAGE_PREFIX}auth.testMode`,
   STORAGE_KEYS.textbookUnits,
   STORAGE_KEYS.lessons,
   STORAGE_KEYS.textbooks,
