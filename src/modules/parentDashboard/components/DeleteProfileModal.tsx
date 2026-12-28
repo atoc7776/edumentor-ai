@@ -89,10 +89,6 @@ export function DeleteProfileModal({
             {willDeleteCloud ? t.deleteProfileCloudDesc : t.deleteProfileLocalDesc}
           </p>
 
-          <p className="rounded-xl border border-[#E2E6EC] bg-[#F6F7F9] px-3.5 py-2.5 text-xs leading-relaxed text-[#526071]">
-            {t.deleteProfileTextbooksNote}
-          </p>
-
           <label className="block space-y-1.5">
             <span className="text-xs font-medium text-[#141923]">
               {interpolate(t.deleteProfileTypeNameLabel, { name: profile.displayName })}

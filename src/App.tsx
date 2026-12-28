@@ -41,16 +41,7 @@ import {
   syncStudentLearningFromCloud,
 } from '@/src/modules/progress';
 import { QuizzesView } from '@/src/modules/quizzes';
-import {
-  fetchCloudTextbookChunks,
-  fetchCloudTextbooks,
-  hasCleanChunksForSubject,
-  listLocalTextbookChunks,
-  listLocalTextbooks,
-  saveLocalTextbookChunks,
-  saveLocalTextbooks,
-  type TextbookChunkRecord,
-} from '@/src/modules/textbookBase';
+import { type TextbookChunkRecord } from '@/src/modules/textbookBase';
 import { TutorWorkspace } from '@/src/modules/tutor';
 import { EntryScreen } from '@/src/pages/EntryScreen';
 import { StudentHomeView } from '@/src/pages/StudentHomeView';
@@ -58,8 +49,7 @@ import { DEMO_PROFILE } from '@/src/shared/demoData';
 import { UI_TEXT, interpolate } from '@/src/shared/i18n';
 import {
   STORAGE_KEYS,
-  clearAllEduMentorStorage,
-  clearEduMentorCacheAndDrafts,
+  purgeLocalStudentRecords,
   readStorage,
   writeStorage,
 } from '@/src/shared/storage';
@@ -167,16 +157,10 @@ export default function App() {
     const allowed: readonly SubjectId[] = isDemoMode
       ? BASE_SUBJECT_IDS
       : getProfileActiveSubjectIds(activeProfile);
-    if (
-      !allowed.includes(selectedSubjectId) &&
-      (isDemoMode ||
-        !hasCleanChunksForSubject(effectiveParentUid, selectedSubjectId, activeProfile.grade, {
-          studentId: activeProfile.id,
-        }))
-    ) {
+    if (!allowed.includes(selectedSubjectId)) {
       setSelectedSubjectId(allowed[0] ?? 'istorie');
     }
-  }, [activeProfile, effectiveParentUid, isDemoMode, selectedSubjectId, subjectsVersion]);
+  }, [activeProfile, isDemoMode, selectedSubjectId, subjectsVersion]);
 
   const handleChangeUiLang = (nextLang: UiLanguage) => {
     const safeLang: UiLanguage = nextLang === 'ru' ? 'ru' : 'ro';
@@ -207,7 +191,14 @@ export default function App() {
     if (!isFirebaseConfigured || !user.emailVerified) return;
     await ensureParentAccountDocument(user);
 
+    const prevOwnedIds = listProfilesForOwner(user.uid).map((item) => item.id);
     const cloudProfiles = await fetchCloudStudentProfiles(user.uid);
+    const cloudIds = new Set(cloudProfiles.map((item) => item.id));
+    for (const removedId of prevOwnedIds) {
+      if (!cloudIds.has(removedId)) {
+        purgeLocalStudentRecords(removedId);
+      }
+    }
     const saved = saveProfilesForOwner(user.uid, cloudProfiles);
     setProfiles(saved);
     setParentSelectedProfileId((prev) =>
@@ -228,15 +219,6 @@ export default function App() {
       setParentPinRecord(cloudSettings.pinHash);
       setParentPinVersion((v) => v + 1);
     }
-
-    const [cloudTextbooks, cloudChunks] = await Promise.all([
-      fetchCloudTextbooks(user.uid),
-      fetchCloudTextbookChunks(user.uid),
-    ]);
-    const otherBooks = listLocalTextbooks().filter((item) => item.parentUid !== user.uid);
-    const otherChunks = listLocalTextbookChunks().filter((item) => item.parentUid !== user.uid);
-    saveLocalTextbooks([...otherBooks, ...cloudTextbooks]);
-    saveLocalTextbookChunks([...otherChunks, ...cloudChunks]);
 
     await Promise.all(
       saved.map((student) => syncStudentLearningFromCloud(user.uid, student.id)),
@@ -581,13 +563,7 @@ export default function App() {
   };
 
   const handleOpenSubject = (subjectId: SubjectId) => {
-    if (
-      !isDemoMode &&
-      !activeProfileSubjectIds.includes(subjectId) &&
-      !hasCleanChunksForSubject(effectiveParentUid, subjectId, activeProfile?.grade, {
-        studentId: activeProfile?.id,
-      })
-    ) {
+    if (!isDemoMode && !activeProfileSubjectIds.includes(subjectId)) {
       return;
     }
     setSelectedSubjectId(subjectId);
@@ -617,43 +593,6 @@ export default function App() {
     setPendingQuizChunks(null);
     setPendingQuizTopic(topicTitle);
     setStudentTab('quizzes');
-  };
-
-  const handleClearLocalCache = async () => {
-    if (isDemoMode) return;
-    clearEduMentorCacheAndDrafts();
-    setProfiles([]);
-    setActiveProfileId(null);
-    setActiveProfileIdState(null);
-    setParentSelectedProfileId(null);
-    setPendingQuizChunks(null);
-    setPendingQuizTopic('');
-    setSubjectsVersion((v) => v + 1);
-    if (parentUser && isFirebaseConfigured && parentUser.emailVerified) {
-      await syncFromCloud(parentUser).catch(() => {});
-    } else {
-      setDataSyncVersion((v) => v + 1);
-    }
-  };
-
-  const handleResetAllData = () => {
-    if (isDemoMode) return;
-    clearParentUnlock();
-    clearNavSessionState();
-    clearAllEduMentorStorage();
-    void signOutParent();
-    setParentUser(null);
-    setProfiles([]);
-    setActiveProfileId(null);
-    setActiveProfileIdState(null);
-    setParentSelectedProfileId(null);
-    setPendingQuizChunks(null);
-    setPendingQuizTopic('');
-    setTestModeState(false);
-    setParentPinVersion((v) => v + 1);
-    setDataSyncVersion((v) => v + 1);
-    setSubjectsVersion((v) => v + 1);
-    setRole('entry');
   };
 
   const renderContent = () => {
@@ -750,17 +689,9 @@ export default function App() {
               setIsDemoMode(false);
               setRole('parent_auth');
             }}
-            onClearLocalCache={handleClearLocalCache}
-            onResetAllData={handleResetAllData}
             isDemoMode={isDemoMode}
-            onDraftsImported={() => {
-              setDataSyncVersion((v) => v + 1);
-            }}
             onSubjectsChanged={() => {
               setSubjectsVersion((v) => v + 1);
-            }}
-            onTextbooksChanged={() => {
-              setDataSyncVersion((v) => v + 1);
             }}
           />
         </ParentShell>

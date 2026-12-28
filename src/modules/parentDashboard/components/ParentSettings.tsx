@@ -9,7 +9,6 @@ import {
   MailCheck,
   Plus,
   RefreshCw,
-  ShieldAlert,
   Trash2,
   UserRound,
 } from 'lucide-react';
@@ -46,13 +45,7 @@ import {
 } from '@/src/modules/profiles';
 import {
   addCustomSubject,
-  archiveTextbooksForGrade,
-  deleteAllTextbooksAndChunksForParent,
-  deleteTextbooksForGrade,
-  listActiveBooksForStudent,
   listCustomSubjects,
-  listLocalTextbookChunks,
-  listLocalTextbooks,
   listSubjects,
   removeCustomSubject,
 } from '@/src/modules/textbookBase';
@@ -63,7 +56,7 @@ import {
 import { UI_TEXT, formatGradeLabel, interpolate } from '@/src/shared/i18n';
 import { GRADE_LEVELS, type GradeLevel, type SubjectId, type UiLanguage } from '@/src/shared/types';
 import { DeleteProfileModal } from './DeleteProfileModal';
-import { PromoteStudentModal, type PromoteBookAction } from './PromoteStudentModal';
+import { PromoteStudentModal } from './PromoteStudentModal';
 
 interface ParentSettingsProps {
   profiles: StudentProfile[];
@@ -75,14 +68,11 @@ interface ParentSettingsProps {
   onProfilesChanged: (profiles: StudentProfile[]) => void;
   onProfileDeleted?: (deletedProfileId: string, nextProfiles: StudentProfile[]) => void;
   onSubjectsChanged?: () => void;
-  onTextbooksChanged?: () => void;
   onParentPinChanged: () => void;
   onParentUserChanged: (user: ParentAuthUser | null) => void;
   onSyncFromCloud: () => Promise<void>;
   onSignOutParent: () => Promise<void>;
   onOpenParentAuth: () => void;
-  onClearLocalCache: () => Promise<void>;
-  onResetAllData: () => void;
   isDemoMode?: boolean;
 }
 
@@ -101,14 +91,11 @@ export function ParentSettings({
   onProfilesChanged,
   onProfileDeleted,
   onSubjectsChanged,
-  onTextbooksChanged,
   onParentPinChanged,
   onParentUserChanged,
   onSyncFromCloud,
   onSignOutParent,
   onOpenParentAuth,
-  onClearLocalCache,
-  onResetAllData,
   isDemoMode = false,
 }: ParentSettingsProps) {
   const t = UI_TEXT[uiLang].settings;
@@ -132,12 +119,6 @@ export function ParentSettings({
     activeBooksCount: number;
   } | null>(null);
   const [promoteBusy, setPromoteBusy] = useState(false);
-  const [confirmClearCache, setConfirmClearCache] = useState(false);
-  const [clearCacheBusy, setClearCacheBusy] = useState(false);
-  const [confirmDeleteLegacyBooks, setConfirmDeleteLegacyBooks] = useState(false);
-  const [legacyBooksBusy, setLegacyBooksBusy] = useState(false);
-  const [legacyTick, setLegacyTick] = useState(0);
-  const [confirmReset, setConfirmReset] = useState(false);
   const [feedback, setFeedback] = useState<string | null>(null);
   const [cloudBusy, setCloudBusy] = useState(false);
   const [customTitleRu, setCustomTitleRu] = useState('');
@@ -148,19 +129,8 @@ export function ParentSettings({
   const mutationsLocked = isDemoMode || !parentUser;
   const canWriteCloud = Boolean(!isDemoMode && isFirebaseConfigured && parentUser?.emailVerified);
   void localSubjectsTick;
-  void legacyTick;
   const allSubjects = listSubjects(isDemoMode ? null : parentUser?.uid ?? null);
   const customSubjects = listCustomSubjects(isDemoMode ? null : parentUser?.uid ?? null);
-  const ownerIdForLegacy = isDemoMode ? null : (parentUser?.uid ?? null);
-  const legacyBooks = ownerIdForLegacy
-    ? listLocalTextbooks().filter((b) => b.parentUid === ownerIdForLegacy)
-    : [];
-  const legacyBookIds = new Set(legacyBooks.map((b) => b.id));
-  const legacyChunksCount = ownerIdForLegacy
-    ? listLocalTextbookChunks().filter(
-        (c) => c.parentUid === ownerIdForLegacy || legacyBookIds.has(c.textbookId),
-      ).length
-    : 0;
 
   const handleAddProfile = async (event: React.FormEvent) => {
     event.preventDefault();
@@ -237,73 +207,38 @@ export function ParentSettings({
 
   const handleRequestChangeGrade = (profile: StudentProfile, nextGrade: GradeLevel) => {
     if (mutationsLocked || nextGrade === profile.grade) return;
-    const activeBooksCount = listActiveBooksForStudent(parentUser?.uid ?? null, {
-      studentId: profile.id,
-      grade: profile.grade,
-    }).length;
-    setPromoteTarget({ profile, targetGrade: nextGrade, activeBooksCount });
+    setPromoteTarget({ profile, targetGrade: nextGrade, activeBooksCount: 0 });
   };
 
-  const handleConfirmPromoteGrade = async (bookAction: PromoteBookAction) => {
+  const handleConfirmPromoteGrade = async () => {
     if (mutationsLocked || !promoteTarget || promoteBusy) return;
     const { profile, targetGrade } = promoteTarget;
-    const previousGrade = profile.grade;
     setPromoteBusy(true);
 
     try {
       const updated = updateStudentProfileGrade(profile.id, targetGrade);
       onProfilesChanged(updated);
 
-      let bookNote = '';
-      if (bookAction === 'archive') {
-        const res = await archiveTextbooksForGrade(
-          parentUser?.uid ?? null,
-          previousGrade,
-          profile.id,
-          { syncCloud: canWriteCloud },
-        );
-        if (res.archivedCount > 0) {
-          onTextbooksChanged?.();
-          bookNote =
-            uiLang === 'ru'
-              ? ` Учебники за ${formatGradeLabel(previousGrade, uiLang)} перенесены в архив: ${res.archivedCount}.`
-              : ` Manualele pentru ${formatGradeLabel(previousGrade, uiLang)} au fost arhivate: ${res.archivedCount}.`;
-        }
-      } else if (bookAction === 'delete') {
-        const res = await deleteTextbooksForGrade(parentUser?.uid ?? null, previousGrade, {
-          studentId: profile.id,
-          includeArchived: false,
-          syncCloud: canWriteCloud,
-        });
-        if (res.deletedBooksCount > 0) {
-          onTextbooksChanged?.();
-          bookNote =
-            uiLang === 'ru'
-              ? ` Удалено учебников за ${formatGradeLabel(previousGrade, uiLang)}: ${res.deletedBooksCount} (статистика сохранена).`
-              : ` Manuale șterse pentru ${formatGradeLabel(previousGrade, uiLang)}: ${res.deletedBooksCount} (statistica se păstrează).`;
-        }
-      }
-
       if (canWriteCloud && parentUser) {
         try {
           await updateCloudStudentGrade(parentUser.uid, profile.id, targetGrade);
           setFeedback(
             uiLang === 'ru'
-              ? `Класс ученика «${profile.displayName}» изменён на ${formatGradeLabel(targetGrade, uiLang)} (история сохранена).${bookNote}`
-              : `Clasa elevului „${profile.displayName}” a fost schimbată în ${formatGradeLabel(targetGrade, uiLang)} (istoricul se păstrează).${bookNote}`,
+              ? `Класс ученика «${profile.displayName}» изменён на ${formatGradeLabel(targetGrade, uiLang)} (история сохранена).`
+              : `Clasa elevului „${profile.displayName}” a fost schimbată în ${formatGradeLabel(targetGrade, uiLang)} (istoricul se păstrează).`,
           );
         } catch {
           setFeedback(
             uiLang === 'ru'
-              ? `Класс изменён локально (ошибка синхронизации Firestore).${bookNote}`
-              : `Clasa a fost schimbată local (eroare Firestore).${bookNote}`,
+              ? 'Класс изменён локально (ошибка синхронизации Firestore).'
+              : 'Clasa a fost schimbată local (eroare Firestore).',
           );
         }
       } else {
         setFeedback(
           uiLang === 'ru'
-            ? `Класс ученика «${profile.displayName}» изменён на ${formatGradeLabel(targetGrade, uiLang)} (история сохранена).${bookNote}`
-            : `Clasa elevului „${profile.displayName}” a fost schimbată în ${formatGradeLabel(targetGrade, uiLang)} (istoricul se păstrează).${bookNote}`,
+            ? `Класс ученика «${profile.displayName}» изменён на ${formatGradeLabel(targetGrade, uiLang)} (история сохранена).`
+            : `Clasa elevului „${profile.displayName}” a fost schimbată în ${formatGradeLabel(targetGrade, uiLang)} (istoricul se păstrează).`,
         );
       }
 
@@ -413,46 +348,6 @@ export function ParentSettings({
       setDeleteError(t.deleteProfileErrorCloud);
     } finally {
       setDeleteBusy(false);
-    }
-  };
-
-  const handleClearCacheClick = async () => {
-    if (mutationsLocked || clearCacheBusy) return;
-    setClearCacheBusy(true);
-    try {
-      await onClearLocalCache();
-      setConfirmClearCache(false);
-      setLocalSubjectsTick((v) => v + 1);
-      setLegacyTick((v) => v + 1);
-      setFeedback(t.resetDoneNotice);
-    } finally {
-      setClearCacheBusy(false);
-    }
-  };
-
-  const handleDeleteAllLegacyBooks = async () => {
-    if (mutationsLocked || !parentUser || legacyBooksBusy) return;
-    setLegacyBooksBusy(true);
-    try {
-      const result = await deleteAllTextbooksAndChunksForParent(parentUser.uid, {
-        syncCloud: canWriteCloud,
-      });
-      setConfirmDeleteLegacyBooks(false);
-      setLegacyTick((v) => v + 1);
-      onTextbooksChanged?.();
-      setFeedback(
-        uiLang === 'ru'
-          ? `Удалено старых учебников: ${result.deletedBooksCount}, фрагментов: ${result.deletedChunksCount}. Вся статистика и история тестов сохранены.`
-          : `Manuale vechi șterse: ${result.deletedBooksCount}, fragmente: ${result.deletedChunksCount}. Istoricul și statistica testelor au fost păstrate.`,
-      );
-    } catch {
-      setFeedback(
-        uiLang === 'ru'
-          ? 'Не удалось полностью удалить старые учебники из облака. Проверьте интернет и попробуйте снова.'
-          : 'Nu s-au putut șterge toate manualele vechi din cloud. Verifică internetul și încearcă din nou.',
-      );
-    } finally {
-      setLegacyBooksBusy(false);
     }
   };
 
@@ -1100,157 +995,6 @@ export function ParentSettings({
               </button>
             )}
           </div>
-        </div>
-      </div>
-
-      {/* Очистка старых загруженных учебников (Firestore + localStorage) */}
-      <div className="rounded-2xl border border-[#E2E6EC] bg-white p-6 space-y-4">
-        <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
-          <div className="space-y-1">
-            <div className="flex items-center gap-2">
-              <Trash2 className="h-4 w-4 text-[#8F4F0E]" aria-hidden="true" />
-              <h2 className="font-editorial text-lg font-semibold text-[#141923]">
-                {uiLang === 'ru'
-                  ? 'Старые загруженные учебники (очистка базы)'
-                  : 'Manuale vechi încărcate (curățare bază)'}
-              </h2>
-            </div>
-            <p className="max-w-xl text-sm leading-relaxed text-[#526071]">
-              {uiLang === 'ru'
-                ? 'Учебники больше не нужны для уроков и тестов. Здесь можно безопасно удалить старые файлы и фрагменты из облака и браузера — профили детей и многолетняя статистика сохранятся.'
-                : 'Manualele nu mai sunt necesare pentru lecții și teste. Aici poți șterge în siguranță vechile manuale și fragmente — profilurile copiilor și statistica multianuală rămân intacte.'}
-            </p>
-            <p className="text-xs font-medium text-[#6E7C8E] tabular-nums">
-              {uiLang === 'ru'
-                ? `Найдено в базе: учебников — ${legacyBooks.length}, фрагментов — ${legacyChunksCount}`
-                : `Găsite în bază: manuale — ${legacyBooks.length}, fragmente — ${legacyChunksCount}`}
-            </p>
-          </div>
-
-          {(legacyBooks.length > 0 || legacyChunksCount > 0) && (
-            confirmDeleteLegacyBooks ? (
-              <div className="flex flex-wrap items-center gap-2 shrink-0">
-                <button
-                  type="button"
-                  disabled={legacyBooksBusy || mutationsLocked}
-                  onClick={() => void handleDeleteAllLegacyBooks()}
-                  className="inline-flex min-h-[42px] items-center justify-center rounded-xl bg-[#9F2B2B] px-4 py-2 text-xs font-medium text-white hover:bg-[#822121] disabled:opacity-50 whitespace-nowrap shrink-0"
-                >
-                  {legacyBooksBusy
-                    ? c.loading
-                    : uiLang === 'ru'
-                      ? 'Подтвердить удаление'
-                      : 'Confirmă ștergerea'}
-                </button>
-                <button
-                  type="button"
-                  disabled={legacyBooksBusy}
-                  onClick={() => setConfirmDeleteLegacyBooks(false)}
-                  className="inline-flex min-h-[42px] items-center justify-center rounded-xl border border-[#E2E6EC] bg-white px-3.5 text-xs font-medium text-[#526071] whitespace-nowrap shrink-0"
-                >
-                  {c.cancel}
-                </button>
-              </div>
-            ) : (
-              <button
-                type="button"
-                disabled={mutationsLocked}
-                onClick={() => setConfirmDeleteLegacyBooks(true)}
-                className="inline-flex min-h-[42px] items-center justify-center gap-2 rounded-xl border border-[#E2E6EC] bg-white px-4 py-2 text-xs font-medium text-[#9F2B2B] hover:bg-[#FDF2F2] disabled:cursor-not-allowed disabled:opacity-45 whitespace-nowrap shrink-0"
-              >
-                <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>
-                  {uiLang === 'ru'
-                    ? 'Удалить старые учебники'
-                    : 'Șterge manualele vechi'}
-                </span>
-              </button>
-            )
-          )}
-        </div>
-      </div>
-
-      {/* Сброс локального кэша и черновиков */}
-      <div className="rounded-2xl border border-[#E2E6EC] bg-white p-6 space-y-4">
-        <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
-          <div className="space-y-1">
-            <div className="flex items-center gap-2">
-              <ShieldAlert className="h-4 w-4 text-[#8F4F0E]" aria-hidden="true" />
-              <h2 className="font-editorial text-lg font-semibold text-[#141923]">
-                {t.resetTitle}
-              </h2>
-            </div>
-            <p className="max-w-xl text-sm leading-relaxed text-[#526071]">{t.resetDesc}</p>
-          </div>
-          {confirmClearCache ? (
-            <div className="flex flex-wrap items-center gap-2 shrink-0">
-              <button
-                type="button"
-                disabled={clearCacheBusy}
-                onClick={() => void handleClearCacheClick()}
-                className="inline-flex min-h-[44px] items-center justify-center rounded-xl bg-[#8F4F0E] px-4 py-2 text-sm font-medium text-white hover:bg-[#75400B] disabled:opacity-50 whitespace-nowrap shrink-0"
-              >
-                {clearCacheBusy ? c.loading : t.confirmReset}
-              </button>
-              <button
-                type="button"
-                disabled={clearCacheBusy}
-                onClick={() => setConfirmClearCache(false)}
-                className="inline-flex min-h-[44px] items-center justify-center rounded-xl border border-[#E2E6EC] bg-white px-4 py-2 text-sm font-medium text-[#526071] whitespace-nowrap shrink-0"
-              >
-                {c.cancel}
-              </button>
-            </div>
-          ) : (
-            <button
-              type="button"
-              disabled={mutationsLocked}
-              onClick={() => {
-                setConfirmReset(false);
-                setConfirmClearCache(true);
-              }}
-              className="inline-flex min-h-[44px] items-center justify-center rounded-xl border border-[#E5C9A8] bg-[#FAF3EA] px-4 py-2 text-sm font-medium text-[#5C3409] hover:bg-[#F5E7D5] disabled:cursor-not-allowed disabled:opacity-45 whitespace-nowrap shrink-0"
-            >
-              {t.resetBtn}
-            </button>
-          )}
-        </div>
-
-        <div className="border-t border-[#E2E6EC] pt-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-          <p className="max-w-xl text-xs leading-relaxed text-[#6E7C8E]">{t.resetAndSignOutWarn}</p>
-          {confirmReset ? (
-            <div className="flex flex-wrap items-center gap-2 shrink-0">
-              <button
-                type="button"
-                onClick={() => {
-                  onResetAllData();
-                  setConfirmReset(false);
-                }}
-                className="inline-flex min-h-[40px] items-center justify-center rounded-xl bg-[#9F2B2B] px-3.5 text-xs font-medium text-white hover:bg-[#822121] whitespace-nowrap shrink-0"
-              >
-                {t.resetAndSignOutConfirm}
-              </button>
-              <button
-                type="button"
-                onClick={() => setConfirmReset(false)}
-                className="inline-flex min-h-[40px] items-center justify-center rounded-xl border border-[#E2E6EC] bg-white px-3.5 text-xs font-medium text-[#526071] whitespace-nowrap shrink-0"
-              >
-                {c.cancel}
-              </button>
-            </div>
-          ) : (
-            <button
-              type="button"
-              disabled={mutationsLocked}
-              onClick={() => {
-                setConfirmClearCache(false);
-                setConfirmReset(true);
-              }}
-              className="inline-flex min-h-[40px] items-center justify-center rounded-xl border border-[#E2E6EC] bg-white px-3.5 text-xs font-medium text-[#9F2B2B] hover:bg-[#FDF2F2] disabled:cursor-not-allowed disabled:opacity-45 whitespace-nowrap shrink-0"
-            >
-              {t.resetAndSignOutBtn}
-            </button>
-          )}
         </div>
       </div>
 

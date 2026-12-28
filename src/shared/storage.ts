@@ -20,14 +20,18 @@ export const STORAGE_KEYS = {
   uiLang: `${STORAGE_PREFIX}ui.lang`,
 } as const;
 
-const CACHE_AND_DRAFT_KEYS: readonly string[] = [
-  STORAGE_KEYS.profiles,
-  STORAGE_KEYS.activeProfileId,
+export const LEGACY_TEXTBOOK_DRAFT_KEYS: readonly string[] = [
   STORAGE_KEYS.textbookUnits,
   STORAGE_KEYS.lessons,
   STORAGE_KEYS.textbooks,
   STORAGE_KEYS.textbookChunks,
   STORAGE_KEYS.pendingImportDraft,
+];
+
+const LEGACY_KEY_PATTERN = /textbook|draft|chunk/i;
+
+const CACHE_AND_DRAFT_KEYS: readonly string[] = [
+  ...LEGACY_TEXTBOOK_DRAFT_KEYS,
   STORAGE_KEYS.tutorSessions,
   STORAGE_KEYS.quizDefinitions,
   STORAGE_KEYS.quizAttempts,
@@ -87,8 +91,62 @@ function clearPrefixedSessionStorage(): void {
 }
 
 /**
+ * Одноразовая/идемпотентная очистка устаревших ключей импорта учебников и черновиков
+ * из localStorage и sessionStorage при старте приложения.
+ * НЕ затрагивает авторизацию родителя, PIN-коды, профили детей, историю занятий,
+ * тесты, ошибки, кастомные предметы, язык интерфейса, состояние навигации и IndexedDB Firebase.
+ */
+export function purgeLegacyTextbookAndDraftStorage(): {
+  removedLocalKeys: string[];
+  removedSessionKeys: string[];
+} {
+  const removedLocalKeys: string[] = [];
+  const removedSessionKeys: string[] = [];
+
+  if (typeof window === 'undefined') {
+    return { removedLocalKeys, removedSessionKeys };
+  }
+
+  try {
+    const localToRemove = new Set<string>(LEGACY_TEXTBOOK_DRAFT_KEYS);
+    for (let i = 0; i < window.localStorage.length; i += 1) {
+      const key = window.localStorage.key(i);
+      if (key && key.startsWith(STORAGE_PREFIX) && LEGACY_KEY_PATTERN.test(key)) {
+        localToRemove.add(key);
+      }
+    }
+    localToRemove.forEach((key) => {
+      if (window.localStorage.getItem(key) !== null) {
+        window.localStorage.removeItem(key);
+        removedLocalKeys.push(key);
+      }
+    });
+  } catch {
+    // Ignore storage access errors in restricted browsing contexts.
+  }
+
+  try {
+    const sessionToRemove: string[] = [];
+    for (let i = 0; i < window.sessionStorage.length; i += 1) {
+      const key = window.sessionStorage.key(i);
+      if (key && key.startsWith(STORAGE_PREFIX) && LEGACY_KEY_PATTERN.test(key)) {
+        sessionToRemove.push(key);
+      }
+    }
+    sessionToRemove.forEach((key) => {
+      window.sessionStorage.removeItem(key);
+      removedSessionKeys.push(key);
+    });
+  } catch {
+    // Ignore sessionStorage access errors.
+  }
+
+  return { removedLocalKeys, removedSessionKeys };
+}
+
+/**
  * Удаляет локальные записи (сессии, попытки тестов, ошибки, диалоги репетитора)
- * только для указанного профиля ученика, не затрагивая остальных детей и учебники.
+ * только для указанного профиля ученика, не затрагивая остальных детей.
  */
 export function purgeLocalStudentRecords(studentId: string): void {
   if (!studentId) return;
@@ -106,7 +164,7 @@ export function purgeLocalStudentRecords(studentId: string): void {
 
 /**
  * Очищает только локальный кэш и черновики EduMentor (включая sessionStorage),
- * сохраняя авторизацию Firebase Auth, язык интерфейса и локальный PIN родителя.
+ * сохраняя авторизацию Firebase Auth, профили детей, язык интерфейса и локальный PIN родителя.
  */
 export function clearEduMentorCacheAndDrafts(): void {
   for (const key of CACHE_AND_DRAFT_KEYS) {

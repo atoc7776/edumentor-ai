@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import {
   AlertCircle,
   ClipboardList,
@@ -6,17 +6,11 @@ import {
   History,
   Lightbulb,
   RefreshCw,
-  Upload,
 } from 'lucide-react';
 import { EmptyState } from '@/src/components/EmptyState';
 import { isFirebaseConfigured, type ParentAuthUser } from '@/src/modules/auth';
 import {
-  detectLegacyLocalDrafts,
-  discardLegacyLocalDrafts,
   getProfileActiveSubjectIds,
-  importLegacyDraftsToParent,
-  listProfilesForOwner,
-  type LegacyLocalDraftSummary,
   type StudentProfile,
 } from '@/src/modules/profiles';
 import { listErrorRecords } from '@/src/modules/errorAnalysis';
@@ -63,12 +57,8 @@ interface ParentCabinetProps {
   onSyncFromCloud: () => Promise<void>;
   onSignOutParent: () => Promise<void>;
   onOpenParentAuth: () => void;
-  onClearLocalCache: () => Promise<void>;
-  onResetAllData: () => void;
   isDemoMode?: boolean;
-  onDraftsImported?: () => void;
   onSubjectsChanged?: () => void;
-  onTextbooksChanged?: () => void;
 }
 
 function buildDemoParentSnapshot(): ParentDashboardSnapshot {
@@ -150,78 +140,12 @@ export function ParentCabinet({
   onSyncFromCloud,
   onSignOutParent,
   onOpenParentAuth,
-  onClearLocalCache,
-  onResetAllData,
   isDemoMode = false,
-  onDraftsImported,
   onSubjectsChanged,
-  onTextbooksChanged,
 }: ParentCabinetProps) {
   const navMeta = getParentNavItems(uiLang)[section];
   const t = UI_TEXT[uiLang].parent;
-  const draftText = UI_TEXT[uiLang].draftImport;
-
-  const [draftSummary, setDraftSummary] = useState<LegacyLocalDraftSummary | null>(() =>
-    !isDemoMode && parentUser ? detectLegacyLocalDrafts() : null,
-  );
-  const [draftDismissed, setDraftDismissed] = useState(false);
-  const [draftBusy, setDraftBusy] = useState(false);
-  const [draftNotice, setDraftNotice] = useState<string | null>(null);
-  const [draftError, setDraftError] = useState<string | null>(null);
   const [errorsSubTab, setErrorsSubTab] = useState<'errors' | 'topics'>('errors');
-
-  useEffect(() => {
-    if (isDemoMode || !parentUser) {
-      setDraftSummary(null);
-      return;
-    }
-    setDraftSummary(detectLegacyLocalDrafts());
-  }, [isDemoMode, parentUser]);
-
-  const canImportDraftCloud = Boolean(
-    isFirebaseConfigured && parentUser?.emailVerified,
-  );
-
-  const handleImportDrafts = async () => {
-    if (!parentUser || isDemoMode || draftBusy) return;
-    if (isFirebaseConfigured && !parentUser.emailVerified) {
-      setDraftError(draftText.verifyFirst);
-      return;
-    }
-    setDraftBusy(true);
-    setDraftError(null);
-    setDraftNotice(null);
-    try {
-      const result = await importLegacyDraftsToParent(parentUser.uid, {
-        syncCloud: canImportDraftCloud,
-      });
-      setDraftSummary(detectLegacyLocalDrafts());
-      onProfilesChanged(listProfilesForOwner(parentUser.uid));
-      onDraftsImported?.();
-      const baseMsg = interpolate(draftText.importedOk, {
-        profiles: result.importedProfiles,
-        textbooks: result.importedTextbooks,
-        chunks: result.importedChunks,
-      });
-      const extraMsg =
-        result.skippedProfiles > 0
-          ? interpolate(draftText.importedSkipped, { skipped: result.skippedProfiles })
-          : '';
-      setDraftNotice(`${baseMsg}${extraMsg}`);
-    } catch {
-      setDraftError(draftText.importError);
-    } finally {
-      setDraftBusy(false);
-    }
-  };
-
-  const handleDiscardDrafts = () => {
-    if (isDemoMode || draftBusy) return;
-    discardLegacyLocalDrafts();
-    setDraftSummary(detectLegacyLocalDrafts());
-    setDraftError(null);
-    setDraftNotice(draftText.discardedOk);
-  };
 
   const effectiveProfile =
     (selectedProfileId ? profiles.find((item) => item.id === selectedProfileId) : null) ??
@@ -262,63 +186,6 @@ export function ParentCabinet({
 
   return (
     <section className="space-y-6" lang={uiLang}>
-      {!isDemoMode && parentUser && draftSummary?.hasDrafts && !draftDismissed && (
-        <div className="rounded-2xl border border-[#E5C9A8] bg-[#FAF3EA] p-5 space-y-3">
-          <div className="flex items-start gap-2.5 text-[#5C3409]">
-            <Upload className="mt-0.5 h-4 w-4 shrink-0 text-[#8F4F0E]" aria-hidden="true" />
-            <div className="space-y-1">
-              <h2 className="text-sm font-semibold text-[#5C3409]">{draftText.title}</h2>
-              <p className="text-xs leading-relaxed">
-                {interpolate(draftText.desc, {
-                  profiles: draftSummary.profiles.length,
-                  textbooks: draftSummary.textbooks.length,
-                  chunks: draftSummary.chunks.length,
-                })}
-              </p>
-              {isFirebaseConfigured && !parentUser.emailVerified && (
-                <p className="text-xs font-medium text-[#8F4F0E]">{draftText.verifyFirst}</p>
-              )}
-            </div>
-          </div>
-
-          {draftError && (
-            <p className="rounded-xl bg-[#FDF2F2] px-3 py-2 text-xs text-[#9F2B2B]" role="alert">
-              {draftError}
-            </p>
-          )}
-
-          <div className="flex flex-wrap items-center gap-2 pl-6">
-            <button
-              type="button"
-              disabled={draftBusy || (isFirebaseConfigured && !parentUser.emailVerified)}
-              onClick={() => void handleImportDrafts()}
-              className="inline-flex min-h-[38px] items-center justify-center rounded-xl bg-[#1E4E68] px-4 text-xs font-medium text-white hover:bg-[#173E53] disabled:cursor-not-allowed disabled:opacity-50 whitespace-nowrap"
-            >
-              {draftBusy ? draftText.importing : draftText.importBtn}
-            </button>
-            <button
-              type="button"
-              disabled={draftBusy}
-              onClick={handleDiscardDrafts}
-              className="inline-flex min-h-[38px] items-center justify-center rounded-xl border border-[#E2E6EC] bg-white px-3.5 text-xs font-medium text-[#9F2B2B] hover:bg-[#FDF2F2] disabled:opacity-50 whitespace-nowrap"
-            >
-              {draftText.discardBtn}
-            </button>
-            <button
-              type="button"
-              disabled={draftBusy}
-              onClick={() => setDraftDismissed(true)}
-              className="inline-flex min-h-[38px] items-center justify-center rounded-xl px-3 text-xs font-medium text-[#5C3409] hover:underline whitespace-nowrap"
-            >
-              {draftText.laterBtn}
-            </button>
-          </div>
-        </div>
-      )}
-
-      {draftNotice && (
-        <p className="rounded-xl bg-[#E9F0F4] px-4 py-3 text-sm text-[#1E4E68]">{draftNotice}</p>
-      )}
 
       <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
         <div className="space-y-1.5">
@@ -733,14 +600,11 @@ export function ParentCabinet({
           onProfilesChanged={onProfilesChanged}
           onProfileDeleted={onProfileDeleted}
           onSubjectsChanged={onSubjectsChanged}
-          onTextbooksChanged={onTextbooksChanged}
           onParentPinChanged={onParentPinChanged}
           onParentUserChanged={onParentUserChanged}
           onSyncFromCloud={onSyncFromCloud}
           onSignOutParent={onSignOutParent}
           onOpenParentAuth={onOpenParentAuth}
-          onClearLocalCache={onClearLocalCache}
-          onResetAllData={onResetAllData}
           isDemoMode={isDemoMode}
         />
       )}

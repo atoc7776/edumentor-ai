@@ -9,7 +9,7 @@ import {
   listStudySessions,
 } from '@/src/modules/progress';
 import { listQuizAttempts } from '@/src/modules/quizzes';
-import { getTextbookCounts, listSubjects } from '@/src/modules/textbookBase';
+import { listSubjects } from '@/src/modules/textbookBase';
 import type { ParentDashboardSnapshot, ProblemTopicSummary } from './types';
 
 export function buildParentDashboardSnapshot(
@@ -17,15 +17,12 @@ export function buildParentDashboardSnapshot(
   parentUid?: string | null,
 ): ParentDashboardSnapshot {
   const scopeId = profileId ?? undefined;
-  const subjects = listSubjects(parentUid).map((definition) => {
-    const counts = getTextbookCounts(definition.id);
-    return {
-      definition,
-      progress: getSubjectProgress(definition.id, scopeId),
-      unitsCount: counts.unitsCount,
-      lessonsCount: counts.lessonsCount,
-    };
-  });
+  const subjects = listSubjects(parentUid).map((definition) => ({
+    definition,
+    progress: getSubjectProgress(definition.id, scopeId),
+    unitsCount: 0,
+    lessonsCount: 0,
+  }));
 
   const quizAttempts = scopeId
     ? [...listQuizAttempts(scopeId)].sort(
