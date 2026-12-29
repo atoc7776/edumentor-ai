@@ -133,6 +133,73 @@ export function removeCustomSubject(parentUid: string, subjectId: SubjectId): bo
   return true;
 }
 
+export function renameCustomSubject(
+  parentUid: string,
+  subjectId: SubjectId,
+  input: { titleRu: string; titleRo: string },
+): CustomSubjectRecord | null {
+  if (!parentUid || parentUid === 'local' || parentUid === 'demo') return null;
+  const titleRu = input.titleRu.trim().slice(0, BLUEPRINT_LIMITS.subjectTitleMax);
+  const titleRo = input.titleRo.trim().slice(0, BLUEPRINT_LIMITS.subjectTitleMax);
+  const effectiveRu = titleRu || titleRo;
+  const effectiveRo = titleRo || titleRu;
+  if (!effectiveRu || !effectiveRo) return null;
+
+  const all = readAllCustomSubjectsRaw();
+  const idx = all.findIndex((item) => item.parentUid === parentUid && item.id === subjectId);
+  if (idx === -1) return null;
+
+  const updated: CustomSubjectRecord = {
+    ...all[idx],
+    titleRu: effectiveRu,
+    titleRo: effectiveRo,
+    shortTitleRu: effectiveRu.slice(0, 20),
+    shortTitleRo: effectiveRo.slice(0, 20),
+  };
+  const next = [...all];
+  next[idx] = updated;
+  writeStorage(STORAGE_KEYS.customSubjects, next);
+  return updated;
+}
+
+export function hydrateCustomSubjectsFromCloud(
+  parentUid: string,
+  items: Array<{ id: string; titleRu: string; titleRo: string }>,
+): void {
+  if (!parentUid || parentUid === 'local' || parentUid === 'demo' || items.length === 0) return;
+  const existing = readAllCustomSubjectsRaw();
+  const byKey = new Map<string, CustomSubjectRecord>();
+  for (const item of existing) {
+    byKey.set(`${item.parentUid}::${item.id}`, item);
+  }
+  let changed = false;
+  for (const cloudItem of items) {
+    if (!isValidSubjectId(cloudItem.id)) continue;
+    const titleRu = cloudItem.titleRu.trim().slice(0, BLUEPRINT_LIMITS.subjectTitleMax);
+    const titleRo = cloudItem.titleRo.trim().slice(0, BLUEPRINT_LIMITS.subjectTitleMax);
+    if (!titleRu && !titleRo) continue;
+    const key = `${parentUid}::${cloudItem.id}`;
+    const prev = byKey.get(key);
+    const nextRu = titleRu || titleRo;
+    const nextRo = titleRo || titleRu;
+    if (!prev || prev.titleRu !== nextRu || prev.titleRo !== nextRo) {
+      byKey.set(key, {
+        id: cloudItem.id,
+        parentUid,
+        titleRu: nextRu,
+        titleRo: nextRo,
+        shortTitleRu: nextRu.slice(0, 20),
+        shortTitleRo: nextRo.slice(0, 20),
+        createdAt: prev?.createdAt ?? new Date().toISOString(),
+      });
+      changed = true;
+    }
+  }
+  if (changed) {
+    writeStorage(STORAGE_KEYS.customSubjects, Array.from(byKey.values()));
+  }
+}
+
 export function listSubjects(parentUid?: string | null): SubjectDefinition[] {
   const custom = listCustomSubjects(parentUid).map(toSubjectDefinition);
   return [...SUBJECTS, ...custom];

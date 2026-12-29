@@ -12,6 +12,7 @@ import {
   UserRound,
 } from 'lucide-react';
 import { PinModal } from '@/src/components/PinModal';
+import { StudentSubjectsBar } from '@/src/components/StudentSubjectsBar';
 import {
   clearParentPin,
   firebaseProjectId,
@@ -37,17 +38,14 @@ import {
   updateCloudStudentGender,
   updateCloudStudentGrade,
   updateCloudStudentPinHash,
-  updateCloudStudentSubjects,
   updateStudentProfileGender,
   updateStudentProfileGrade,
   updateStudentProfileName,
-  updateStudentProfileSubjects,
   type StudentProfile,
 } from '@/src/modules/profiles';
 import {
   addCustomSubject,
   listCustomSubjects,
-  listSubjects,
   removeCustomSubject,
 } from '@/src/modules/textbookBase';
 import {
@@ -137,7 +135,6 @@ export function ParentSettings({
   const mutationsLocked = isDemoMode || !parentUser;
   const canWriteCloud = Boolean(!isDemoMode && isFirebaseConfigured && parentUser?.emailVerified);
   void localSubjectsTick;
-  const allSubjects = listSubjects(isDemoMode ? null : parentUser?.uid ?? null);
   const customSubjects = listCustomSubjects(isDemoMode ? null : parentUser?.uid ?? null);
 
   const handleAddProfile = async (event: React.FormEvent) => {
@@ -292,32 +289,13 @@ export function ParentSettings({
     }
   };
 
-  const handleToggleStudentSubject = async (profile: StudentProfile, subjectId: SubjectId) => {
-    if (mutationsLocked) return;
-    const currentIds = getProfileActiveSubjectIds(profile);
-    const hasSubject = currentIds.includes(subjectId);
-    if (hasSubject && currentIds.length <= 1) {
-      setFeedback(t.activeSubjectsMinHint);
-      return;
-    }
-    const nextIds = hasSubject
-      ? currentIds.filter((id) => id !== subjectId)
-      : [...currentIds, subjectId];
-    const updated = updateStudentProfileSubjects(profile.id, nextIds);
-    onProfilesChanged(updated);
+  const handleStudentSubjectsUpdated = (updatedAll: StudentProfile[]) => {
+    const owned = parentUser
+      ? updatedAll.filter((item) => item.ownerUid === parentUser.uid)
+      : updatedAll;
+    onProfilesChanged(owned);
+    setLocalSubjectsTick((v) => v + 1);
     onSubjectsChanged?.();
-
-    if (canWriteCloud && parentUser) {
-      try {
-        await updateCloudStudentSubjects(parentUser.uid, profile.id, nextIds);
-      } catch {
-        setFeedback(
-          uiLang === 'ru'
-            ? 'Список предметов обновлён локально (ошибка синхронизации Firestore).'
-            : 'Lista materiilor a fost actualizată local (eroare Firestore).',
-        );
-      }
-    }
   };
 
   const handleAddCustomSubject = (event: React.FormEvent) => {
@@ -875,44 +853,33 @@ export function ParentSettings({
                     )}
                   </div>
 
-                  {/* Необязательный фильтр видимости предметов (без блокировки ребёнка) */}
-                  <div className="space-y-2 rounded-xl border border-[#E2E6EC] bg-[#FAFBFC] p-3.5">
+                  {/* Ручное управление предметами ребёнка с подсказками RU/RO */}
+                  <div className="space-y-2.5 rounded-xl border border-[#E2E6EC] bg-[#FAFBFC] p-3.5">
                     <div className="space-y-0.5">
-                      <p className="text-xs font-medium text-[#526071]">{t.activeSubjectsLabel}</p>
+                      <p className="text-xs font-medium text-[#526071]">
+                        {uiLang === 'ru'
+                          ? 'Предметы ученика (ручное управление):'
+                          : 'Materiile elevului (gestionare manuală):'}
+                      </p>
                       <p className="text-[11px] leading-snug text-[#6E7C8E]">
                         {uiLang === 'ru'
-                          ? 'Отмеченные предметы показываются первыми. Ребёнок всё равно может переключиться на другой предмет, выбрать «Другое» или задать вопрос по фото.'
-                          : 'Materiile bifate apar primele. Elevul poate totuși să comute la altă materie, să aleagă „Altele” sau să întrebe după o fotografie.'}
+                          ? 'Добавляйте, переименовывайте или удаляйте предметы. Подсказки RU/RO подбираются по классу и не ограничивают свой ввод.'
+                          : 'Adaugă, redenumește sau șterge materii. Sugestiile RU/RO sunt adaptate clasei și nu limitează introducerea liberă.'}
                       </p>
                     </div>
-                    <div className="flex flex-wrap gap-2">
-                      {allSubjects.map((subject) => {
-                        const checked = activeIds.includes(subject.id);
-                        return (
-                          <label
-                            key={subject.id}
-                            className={`inline-flex cursor-pointer items-center gap-2 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition-colors ${
-                              checked
-                                ? 'border-[#1E4E68] bg-[#E9F0F4] text-[#173E53]'
-                                : 'border-[#E2E6EC] bg-white text-[#526071] hover:border-[#CBD2DC]'
-                            } ${mutationsLocked ? 'cursor-not-allowed opacity-60' : ''}`}
-                          >
-                            <input
-                              type="checkbox"
-                              disabled={mutationsLocked}
-                              checked={checked}
-                              onChange={() => void handleToggleStudentSubject(profile, subject.id)}
-                              className="h-3.5 w-3.5 accent-[#1E4E68]"
-                            />
-                            <span>
-                              {uiLang === 'ro'
-                                ? subject.shortTitleRo
-                                : subject.shortTitleRu ?? subject.titleRu}
-                            </span>
-                          </label>
-                        );
-                      })}
-                    </div>
+                    <StudentSubjectsBar
+                      profileId={profile.id}
+                      grade={profile.grade}
+                      uiLang={uiLang}
+                      parentUid={isDemoMode ? null : parentUser?.uid ?? null}
+                      syncCloud={canWriteCloud}
+                      subjectIds={activeIds}
+                      selectedSubjectId={activeIds[0] ?? 'matematica'}
+                      isDemoMode={mutationsLocked}
+                      variant="card"
+                      onSelectSubject={() => {}}
+                      onProfilesUpdated={handleStudentSubjectsUpdated}
+                    />
                   </div>
                 </div>
               );

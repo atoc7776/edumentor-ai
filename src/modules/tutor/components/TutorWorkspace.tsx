@@ -11,6 +11,8 @@ import {
   Sparkles,
   X,
 } from 'lucide-react';
+import { StudentSubjectsBar } from '@/src/components/StudentSubjectsBar';
+import { addStudentSubjectManual, type StudentProfile } from '@/src/modules/profiles';
 import {
   computeChecksTotals,
   extractFallbackMiniCheck,
@@ -21,7 +23,6 @@ import {
 } from '@/src/modules/progress';
 import {
   getSubjectApiLabels,
-  listSubjects,
   resolveSubjectShortTitle,
   resolveSubjectTitle,
   type TextbookChunkRecord,
@@ -29,8 +30,7 @@ import {
 import { getAcademicYearForDate } from '@/src/shared/academicYear';
 import {
   MOLDOVA_CURRICULUM_LABEL,
-  getCoreQuickSubjectIds,
-  getGradeAppropriateSubjectIds,
+  getDefaultSubjectIdsForGrade,
   getLanguageBadgeLabel,
   getSuggestedTopicsForSubject,
 } from '@/src/shared/curriculum';
@@ -75,6 +75,7 @@ interface TutorWorkspaceProps {
   autoAskInitialTopic?: boolean;
   onClearInitialTopic?: () => void;
   onSelectSubject: (subjectId: SubjectId) => void;
+  onProfilesUpdated?: (profiles: StudentProfile[]) => void;
   onStartQuizFromChunks: (
     subjectId: SubjectId,
     chunks: TextbookChunkRecord[],
@@ -190,6 +191,7 @@ export function TutorWorkspace({
   autoAskInitialTopic = false,
   onClearInitialTopic,
   onSelectSubject,
+  onProfilesUpdated,
   onStartQuizForTopic,
 }: TutorWorkspaceProps) {
   const t = UI_TEXT[uiLang].tutor;
@@ -201,9 +203,10 @@ export function TutorWorkspace({
   const langBadge = getLanguageBadgeLabel(uiLang);
   const curriculumLabel = MOLDOVA_CURRICULUM_LABEL[uiLang];
   const effectiveParentUid = isDemoMode ? null : parentUid;
+  const [subjectsTick, setSubjectsTick] = useState(0);
+  void subjectsTick;
   const subjectTitle = resolveSubjectTitle(subjectId, uiLang, effectiveParentUid);
   const subjectShort = resolveSubjectShortTitle(subjectId, uiLang, effectiveParentUid);
-  const allSubjects = useMemo(() => listSubjects(effectiveParentUid), [effectiveParentUid]);
 
   const suggestedTopics = useMemo(
     () => getSuggestedTopicsForSubject(subjectId, effectiveGrade, uiLang),
@@ -235,7 +238,6 @@ export function TutorWorkspace({
   const [attachedImage, setAttachedImage] = useState<CompressedImageAttachment | null>(null);
   const [attachmentError, setAttachmentError] = useState<string | null>(null);
   const [highlightSuggestions, setHighlightSuggestions] = useState(false);
-  const [showAllSubjects, setShowAllSubjects] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const questionInputRef = useRef<HTMLInputElement | null>(null);
   const suggestionsRef = useRef<HTMLDivElement | null>(null);
@@ -304,54 +306,14 @@ export function TutorWorkspace({
     setVerdictMessageId(null);
   }, [isDemoMode, profileId, subjectId, uiLang, grade, initialTopic, autoAskInitialTopic]);
 
-  const preferredSubjectIds = useMemo(
-    () =>
-      isDemoMode
-        ? [...BASE_SUBJECT_IDS]
-        : activeSubjectIds && activeSubjectIds.length > 0
-          ? activeSubjectIds
-          : [...BASE_SUBJECT_IDS],
-    [isDemoMode, activeSubjectIds],
-  );
-
-  const primarySubjectIds = useMemo(() => {
+  const studentSubjectIds = useMemo<SubjectId[]>(() => {
     if (isDemoMode) return [...BASE_SUBJECT_IDS];
-    const order: SubjectId[] = [];
-    const pushUnique = (id: SubjectId) => {
-      if (!order.includes(id) && allSubjects.some((item) => item.id === id)) {
-        order.push(id);
-      }
-    };
-    preferredSubjectIds.forEach(pushUnique);
-    getCoreQuickSubjectIds(effectiveGrade).forEach(pushUnique);
-    pushUnique(subjectId);
-    return order;
-  }, [allSubjects, effectiveGrade, isDemoMode, preferredSubjectIds, subjectId]);
-
-  const expandedSubjectIds = useMemo(() => {
-    if (isDemoMode) return [...BASE_SUBJECT_IDS];
-    const order: SubjectId[] = [...primarySubjectIds];
-    getGradeAppropriateSubjectIds(effectiveGrade).forEach((id) => {
-      if (!order.includes(id) && allSubjects.some((item) => item.id === id)) {
-        order.push(id);
-      }
-    });
-    allSubjects.forEach((item) => {
-      if (!order.includes(item.id)) order.push(item.id);
-    });
-    return order;
-  }, [allSubjects, effectiveGrade, isDemoMode, primarySubjectIds]);
-
-  const subjectAvailability = useMemo(() => {
-    const ids = showAllSubjects ? expandedSubjectIds : primarySubjectIds;
-    return ids
-      .map((id) => allSubjects.find((item) => item.id === id))
-      .filter((item): item is NonNullable<typeof item> => Boolean(item));
-  }, [allSubjects, expandedSubjectIds, primarySubjectIds, showAllSubjects]);
-
-  const hiddenSubjectsCount = isDemoMode
-    ? 0
-    : Math.max(0, expandedSubjectIds.length - primarySubjectIds.length);
+    const base =
+      activeSubjectIds && activeSubjectIds.length > 0
+        ? activeSubjectIds
+        : getDefaultSubjectIdsForGrade(grade);
+    return base.includes(subjectId) ? base : [...base, subjectId];
+  }, [activeSubjectIds, grade, isDemoMode, subjectId]);
 
   const persistSessionUpdate = useCallback(
     (nextSession: TutorSession) => {
@@ -618,8 +580,21 @@ export function TutorWorkspace({
     suggestionsRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
   };
 
-  const handleSwitchSubjectFromPhoto = (targetSubjectId: SubjectId) => {
+  const handleSwitchSubjectFromPhoto = async (targetSubjectId: SubjectId) => {
     if (isDemoMode || !targetSubjectId || targetSubjectId === subjectId) return;
+    if (!studentSubjectIds.includes(targetSubjectId)) {
+      const added = await addStudentSubjectManual({
+        profileId,
+        parentUid,
+        syncCloud,
+        grade,
+        uiLang,
+        explicitSubjectId: targetSubjectId,
+      });
+      if (added) {
+        onProfilesUpdated?.(added.profiles);
+      }
+    }
     if (activeSession) {
       const movedAt = new Date().toISOString();
       const updatedSession: TutorSession = {
@@ -732,40 +707,22 @@ export function TutorWorkspace({
           )}
         </div>
 
-        <div className="no-scrollbar flex flex-nowrap items-center gap-1 overflow-x-auto rounded-xl border border-[#E2E6EC] bg-[#F0F2F5] p-1 sm:flex-wrap sm:overflow-visible">
-          {subjectAvailability.map((definition) => {
-            const active = definition.id === subjectId;
-            return (
-              <button
-                key={definition.id}
-                type="button"
-                onClick={() => onSelectSubject(definition.id)}
-                className={`min-h-[32px] rounded-lg px-2.5 py-1 text-xs font-medium transition-colors whitespace-nowrap shrink-0 sm:min-h-[36px] sm:px-3 sm:py-1.5 ${
-                  active
-                    ? 'bg-white text-[#141923] shadow-sm'
-                    : 'text-[#526071] hover:text-[#141923]'
-                }`}
-              >
-                {resolveSubjectShortTitle(definition.id, uiLang, effectiveParentUid)}
-              </button>
-            );
-          })}
-          {hiddenSubjectsCount > 0 && (
-            <button
-              type="button"
-              onClick={() => setShowAllSubjects((prev) => !prev)}
-              className="min-h-[32px] rounded-lg border border-dashed border-[#CBD2DC] bg-white/70 px-2.5 py-1 text-[11px] font-medium text-[#526071] transition-colors hover:border-[#1E4E68]/50 hover:text-[#1E4E68] whitespace-nowrap shrink-0 sm:min-h-[36px] sm:px-3 sm:text-xs"
-            >
-              {showAllSubjects
-                ? uiLang === 'ru'
-                  ? 'Свернуть'
-                  : 'Restrânge'
-                : uiLang === 'ru'
-                  ? `Ещё (+${hiddenSubjectsCount})`
-                  : `Mai multe (+${hiddenSubjectsCount})`}
-            </button>
-          )}
-        </div>
+        <StudentSubjectsBar
+          profileId={profileId}
+          grade={effectiveGrade}
+          uiLang={uiLang}
+          parentUid={effectiveParentUid}
+          syncCloud={syncCloud}
+          subjectIds={studentSubjectIds}
+          selectedSubjectId={subjectId}
+          isDemoMode={isDemoMode}
+          variant="compact"
+          onSelectSubject={onSelectSubject}
+          onProfilesUpdated={(updated) => {
+            setSubjectsTick((v) => v + 1);
+            onProfilesUpdated?.(updated);
+          }}
+        />
       </div>
 
       {/* Compact topic bar + Explain button */}
@@ -1067,7 +1024,7 @@ export function TutorWorkspace({
                             type="button"
                             disabled={isAsking}
                             onClick={() =>
-                              handleSwitchSubjectFromPhoto(msg.subjectAlignment!.detectedSubjectId)
+                              void handleSwitchSubjectFromPhoto(msg.subjectAlignment!.detectedSubjectId)
                             }
                             className="inline-flex min-h-[32px] shrink-0 items-center justify-center rounded-lg bg-[#1E4E68] px-3 py-1 text-[11px] font-semibold text-white transition-colors hover:bg-[#173E53] disabled:opacity-50 whitespace-nowrap"
                           >

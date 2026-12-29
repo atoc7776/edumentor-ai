@@ -14,6 +14,8 @@ import {
   type Timestamp,
 } from 'firebase/firestore';
 import { OperationType, db, handleFirestoreError } from '@/src/modules/auth';
+import { hydrateCustomSubjectsFromCloud } from '@/src/modules/textbookBase';
+import { getDefaultSubjectIdsForGrade } from '@/src/shared/curriculum';
 import {
   DEFAULT_ACTIVE_SUBJECT_IDS,
   clampGradeLevel,
@@ -34,10 +36,15 @@ import {
   resolveStudentGender,
   type StudentGender,
 } from '@/src/shared/studentGender';
-import { MAX_STUDENT_PROFILES, type StudentProfile } from './types';
+import {
+  MAX_STUDENT_PROFILES,
+  type CustomSubjectMeta,
+  type StudentProfile,
+} from './types';
 
-function normalizeCloudSubjectIds(raw: unknown): SubjectId[] {
-  if (!Array.isArray(raw)) return [...DEFAULT_ACTIVE_SUBJECT_IDS];
+function normalizeCloudSubjectIds(raw: unknown, grade?: GradeLevel): SubjectId[] {
+  const fallback = grade ? getDefaultSubjectIdsForGrade(grade) : [...DEFAULT_ACTIVE_SUBJECT_IDS];
+  if (!Array.isArray(raw)) return fallback;
   const unique: SubjectId[] = [];
   for (const item of raw) {
     if (isValidSubjectId(item) && !unique.includes(item)) {
@@ -45,7 +52,31 @@ function normalizeCloudSubjectIds(raw: unknown): SubjectId[] {
       if (unique.length >= BLUEPRINT_LIMITS.activeSubjectsMax) break;
     }
   }
-  return unique.length > 0 ? unique : [...DEFAULT_ACTIVE_SUBJECT_IDS];
+  return unique.length > 0 ? unique : fallback;
+}
+
+function normalizeCloudCustomSubjects(raw: unknown): CustomSubjectMeta[] {
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set<string>();
+  const out: CustomSubjectMeta[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue;
+    const obj = item as Record<string, unknown>;
+    if (!isValidSubjectId(obj.id) || seen.has(obj.id)) continue;
+    const titleRu =
+      typeof obj.titleRu === 'string' ? obj.titleRu.trim().slice(0, BLUEPRINT_LIMITS.subjectTitleMax) : '';
+    const titleRo =
+      typeof obj.titleRo === 'string' ? obj.titleRo.trim().slice(0, BLUEPRINT_LIMITS.subjectTitleMax) : '';
+    if (!titleRu && !titleRo) continue;
+    seen.add(obj.id);
+    out.push({
+      id: obj.id,
+      titleRu: titleRu || titleRo,
+      titleRo: titleRo || titleRu,
+    });
+    if (out.length >= BLUEPRINT_LIMITS.activeSubjectsMax) break;
+  }
+  return out;
 }
 
 function timestampToIso(value: unknown): string | null {
@@ -89,14 +120,20 @@ export async function fetchCloudStudentProfiles(parentUid: string): Promise<Stud
         data.pinAlgorithm === 'SHA-256' &&
         typeof data.pinSaltHex === 'string' &&
         typeof data.pinHashHex === 'string';
+      const safeGrade = clampGradeLevel(data.grade, 6);
+      const customSubjects = normalizeCloudCustomSubjects(data.customSubjects);
+      if (customSubjects.length > 0) {
+        hydrateCustomSubjectsFromCloud(parentUid, customSubjects);
+      }
       return {
         id: docSnap.id,
         ownerUid: parentUid,
         displayName: String(data.displayName ?? ''),
-        grade: clampGradeLevel(data.grade, 6),
+        grade: safeGrade,
         language: data.language === 'ru' ? 'ru' : 'ro',
         gender: resolveStudentGender(data.gender, String(data.displayName ?? '')),
-        activeSubjectIds: normalizeCloudSubjectIds(data.activeSubjectIds),
+        activeSubjectIds: normalizeCloudSubjectIds(data.activeSubjectIds, safeGrade),
+        customSubjects,
         pinHash: hasPin
           ? {
               algorithm: 'SHA-256',
@@ -133,7 +170,7 @@ export async function createCloudStudentProfile(
       grade: clampGradeLevel(profile.grade, 6),
       language: profile.language === 'ru' ? 'ru' : 'ro',
       gender: normalizeStudentGender(profile.gender),
-      activeSubjectIds: normalizeCloudSubjectIds(profile.activeSubjectIds),
+      activeSubjectIds: normalizeCloudSubjectIds(profile.activeSubjectIds, clampGradeLevel(profile.grade, 6)),
       ...(validPin
         ? {
             pinAlgorithm: 'SHA-256',
@@ -233,14 +270,31 @@ export async function updateCloudStudentSubjects(
   parentUid: string,
   studentId: string,
   subjectIds: SubjectId[],
+  customSubjects?: CustomSubjectMeta[],
+  grade?: GradeLevel,
 ): Promise<void> {
   if (!db || !isValidFirestoreId(parentUid) || !isValidFirestoreId(studentId)) return;
   const path = `parents/${parentUid}/students/${studentId}`;
   const ref = doc(db, 'parents', parentUid, 'students', studentId);
+  const safeIds = normalizeCloudSubjectIds(subjectIds, grade);
+
+  if (customSubjects !== undefined) {
+    const safeCustom = normalizeCloudCustomSubjects(customSubjects);
+    try {
+      await updateDoc(ref, {
+        activeSubjectIds: safeIds,
+        customSubjects: safeCustom,
+        updatedAt: serverTimestamp(),
+      });
+      return;
+    } catch {
+      // Fallback for external Spark projects whose deployed rules only allow activeSubjectIds
+    }
+  }
 
   try {
     await updateDoc(ref, {
-      activeSubjectIds: normalizeCloudSubjectIds(subjectIds),
+      activeSubjectIds: safeIds,
       updatedAt: serverTimestamp(),
     });
   } catch (error) {

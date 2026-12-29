@@ -1,20 +1,17 @@
 import { useMemo, useState } from 'react';
 import {
   ArrowRight,
-  BookOpen,
   ClipboardCheck,
   GraduationCap,
   RotateCcw,
   Sparkles,
 } from 'lucide-react';
+import { StudentSubjectsBar } from '@/src/components/StudentSubjectsBar';
 import { getOverallProgress } from '@/src/modules/progress';
 import { getProfileActiveSubjectIds, type StudentProfile } from '@/src/modules/profiles';
-import { listSubjects, resolveSubjectTitle } from '@/src/modules/textbookBase';
 import { getLatestLessonContinuation } from '@/src/modules/tutor';
 import {
   MOLDOVA_CURRICULUM_LABEL,
-  getCoreQuickSubjectIds,
-  getGradeAppropriateSubjectIds,
   getLanguageBadgeLabel,
   getSuggestedTopicsForSubject,
 } from '@/src/shared/curriculum';
@@ -38,23 +35,27 @@ import {
 interface StudentHomeViewProps {
   profile: StudentProfile;
   parentUid: string | null;
+  syncCloud?: boolean;
   uiLang: UiLanguage;
   isDemoMode?: boolean;
   onNavigate: (tab: StudentTabId) => void;
   onOpenSubject: (subjectId: SubjectId) => void;
   onStartTopicLesson: (subjectId: SubjectId, topic: string) => void;
   onStartTopicQuiz: (subjectId: SubjectId, topic: string) => void;
+  onProfilesUpdated?: (profiles: StudentProfile[]) => void;
 }
 
 export function StudentHomeView({
   profile,
   parentUid,
+  syncCloud = false,
   uiLang,
   isDemoMode = false,
   onNavigate,
   onOpenSubject,
   onStartTopicLesson,
   onStartTopicQuiz,
+  onProfilesUpdated,
 }: StudentHomeViewProps) {
   const t = UI_TEXT[uiLang].studentHome;
   const gradeLabel = formatGradeLabel(profile.grade, uiLang);
@@ -62,59 +63,19 @@ export function StudentHomeView({
   const curriculumLabel = MOLDOVA_CURRICULUM_LABEL[uiLang];
   const effectiveParentUid = isDemoMode ? null : parentUid;
 
-  const allSubjects = useMemo(() => listSubjects(effectiveParentUid), [effectiveParentUid]);
-  const [showAllSubjects, setShowAllSubjects] = useState(false);
-  const pinnedIds = useMemo(
+  const studentSubjectIds = useMemo<SubjectId[]>(
     () => (isDemoMode ? [...BASE_SUBJECT_IDS] : getProfileActiveSubjectIds(profile)),
     [isDemoMode, profile],
   );
-  const gradeSubjectIds = useMemo(
-    () => getGradeAppropriateSubjectIds(profile.grade),
-    [profile.grade],
-  );
-  const primarySubjectIds = useMemo(() => {
-    if (isDemoMode) return [...BASE_SUBJECT_IDS];
-    const order: SubjectId[] = [];
-    const pushUnique = (id: SubjectId) => {
-      if (!order.includes(id) && allSubjects.some((s) => s.id === id)) {
-        order.push(id);
-      }
-    };
-    pinnedIds.forEach(pushUnique);
-    getCoreQuickSubjectIds(profile.grade).forEach(pushUnique);
-    return order;
-  }, [allSubjects, isDemoMode, pinnedIds, profile.grade]);
-
-  const expandedSubjectIds = useMemo(() => {
-    if (isDemoMode) return [...BASE_SUBJECT_IDS];
-    const order: SubjectId[] = [...primarySubjectIds];
-    gradeSubjectIds.forEach((id) => {
-      if (!order.includes(id) && allSubjects.some((s) => s.id === id)) {
-        order.push(id);
-      }
-    });
-    allSubjects.forEach((s) => {
-      if (!order.includes(s.id)) order.push(s.id);
-    });
-    return order;
-  }, [allSubjects, gradeSubjectIds, isDemoMode, primarySubjectIds]);
-
-  const visibleSubjects = useMemo(() => {
-    const ids = showAllSubjects ? expandedSubjectIds : primarySubjectIds;
-    return ids
-      .map((id) => allSubjects.find((subject) => subject.id === id))
-      .filter((item): item is NonNullable<typeof item> => Boolean(item));
-  }, [allSubjects, expandedSubjectIds, primarySubjectIds, showAllSubjects]);
-  const hasMoreSubjects = !isDemoMode && expandedSubjectIds.length > primarySubjectIds.length;
 
   const [selectedSubjectId, setSelectedSubjectId] = useState<SubjectId>(
-    () => visibleSubjects[0]?.id ?? 'matematica',
+    () => studentSubjectIds[0] ?? 'matematica',
   );
   const [topicInput, setTopicInput] = useState('');
 
-  const safeSubjectId = allSubjects.some((s) => s.id === selectedSubjectId)
+  const safeSubjectId = studentSubjectIds.includes(selectedSubjectId)
     ? selectedSubjectId
-    : (visibleSubjects[0]?.id ?? 'matematica');
+    : (studentSubjectIds[0] ?? 'matematica');
 
   const suggestedTopics = useMemo(
     () => getSuggestedTopicsForSubject(safeSubjectId, profile.grade, uiLang),
@@ -176,44 +137,22 @@ export function StudentHomeView({
           <p className="text-xs font-semibold uppercase tracking-wide text-[#6E7C8E]">
             {uiLang === 'ru' ? '1. Выбрать предмет' : '1. Alege materia'}
           </p>
-          <div className="flex flex-wrap gap-2">
-            {visibleSubjects.map((subject) => {
-              const selected = subject.id === safeSubjectId;
-              return (
-                <button
-                  key={subject.id}
-                  type="button"
-                  onClick={() => {
-                    setSelectedSubjectId(subject.id);
-                    setTopicInput('');
-                  }}
-                  className={`inline-flex min-h-[42px] items-center gap-2 rounded-xl border px-4 py-2 text-sm font-medium transition-colors ${
-                    selected
-                      ? 'border-[#1E4E68] bg-[#1E4E68] text-white'
-                      : 'border-[#E2E6EC] bg-[#FAFBFC] text-[#141923] hover:border-[#1E4E68]/50 hover:bg-[#E9F0F4]/60'
-                  }`}
-                >
-                  <BookOpen className="h-4 w-4 shrink-0" aria-hidden="true" />
-                  <span>{resolveSubjectTitle(subject.id, uiLang, effectiveParentUid)}</span>
-                </button>
-              );
-            })}
-            {hasMoreSubjects && (
-              <button
-                type="button"
-                onClick={() => setShowAllSubjects((prev) => !prev)}
-                className="inline-flex min-h-[42px] items-center rounded-xl border border-dashed border-[#CBD2DC] bg-white px-3.5 py-2 text-xs font-medium text-[#526071] transition-colors hover:border-[#1E4E68]/50 hover:text-[#1E4E68]"
-              >
-                {showAllSubjects
-                  ? uiLang === 'ru'
-                    ? 'Свернуть'
-                    : 'Restrânge'
-                  : uiLang === 'ru'
-                    ? `Ещё (+${expandedSubjectIds.length - primarySubjectIds.length})`
-                    : `Mai multe (+${expandedSubjectIds.length - primarySubjectIds.length})`}
-              </button>
-            )}
-          </div>
+          <StudentSubjectsBar
+            profileId={profile.id}
+            grade={profile.grade}
+            uiLang={uiLang}
+            parentUid={effectiveParentUid}
+            syncCloud={syncCloud}
+            subjectIds={studentSubjectIds}
+            selectedSubjectId={safeSubjectId}
+            isDemoMode={isDemoMode}
+            variant="card"
+            onSelectSubject={(nextId) => {
+              setSelectedSubjectId(nextId);
+              setTopicInput('');
+            }}
+            onProfilesUpdated={(updated) => onProfilesUpdated?.(updated)}
+          />
         </div>
 
         {/* 2. Ввести тему */}

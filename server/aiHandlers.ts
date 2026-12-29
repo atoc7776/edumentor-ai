@@ -131,6 +131,7 @@ const ROMAN_GRADE: Record<GradeLevel, string> = {
 const STANDARD_SUBJECT_LABELS: Record<string, { ru: string; ro: string }> = {
   istorie: { ru: 'История', ro: 'Istorie' },
   limba_romana: { ru: 'Румынский язык и литература', ro: 'Limba și literatura română' },
+  limba_rusa: { ru: 'Русский язык', ro: 'Limba rusă' },
   matematica: { ru: 'Математика', ro: 'Matematică' },
   geografia: { ru: 'География', ro: 'Geografie' },
   biologia: { ru: 'Биология', ro: 'Biologie' },
@@ -138,21 +139,34 @@ const STANDARD_SUBJECT_LABELS: Record<string, { ru: string; ro: string }> = {
   fizica: { ru: 'Физика', ro: 'Fizică' },
   chimia: { ru: 'Химия', ro: 'Chimie' },
   limba_engleza: { ru: 'Английский язык', ro: 'Limba engleză' },
-  stiinte: { ru: 'Естествознание', ro: 'Științe' },
+  limba_franceza: { ru: 'Французский язык', ro: 'Limba franceză' },
+  stiinte: { ru: 'Познание мира', ro: 'Științe' },
+  educatie_digitala: { ru: 'Цифровое образование', ro: 'Educația digitală' },
+  educatie_plastica: { ru: 'Изобразительное искусство', ro: 'Educația plastică' },
+  educatie_muzicala: { ru: 'Музыка', ro: 'Educația muzicală' },
+  educatie_fizica: { ru: 'Физкультура', ro: 'Educația fizică' },
+  educatie_civica: { ru: 'Обществознание', ro: 'Educație pentru societate' },
   other: { ru: 'Другое', ro: 'Altele' },
 };
 
 const PHOTO_DETECTABLE_SUBJECT_IDS = [
   'istorie',
   'limba_romana',
+  'limba_rusa',
   'matematica',
   'stiinte',
+  'educatie_digitala',
+  'educatie_plastica',
+  'educatie_muzicala',
+  'educatie_fizica',
+  'educatie_civica',
   'geografia',
   'biologia',
   'informatica',
   'fizica',
   'chimia',
   'limba_engleza',
+  'limba_franceza',
   'other',
 ] as const;
 

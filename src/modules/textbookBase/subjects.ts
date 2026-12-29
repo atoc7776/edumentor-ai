@@ -123,10 +123,101 @@ export const SUBJECTS: SubjectDefinition[] = [
     grade: 4,
     titleRo: 'Științe',
     shortTitleRo: 'Științe',
-    titleRu: 'Естествознание',
-    shortTitleRu: 'Естеств.',
-    descriptionRo: 'Clasele I–XII · Natura, mediul înconjurător, corpul uman și fenomene.',
-    descriptionRu: '1–12 классы · Природа, окружающий мир, организм человека и явления.',
+    titleRu: 'Познание мира',
+    shortTitleRu: 'Познание мира',
+    descriptionRo: 'Clasele I–IV · Natura, mediul înconjurător și corpul uman.',
+    descriptionRu: '1–4 классы · Природа, окружающий мир и здоровье человека.',
+    status: 'active',
+    statusLabelRo: 'Activ',
+    statusLabelRu: 'Активен',
+  },
+  {
+    id: 'limba_rusa',
+    grade: 4,
+    titleRo: 'Limba rusă',
+    shortTitleRo: 'Rusă',
+    titleRu: 'Русский язык',
+    shortTitleRu: 'Русский',
+    descriptionRo: 'Clasele I–XII · Gramatică, lectură și redactare.',
+    descriptionRu: '1–12 классы · Грамматика, чтение и развитие речи.',
+    status: 'active',
+    statusLabelRo: 'Activ',
+    statusLabelRu: 'Активен',
+  },
+  {
+    id: 'educatie_digitala',
+    grade: 4,
+    titleRo: 'Educația digitală',
+    shortTitleRo: 'Ed. digitală',
+    titleRu: 'Цифровое образование',
+    shortTitleRu: 'Цифровое обр.',
+    descriptionRo: 'Clasele I–IV · Siguranță online, logică și pași algoritmici.',
+    descriptionRu: '1–4 классы · Безопасность в сети, логика и простые алгоритмы.',
+    status: 'active',
+    statusLabelRo: 'Activ',
+    statusLabelRu: 'Активен',
+  },
+  {
+    id: 'educatie_plastica',
+    grade: 4,
+    titleRo: 'Educația plastică',
+    shortTitleRo: 'Ed. plastică',
+    titleRu: 'Изобразительное искусство',
+    shortTitleRu: 'ИЗО',
+    descriptionRo: 'Clasele I–IX · Culori, forme, compoziție și creație.',
+    descriptionRu: '1–9 классы · Цвет, форма, композиция и творчество.',
+    status: 'active',
+    statusLabelRo: 'Activ',
+    statusLabelRu: 'Активен',
+  },
+  {
+    id: 'educatie_muzicala',
+    grade: 4,
+    titleRo: 'Educația muzicală',
+    shortTitleRo: 'Muzică',
+    titleRu: 'Музыка',
+    shortTitleRu: 'Музыка',
+    descriptionRo: 'Clasele I–IX · Ritm, melodie, instrumente și audiere.',
+    descriptionRu: '1–9 классы · Ритм, мелодия, инструменты и слушание.',
+    status: 'active',
+    statusLabelRo: 'Activ',
+    statusLabelRu: 'Активен',
+  },
+  {
+    id: 'educatie_fizica',
+    grade: 4,
+    titleRo: 'Educația fizică',
+    shortTitleRo: 'Ed. fizică',
+    titleRu: 'Физкультура',
+    shortTitleRu: 'Физкультура',
+    descriptionRo: 'Clasele I–XII · Mișcare, reguli de joc și sănătate.',
+    descriptionRu: '1–12 классы · Движение, правила игр и здоровье.',
+    status: 'active',
+    statusLabelRo: 'Activ',
+    statusLabelRu: 'Активен',
+  },
+  {
+    id: 'educatie_civica',
+    grade: 6,
+    titleRo: 'Educație pentru societate',
+    shortTitleRo: 'Societate',
+    titleRu: 'Обществознание',
+    shortTitleRu: 'Обществознание',
+    descriptionRo: 'Clasele V–XII · Drepturi, responsabilități și viață civică.',
+    descriptionRu: '5–12 классы · Права, обязанности и жизнь общества.',
+    status: 'active',
+    statusLabelRo: 'Activ',
+    statusLabelRu: 'Активен',
+  },
+  {
+    id: 'limba_franceza',
+    grade: 6,
+    titleRo: 'Limba franceză',
+    shortTitleRo: 'Franceză',
+    titleRu: 'Французский язык',
+    shortTitleRu: 'Франц.',
+    descriptionRo: 'Clasele V–XII · Vocabular, gramatică și conversație.',
+    descriptionRu: '5–12 классы · Лексика, грамматика и диалоги.',
     status: 'active',
     statusLabelRo: 'Activ',
     statusLabelRu: 'Активен',
@@ -147,3 +238,243 @@ export const SUBJECTS: SubjectDefinition[] = [
 ];
 
 export const STANDARD_SUBJECT_IDS = SUBJECTS.map((s) => s.id);
+
+export interface SubjectAutocompleteSuggestion {
+  id: string;
+  titleRu: string;
+  titleRo: string;
+  shortTitleRu: string;
+  shortTitleRo: string;
+  minGrade: number;
+  maxGrade: number;
+  aliases: string[];
+}
+
+const SUBJECT_AUTOCOMPLETE_CATALOG: SubjectAutocompleteSuggestion[] = [
+  {
+    id: 'matematica',
+    titleRu: 'Математика',
+    titleRo: 'Matematica',
+    shortTitleRu: 'Математика',
+    shortTitleRo: 'Matematica',
+    minGrade: 1,
+    maxGrade: 12,
+    aliases: ['матем', 'математика', 'matematică', 'matematica', 'math', 'алгебра', 'геометрия'],
+  },
+  {
+    id: 'limba_rusa',
+    titleRu: 'Русский язык',
+    titleRo: 'Limba rusă',
+    shortTitleRu: 'Русский',
+    shortTitleRo: 'Rusă',
+    minGrade: 1,
+    maxGrade: 12,
+    aliases: ['русский', 'русский язык', 'чтение', 'литература', 'rusă', 'limba rusă', 'limba rusa'],
+  },
+  {
+    id: 'limba_romana',
+    titleRu: 'Румынский язык',
+    titleRo: 'Limba română',
+    shortTitleRu: 'Румынский',
+    shortTitleRo: 'Română',
+    minGrade: 1,
+    maxGrade: 12,
+    aliases: ['румынский', 'румынский язык', 'limba română', 'limba romana', 'română', 'romana', 'limba și literatura română'],
+  },
+  {
+    id: 'stiinte',
+    titleRu: 'Познание мира',
+    titleRo: 'Științe',
+    shortTitleRu: 'Познание мира',
+    shortTitleRo: 'Științe',
+    minGrade: 1,
+    maxGrade: 6,
+    aliases: ['познание мира', 'окружающий мир', 'естествознание', 'природоведение', 'științe', 'stiinte', 'științe ale naturii'],
+  },
+  {
+    id: 'educatie_digitala',
+    titleRu: 'Цифровое образование',
+    titleRo: 'Educația digitală',
+    shortTitleRu: 'Цифровое обр.',
+    shortTitleRo: 'Ed. digitală',
+    minGrade: 1,
+    maxGrade: 6,
+    aliases: ['цифровое образование', 'цифровое', 'educația digitală', 'educatia digitala', 'digitală', 'digitala'],
+  },
+  {
+    id: 'educatie_plastica',
+    titleRu: 'Изобразительное искусство',
+    titleRo: 'Educația plastică',
+    shortTitleRu: 'ИЗО',
+    shortTitleRo: 'Ed. plastică',
+    minGrade: 1,
+    maxGrade: 9,
+    aliases: ['изо', 'рисование', 'изобразительное искусство', 'educația plastică', 'educatia plastica', 'plastică', 'desen'],
+  },
+  {
+    id: 'educatie_muzicala',
+    titleRu: 'Музыка',
+    titleRo: 'Educația muzicală',
+    shortTitleRu: 'Музыка',
+    shortTitleRo: 'Muzică',
+    minGrade: 1,
+    maxGrade: 9,
+    aliases: ['музыка', 'educația muzicală', 'educatia muzicala', 'muzică', 'muzica'],
+  },
+  {
+    id: 'educatie_fizica',
+    titleRu: 'Физкультура',
+    titleRo: 'Educația fizică',
+    shortTitleRu: 'Физкультура',
+    shortTitleRo: 'Ed. fizică',
+    minGrade: 1,
+    maxGrade: 12,
+    aliases: ['физкультура', 'спорт', 'физическая культура', 'educația fizică', 'educatia fizica', 'sport'],
+  },
+  {
+    id: 'limba_engleza',
+    titleRu: 'Английский язык',
+    titleRo: 'Limba engleză',
+    shortTitleRu: 'Английский',
+    shortTitleRo: 'Engleză',
+    minGrade: 1,
+    maxGrade: 12,
+    aliases: ['английский', 'английский язык', 'engleză', 'engleza', 'limba engleză', 'limba engleza', 'english'],
+  },
+  {
+    id: 'istorie',
+    titleRu: 'История',
+    titleRo: 'Istorie',
+    shortTitleRu: 'История',
+    shortTitleRo: 'Istorie',
+    minGrade: 5,
+    maxGrade: 12,
+    aliases: ['история', 'istorie', 'istoria'],
+  },
+  {
+    id: 'biologia',
+    titleRu: 'Биология',
+    titleRo: 'Biologie',
+    shortTitleRu: 'Биология',
+    shortTitleRo: 'Biologie',
+    minGrade: 5,
+    maxGrade: 12,
+    aliases: ['биология', 'biologie', 'biologia'],
+  },
+  {
+    id: 'geografia',
+    titleRu: 'География',
+    titleRo: 'Geografie',
+    shortTitleRu: 'География',
+    shortTitleRo: 'Geografie',
+    minGrade: 5,
+    maxGrade: 12,
+    aliases: ['география', 'geografie', 'geografia'],
+  },
+  {
+    id: 'fizica',
+    titleRu: 'Физика',
+    titleRo: 'Fizică',
+    shortTitleRu: 'Физика',
+    shortTitleRo: 'Fizică',
+    minGrade: 6,
+    maxGrade: 12,
+    aliases: ['физика', 'fizică', 'fizica'],
+  },
+  {
+    id: 'chimia',
+    titleRu: 'Химия',
+    titleRo: 'Chimie',
+    shortTitleRu: 'Химия',
+    shortTitleRo: 'Chimie',
+    minGrade: 7,
+    maxGrade: 12,
+    aliases: ['химия', 'chimie', 'chimia'],
+  },
+  {
+    id: 'informatica',
+    titleRu: 'Информатика',
+    titleRo: 'Informatică',
+    shortTitleRu: 'Информатика',
+    shortTitleRo: 'Informatică',
+    minGrade: 5,
+    maxGrade: 12,
+    aliases: ['информатика', 'программирование', 'informatică', 'informatica'],
+  },
+  {
+    id: 'educatie_civica',
+    titleRu: 'Обществознание',
+    titleRo: 'Educație pentru societate',
+    shortTitleRu: 'Обществознание',
+    shortTitleRo: 'Societate',
+    minGrade: 5,
+    maxGrade: 12,
+    aliases: ['обществознание', 'гражданское воспитание', 'educație pentru societate', 'educatie civica', 'societate'],
+  },
+  {
+    id: 'limba_franceza',
+    titleRu: 'Французский язык',
+    titleRo: 'Limba franceză',
+    shortTitleRu: 'Французский',
+    shortTitleRo: 'Franceză',
+    minGrade: 5,
+    maxGrade: 12,
+    aliases: ['французский', 'французский язык', 'franceză', 'franceza', 'limba franceză', 'limba franceza'],
+  },
+];
+
+function normalizeSearchToken(value: string): string {
+  return value
+    .toLowerCase()
+    .replace(/ă/g, 'a')
+    .replace(/â/g, 'a')
+    .replace(/î/g, 'i')
+    .replace(/[șş]/g, 's')
+    .replace(/[țţ]/g, 't')
+    .replace(/ё/g, 'е')
+    .trim();
+}
+
+export function getSubjectAutocompleteSuggestions(
+  grade: number,
+  query = '',
+  excludeIds: readonly string[] = [],
+): SubjectAutocompleteSuggestion[] {
+  const safeGrade = Math.max(1, Math.min(12, Math.round(Number(grade) || 6)));
+  const excluded = new Set(excludeIds);
+  const needle = normalizeSearchToken(query);
+
+  const pool = SUBJECT_AUTOCOMPLETE_CATALOG.filter((item) => {
+    if (excluded.has(item.id)) return false;
+    // Strict grade filtering when browsing empty query; allow cross-grade match when actively typed
+    if (!needle) {
+      return safeGrade >= item.minGrade && safeGrade <= item.maxGrade;
+    }
+    const haystacks = [item.titleRu, item.titleRo, item.shortTitleRu, item.shortTitleRo, ...item.aliases];
+    return haystacks.some((h) => normalizeSearchToken(h).includes(needle));
+  });
+
+  // Sort grade-appropriate items first when user types a query
+  return pool.sort((a, b) => {
+    const aFit = safeGrade >= a.minGrade && safeGrade <= a.maxGrade ? 0 : 1;
+    const bFit = safeGrade >= b.minGrade && safeGrade <= b.maxGrade ? 0 : 1;
+    return aFit - bFit;
+  });
+}
+
+export function findStandardSubjectByLabel(rawInput: string): SubjectAutocompleteSuggestion | null {
+  const needle = normalizeSearchToken(rawInput);
+  if (!needle) return null;
+  return (
+    SUBJECT_AUTOCOMPLETE_CATALOG.find((item) => {
+      const candidates = [
+        item.titleRu,
+        item.titleRo,
+        item.shortTitleRu,
+        item.shortTitleRo,
+        ...item.aliases,
+      ];
+      return candidates.some((c) => normalizeSearchToken(c) === needle);
+    }) ?? null
+  );
+}

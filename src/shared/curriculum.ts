@@ -250,21 +250,45 @@ export function getAgeGroupForGrade(grade: number): AgeGroup {
   return '9-12';
 }
 
+export function getDefaultSubjectIdsForGrade(grade: number): SubjectId[] {
+  const safe = Math.max(1, Math.min(12, Math.round(Number(grade) || 6)));
+  if (safe <= 4) {
+    return ['matematica', 'limba_rusa', 'limba_romana', 'stiinte'];
+  }
+  return ['matematica', 'istorie', 'limba_romana', 'biologia'];
+}
+
 export function getGradeAppropriateSubjectIds(grade: GradeLevel): SubjectId[] {
   if (grade <= 4) {
-    return ['matematica', 'istorie', 'limba_romana', 'stiinte', 'limba_engleza', 'informatica', 'other'];
+    return [
+      'matematica',
+      'limba_rusa',
+      'limba_romana',
+      'stiinte',
+      'educatie_digitala',
+      'educatie_plastica',
+      'educatie_muzicala',
+      'educatie_fizica',
+      'limba_engleza',
+    ];
   }
   if (grade <= 5) {
     return [
       'matematica',
       'istorie',
       'limba_romana',
+      'limba_rusa',
       'stiinte',
       'biologia',
       'geografia',
+      'educatie_digitala',
+      'educatie_civica',
       'informatica',
       'limba_engleza',
-      'other',
+      'limba_franceza',
+      'educatie_plastica',
+      'educatie_muzicala',
+      'educatie_fizica',
     ];
   }
   if (grade === 6) {
@@ -272,35 +296,38 @@ export function getGradeAppropriateSubjectIds(grade: GradeLevel): SubjectId[] {
       'matematica',
       'istorie',
       'limba_romana',
-      'stiinte',
+      'limba_rusa',
       'biologia',
       'geografia',
       'fizica',
+      'educatie_civica',
       'informatica',
       'limba_engleza',
-      'other',
+      'limba_franceza',
+      'educatie_plastica',
+      'educatie_muzicala',
+      'educatie_fizica',
     ];
   }
   return [
     'matematica',
     'istorie',
     'limba_romana',
+    'limba_rusa',
     'biologia',
     'geografia',
     'fizica',
     'chimia',
+    'educatie_civica',
     'informatica',
     'limba_engleza',
-    'stiinte',
-    'other',
+    'limba_franceza',
+    'educatie_fizica',
   ];
 }
 
 export function getCoreQuickSubjectIds(grade: GradeLevel): SubjectId[] {
-  if (grade <= 6) {
-    return ['matematica', 'istorie', 'limba_romana', 'stiinte', 'other'];
-  }
-  return ['matematica', 'istorie', 'limba_romana', 'stiinte', 'biologia', 'fizica', 'other'];
+  return getDefaultSubjectIdsForGrade(grade);
 }
 
 const PRIMARY_TOPICS_BY_SUBJECT: Record<string, BilingualTopic[]> = {
@@ -309,6 +336,12 @@ const PRIMARY_TOPICS_BY_SUBJECT: Record<string, BilingualTopic[]> = {
     { ru: 'Таблица умножения и деления', ro: 'Tabla înmulțirii și a împărțirii' },
     { ru: 'Задачи в два действия', ro: 'Probleme cu două operații' },
     { ru: 'Периметр квадрата и прямоугольника', ro: 'Perimetrul pătratului și dreptunghiului' },
+  ],
+  limba_rusa: [
+    { ru: 'Гласные и согласные звуки, слоги', ro: 'Sunete vocale și consoane, silabe' },
+    { ru: 'Части речи: существительное, глагол, прилагательное', ro: 'Părțile de vorbire: substantiv, verb, adjectiv' },
+    { ru: 'Безударные гласные в корне слова', ro: 'Vocale neaccentuate în rădăcina cuvântului' },
+    { ru: 'Главная мысль текста и пересказ', ro: 'Ideea principală și povestirea textului' },
   ],
   limba_romana: [
     { ru: 'Звуки, буквы и слоги', ro: 'Sunetele, literele și silabele' },
@@ -327,6 +360,25 @@ const PRIMARY_TOPICS_BY_SUBJECT: Record<string, BilingualTopic[]> = {
     { ru: 'Части растения и как оно растёт', ro: 'Părțile plantei și cum crește' },
     { ru: 'Вода и воздух в природе', ro: 'Apa și aerul în natură' },
     { ru: 'Как беречь природу и здоровье', ro: 'Cum protejăm natura și sănătatea' },
+  ],
+  educatie_digitala: [
+    { ru: 'Безопасные правила работы в интернете', ro: 'Reguli de siguranță pe internet' },
+    { ru: 'Пошаговые действия и простые алгоритмы', ro: 'Pași ordonați și algoritmi simpli' },
+    { ru: 'Устройства компьютера и папки с файлами', ro: 'Dispozitivele calculatorului și fișierele' },
+  ],
+  educatie_plastica: [
+    { ru: 'Основные и составные цвета', ro: 'Culorile primare și binare' },
+    { ru: 'Тёплые и холодные оттенки', ro: 'Culorile calde și reci' },
+    { ru: 'Пейзаж, портрет и натюрморт', ro: 'Peisajul, portretul și natura statică' },
+  ],
+  educatie_muzicala: [
+    { ru: 'Ритм, темп и динамика в музыке', ro: 'Ritmul, tempoul și dinamica în muzică' },
+    { ru: 'Музыкальные инструменты и их звучание', ro: 'Instrumentele muzicale și timbrul lor' },
+    { ru: 'Народные песни и традиции Молдовы', ro: 'Cântecele populare și tradițiile Moldovei' },
+  ],
+  educatie_fizica: [
+    { ru: 'Разминка и правильная осанка', ro: 'Încălzirea și postura corectă' },
+    { ru: 'Подвижные игры и правила честной игры', ro: 'Jocuri de mișcare și fair-play' },
   ],
   biologia: [
     { ru: 'Времена года и изменения в природе', ro: 'Anotimpurile și schimbările din natură' },

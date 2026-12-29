@@ -5,6 +5,7 @@ import {
   removeStorage,
   writeStorage,
 } from '@/src/shared/storage';
+import { getDefaultSubjectIdsForGrade } from '@/src/shared/curriculum';
 import {
   DEFAULT_ACTIVE_SUBJECT_IDS,
   clampGradeLevel,
@@ -27,11 +28,37 @@ import {
 import {
   MAX_STUDENT_PROFILES,
   type CreateProfileInput,
+  type CustomSubjectMeta,
   type StudentProfile,
 } from './types';
 
-export function normalizeActiveSubjectIds(raw: unknown): SubjectId[] {
-  if (!Array.isArray(raw)) return [...DEFAULT_ACTIVE_SUBJECT_IDS];
+export function normalizeCustomSubjects(raw: unknown): CustomSubjectMeta[] {
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set<string>();
+  const result: CustomSubjectMeta[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue;
+    const obj = item as Record<string, unknown>;
+    if (!isValidSubjectId(obj.id) || seen.has(obj.id)) continue;
+    const titleRu =
+      typeof obj.titleRu === 'string' ? obj.titleRu.trim().slice(0, BLUEPRINT_LIMITS.subjectTitleMax) : '';
+    const titleRo =
+      typeof obj.titleRo === 'string' ? obj.titleRo.trim().slice(0, BLUEPRINT_LIMITS.subjectTitleMax) : '';
+    if (!titleRu && !titleRo) continue;
+    seen.add(obj.id);
+    result.push({
+      id: obj.id,
+      titleRu: titleRu || titleRo,
+      titleRo: titleRo || titleRu,
+    });
+    if (result.length >= BLUEPRINT_LIMITS.activeSubjectsMax) break;
+  }
+  return result;
+}
+
+export function normalizeActiveSubjectIds(raw: unknown, grade?: GradeLevel): SubjectId[] {
+  const fallback = grade ? getDefaultSubjectIdsForGrade(grade) : [...DEFAULT_ACTIVE_SUBJECT_IDS];
+  if (!Array.isArray(raw)) return fallback;
   const unique: SubjectId[] = [];
   for (const item of raw) {
     if (isValidSubjectId(item) && !unique.includes(item)) {
@@ -39,13 +66,13 @@ export function normalizeActiveSubjectIds(raw: unknown): SubjectId[] {
       if (unique.length >= BLUEPRINT_LIMITS.activeSubjectsMax) break;
     }
   }
-  return unique.length > 0 ? unique : [...DEFAULT_ACTIVE_SUBJECT_IDS];
+  return unique.length > 0 ? unique : fallback;
 }
 
 export function getProfileActiveSubjectIds(
-  profile: Pick<StudentProfile, 'activeSubjectIds'> | null | undefined,
+  profile: Pick<StudentProfile, 'activeSubjectIds' | 'grade'> | null | undefined,
 ): SubjectId[] {
-  return normalizeActiveSubjectIds(profile?.activeSubjectIds);
+  return normalizeActiveSubjectIds(profile?.activeSubjectIds, profile?.grade);
 }
 
 function createProfileId(): string {
@@ -58,13 +85,17 @@ function createProfileId(): string {
 export function listStudentProfiles(): StudentProfile[] {
   const stored = readStorage<StudentProfile[]>(STORAGE_KEYS.profiles, []);
   if (!Array.isArray(stored)) return [];
-  return stored.map((profile) => ({
-    ...profile,
-    grade: clampGradeLevel(profile.grade, 6),
-    language: profile.language === 'ru' ? 'ru' : 'ro',
-    gender: resolveStudentGender(profile.gender, profile.displayName),
-    activeSubjectIds: normalizeActiveSubjectIds(profile.activeSubjectIds),
-  }));
+  return stored.map((profile) => {
+    const safeGrade = clampGradeLevel(profile.grade, 6);
+    return {
+      ...profile,
+      grade: safeGrade,
+      language: profile.language === 'ru' ? 'ru' : 'ro',
+      gender: resolveStudentGender(profile.gender, profile.displayName),
+      activeSubjectIds: normalizeActiveSubjectIds(profile.activeSubjectIds, safeGrade),
+      customSubjects: normalizeCustomSubjects(profile.customSubjects),
+    };
+  });
 }
 
 export function listProfilesForOwner(ownerUid: string): StudentProfile[] {
@@ -99,14 +130,16 @@ export function createStudentProfile(
   const trimmed = sanitizeDisplayName(input.displayName);
   if (!trimmed) return null;
 
+  const safeGrade = clampGradeLevel(input.grade, 6);
   const profile: StudentProfile = {
     id: createProfileId(),
     ownerUid,
     displayName: trimmed,
-    grade: clampGradeLevel(input.grade, 6),
+    grade: safeGrade,
     language: input.language === 'ru' ? 'ru' : 'ro',
     gender: normalizeStudentGender(input.gender),
-    activeSubjectIds: normalizeActiveSubjectIds(input.activeSubjectIds),
+    activeSubjectIds: normalizeActiveSubjectIds(input.activeSubjectIds, safeGrade),
+    customSubjects: normalizeCustomSubjects(input.customSubjects),
     pinHash: input.pinHash ?? null,
     createdAt: new Date().toISOString(),
     lastActiveAt: null,
@@ -158,11 +191,19 @@ export function updateStudentProfileGender(
 export function updateStudentProfileSubjects(
   profileId: string,
   subjectIds: SubjectId[],
+  customSubjects?: CustomSubjectMeta[],
 ): StudentProfile[] {
-  const normalized = normalizeActiveSubjectIds(subjectIds);
-  const next = listStudentProfiles().map((profile) =>
-    profile.id === profileId ? { ...profile, activeSubjectIds: normalized } : profile,
-  );
+  const next = listStudentProfiles().map((profile) => {
+    if (profile.id !== profileId) return profile;
+    const normalized = normalizeActiveSubjectIds(subjectIds, profile.grade);
+    return {
+      ...profile,
+      activeSubjectIds: normalized,
+      ...(customSubjects !== undefined
+        ? { customSubjects: normalizeCustomSubjects(customSubjects) }
+        : {}),
+    };
+  });
   return saveStudentProfiles(next);
 }
 

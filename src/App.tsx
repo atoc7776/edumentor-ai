@@ -704,12 +704,17 @@ export default function App() {
               key={`home-${isDemoMode ? 'demo' : dataSyncVersion}-${subjectsVersion}-${activeProfile.grade}`}
               profile={activeProfile}
               parentUid={effectiveParentUid}
+              syncCloud={canSyncCloud}
               uiLang={uiLang}
               isDemoMode={isDemoMode}
               onNavigate={setStudentTab}
               onOpenSubject={handleOpenSubject}
               onStartTopicLesson={handleStartTopicLesson}
               onStartTopicQuiz={handleStartTopicQuiz}
+              onProfilesUpdated={(updatedAll) => {
+                if (!parentUser) return;
+                setProfiles(updatedAll.filter((item) => item.ownerUid === parentUser.uid));
+              }}
             />
           )}
           {studentTab === 'tutor' && (
@@ -732,6 +737,10 @@ export default function App() {
                 setPendingTutorAutoAsk(false);
               }}
               onSelectSubject={setSelectedSubjectId}
+              onProfilesUpdated={(updatedAll) => {
+                if (!parentUser) return;
+                setProfiles(updatedAll.filter((item) => item.ownerUid === parentUser.uid));
+              }}
               onStartQuizFromChunks={handleStartQuizFromChunks}
               onStartQuizForTopic={handleStartTopicQuiz}
             />
