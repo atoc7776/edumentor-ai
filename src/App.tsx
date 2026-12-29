@@ -38,7 +38,7 @@ import {
   syncStudentLearningFromCloud,
 } from '@/src/modules/progress';
 import { QuizzesView } from '@/src/modules/quizzes';
-import { type TextbookChunkRecord } from '@/src/modules/textbookBase';
+import { listSubjects, type TextbookChunkRecord } from '@/src/modules/textbookBase';
 import { TutorWorkspace } from '@/src/modules/tutor';
 import { EntryScreen } from '@/src/pages/EntryScreen';
 import { StudentHomeView } from '@/src/pages/StudentHomeView';
@@ -150,13 +150,18 @@ export default function App() {
 
   useEffect(() => {
     if (!activeProfile) return;
-    const allowed: readonly SubjectId[] = isDemoMode
-      ? BASE_SUBJECT_IDS
-      : getProfileActiveSubjectIds(activeProfile);
-    if (!allowed.includes(selectedSubjectId)) {
-      setSelectedSubjectId(allowed[0] ?? 'istorie');
+    if (isDemoMode) {
+      if (!(BASE_SUBJECT_IDS as readonly SubjectId[]).includes(selectedSubjectId)) {
+        setSelectedSubjectId(BASE_SUBJECT_IDS[0]);
+      }
+      return;
     }
-  }, [activeProfile, isDemoMode, selectedSubjectId, subjectsVersion]);
+    const availableIds = listSubjects(parentUser?.uid ?? null).map((item) => item.id);
+    if (!availableIds.includes(selectedSubjectId)) {
+      const preferred = getProfileActiveSubjectIds(activeProfile);
+      setSelectedSubjectId(preferred[0] ?? availableIds[0] ?? 'matematica');
+    }
+  }, [activeProfile, isDemoMode, parentUser?.uid, selectedSubjectId, subjectsVersion]);
 
   const handleChangeUiLang = (nextLang: UiLanguage) => {
     const safeLang: UiLanguage = nextLang === 'ru' ? 'ru' : 'ro';

@@ -620,8 +620,8 @@ export const UI_TEXT = {
       uiLangTitle: 'Язык интерфейса',
       uiLangDesc: 'Переключает все меню, кнопки, подсказки и ответы AI-репетитора между русским и румынским.',
       uiLangManagedInHeader: 'Язык интерфейса управляется переключателем RU / RO в шапке.',
-      activeSubjectsLabel: 'Активные предметы ученика:',
-      activeSubjectsMinHint: 'Должен оставаться хотя бы 1 активный предмет.',
+      activeSubjectsLabel: 'Закреплённые предметы (необязательный фильтр видимости):',
+      activeSubjectsMinHint: 'Должен оставаться хотя бы 1 закреплённый предмет.',
       customSubjectsTitle: 'Свои предметы',
       customSubjectsDesc:
         'Добавьте любой школьный предмет с названием на русском и румынском (например, Литература, Обществознание, Музыка). Он сразу появится в профилях детей и в учебниках.',
@@ -630,7 +630,7 @@ export const UI_TEXT = {
       customSubjectAddBtn: 'Добавить предмет',
       customSubjectAdded: 'Предмет «{name}» добавлен и доступен для выбора.',
       customSubjectRemoved: 'Свой предмет удалён.',
-      customSubjectEmpty: 'Своих предметов пока нет. Можно выбрать из 9 стандартных или добавить свой.',
+      customSubjectEmpty: 'Своих предметов пока нет. Можно использовать стандартный список или добавить свой.',
     },
     textbookManager: {
       storageCloud:
@@ -1057,8 +1057,8 @@ export const UI_TEXT = {
       uiLangTitle: 'Limba interfeței',
       uiLangDesc: 'Comută toate meniurile, butoanele, indiciile și răspunsurile AI între română și rusă.',
       uiLangManagedInHeader: 'Limba interfeței se schimbă din antet (RU / RO).',
-      activeSubjectsLabel: 'Materiile active ale elevului:',
-      activeSubjectsMinHint: 'Trebuie să rămână cel puțin 1 materie activă.',
+      activeSubjectsLabel: 'Materiile fixate (filtru opțional de vizibilitate):',
+      activeSubjectsMinHint: 'Trebuie să rămână cel puțin 1 materie fixată.',
       customSubjectsTitle: 'Materii personalizate',
       customSubjectsDesc:
         'Adaugă orice materie școlară cu denumire în rusă și română (ex.: Educație civică, Muzică, Franceză). Va apărea imediat în profilurile copiilor și la manuale.',
@@ -1067,7 +1067,7 @@ export const UI_TEXT = {
       customSubjectAddBtn: 'Adaugă materie',
       customSubjectAdded: 'Materia „{name}” a fost adăugată și poate fi selectată.',
       customSubjectRemoved: 'Materia personalizată a fost ștearsă.',
-      customSubjectEmpty: 'Nu există încă materii personalizate. Poți alege din cele 9 standard sau adăuga una.',
+      customSubjectEmpty: 'Nu există încă materii personalizate. Poți folosi lista standard sau adăuga una.',
     },
     textbookManager: {
       storageCloud:

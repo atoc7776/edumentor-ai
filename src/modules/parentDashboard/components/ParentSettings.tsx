@@ -875,9 +875,16 @@ export function ParentSettings({
                     )}
                   </div>
 
-                  {/* Выбор активных предметов отдельно для каждого ребёнка */}
+                  {/* Необязательный фильтр видимости предметов (без блокировки ребёнка) */}
                   <div className="space-y-2 rounded-xl border border-[#E2E6EC] bg-[#FAFBFC] p-3.5">
-                    <p className="text-xs font-medium text-[#526071]">{t.activeSubjectsLabel}</p>
+                    <div className="space-y-0.5">
+                      <p className="text-xs font-medium text-[#526071]">{t.activeSubjectsLabel}</p>
+                      <p className="text-[11px] leading-snug text-[#6E7C8E]">
+                        {uiLang === 'ru'
+                          ? 'Отмеченные предметы показываются первыми. Ребёнок всё равно может переключиться на другой предмет, выбрать «Другое» или задать вопрос по фото.'
+                          : 'Materiile bifate apar primele. Elevul poate totuși să comute la altă materie, să aleagă „Altele” sau să întrebe după o fotografie.'}
+                      </p>
+                    </div>
                     <div className="flex flex-wrap gap-2">
                       {allSubjects.map((subject) => {
                         const checked = activeIds.includes(subject.id);

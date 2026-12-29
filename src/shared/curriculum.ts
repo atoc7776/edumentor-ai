@@ -221,6 +221,24 @@ const TOPICS_BY_SUBJECT_AND_BAND: Record<
       { ru: 'Сложные времена и словообразование (BAC)', ro: 'Timpuri verbale complexe și formarea cuvintelor' },
     ],
   },
+  stiinte: {
+    low: [
+      { ru: 'Живая и неживая природа', ro: 'Natura vie și natura nevie' },
+      { ru: 'Вода, воздух и почва', ro: 'Apa, aerul și solul' },
+      { ru: 'Человек и здоровый образ жизни', ro: 'Omul și modul sănătos de viață' },
+      { ru: 'Охрана окружающей среды в Молдове', ro: 'Protecția mediului în Moldova' },
+    ],
+    mid: [
+      { ru: 'Взаимосвязь физических и биологических явлений', ro: 'Legătura dintre fenomenele fizice și biologice' },
+      { ru: 'Круговорот воды и веществ в природе', ro: 'Circuitul apei și al substanțelor în natură' },
+      { ru: 'Экосистемы и природный баланс', ro: 'Ecosistemele și echilibrul natural' },
+    ],
+    high: [
+      { ru: 'Экологическая устойчивость и энергия', ro: 'Sustenabilitate ecologică și energie' },
+      { ru: 'Изменение климата и биоразнообразие', ro: 'Schimbările climatice și biodiversitatea' },
+      { ru: 'Научный метод и эксперимент', ro: 'Metoda științifică și experimentul' },
+    ],
+  },
 };
 
 export type AgeGroup = '1-4' | '5-8' | '9-12';
@@ -230,6 +248,59 @@ export function getAgeGroupForGrade(grade: number): AgeGroup {
   if (safe <= 4) return '1-4';
   if (safe <= 8) return '5-8';
   return '9-12';
+}
+
+export function getGradeAppropriateSubjectIds(grade: GradeLevel): SubjectId[] {
+  if (grade <= 4) {
+    return ['matematica', 'istorie', 'limba_romana', 'stiinte', 'limba_engleza', 'informatica', 'other'];
+  }
+  if (grade <= 5) {
+    return [
+      'matematica',
+      'istorie',
+      'limba_romana',
+      'stiinte',
+      'biologia',
+      'geografia',
+      'informatica',
+      'limba_engleza',
+      'other',
+    ];
+  }
+  if (grade === 6) {
+    return [
+      'matematica',
+      'istorie',
+      'limba_romana',
+      'stiinte',
+      'biologia',
+      'geografia',
+      'fizica',
+      'informatica',
+      'limba_engleza',
+      'other',
+    ];
+  }
+  return [
+    'matematica',
+    'istorie',
+    'limba_romana',
+    'biologia',
+    'geografia',
+    'fizica',
+    'chimia',
+    'informatica',
+    'limba_engleza',
+    'stiinte',
+    'other',
+  ];
+}
+
+export function getCoreQuickSubjectIds(grade: GradeLevel): SubjectId[] {
+  if (grade <= 6) {
+    return ['matematica', 'istorie', 'limba_romana', 'stiinte', 'other'];
+  }
+  return ['matematica', 'istorie', 'limba_romana', 'stiinte', 'biologia', 'fizica', 'other'];
 }
 
 const PRIMARY_TOPICS_BY_SUBJECT: Record<string, BilingualTopic[]> = {
@@ -250,6 +321,12 @@ const PRIMARY_TOPICS_BY_SUBJECT: Record<string, BilingualTopic[]> = {
     { ru: 'Как жили люди в старину', ro: 'Cum trăiau oamenii în trecut' },
     { ru: 'Штефан чел Маре — легенды и факты', ro: 'Ștefan cel Mare — legende și fapte' },
     { ru: 'Праздники и традиции нашего края', ro: 'Sărbători și tradiții din Moldova' },
+  ],
+  stiinte: [
+    { ru: 'Времена года и изменения в природе', ro: 'Anotimpurile și schimbările din natură' },
+    { ru: 'Части растения и как оно растёт', ro: 'Părțile plantei și cum crește' },
+    { ru: 'Вода и воздух в природе', ro: 'Apa și aerul în natură' },
+    { ru: 'Как беречь природу и здоровье', ro: 'Cum protejăm natura și sănătatea' },
   ],
   biologia: [
     { ru: 'Времена года и изменения в природе', ro: 'Anotimpurile și schimbările din natură' },

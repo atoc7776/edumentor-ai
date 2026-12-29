@@ -13,6 +13,8 @@ import { listSubjects, resolveSubjectTitle } from '@/src/modules/textbookBase';
 import { getLatestLessonContinuation } from '@/src/modules/tutor';
 import {
   MOLDOVA_CURRICULUM_LABEL,
+  getCoreQuickSubjectIds,
+  getGradeAppropriateSubjectIds,
   getLanguageBadgeLabel,
   getSuggestedTopicsForSubject,
 } from '@/src/shared/curriculum';
@@ -61,28 +63,58 @@ export function StudentHomeView({
   const effectiveParentUid = isDemoMode ? null : parentUid;
 
   const allSubjects = useMemo(() => listSubjects(effectiveParentUid), [effectiveParentUid]);
-  const allowedSet = useMemo(
-    () => new Set<SubjectId>(isDemoMode ? BASE_SUBJECT_IDS : getProfileActiveSubjectIds(profile)),
+  const [showAllSubjects, setShowAllSubjects] = useState(false);
+  const pinnedIds = useMemo(
+    () => (isDemoMode ? [...BASE_SUBJECT_IDS] : getProfileActiveSubjectIds(profile)),
     [isDemoMode, profile],
   );
-  const visibleSubjects = useMemo(
-    () =>
-      allSubjects.filter((subject) =>
-        isDemoMode
-          ? (BASE_SUBJECT_IDS as readonly SubjectId[]).includes(subject.id)
-          : allowedSet.has(subject.id),
-      ),
-    [allSubjects, allowedSet, isDemoMode],
+  const gradeSubjectIds = useMemo(
+    () => getGradeAppropriateSubjectIds(profile.grade),
+    [profile.grade],
   );
+  const primarySubjectIds = useMemo(() => {
+    if (isDemoMode) return [...BASE_SUBJECT_IDS];
+    const order: SubjectId[] = [];
+    const pushUnique = (id: SubjectId) => {
+      if (!order.includes(id) && allSubjects.some((s) => s.id === id)) {
+        order.push(id);
+      }
+    };
+    pinnedIds.forEach(pushUnique);
+    getCoreQuickSubjectIds(profile.grade).forEach(pushUnique);
+    return order;
+  }, [allSubjects, isDemoMode, pinnedIds, profile.grade]);
+
+  const expandedSubjectIds = useMemo(() => {
+    if (isDemoMode) return [...BASE_SUBJECT_IDS];
+    const order: SubjectId[] = [...primarySubjectIds];
+    gradeSubjectIds.forEach((id) => {
+      if (!order.includes(id) && allSubjects.some((s) => s.id === id)) {
+        order.push(id);
+      }
+    });
+    allSubjects.forEach((s) => {
+      if (!order.includes(s.id)) order.push(s.id);
+    });
+    return order;
+  }, [allSubjects, gradeSubjectIds, isDemoMode, primarySubjectIds]);
+
+  const visibleSubjects = useMemo(() => {
+    const ids = showAllSubjects ? expandedSubjectIds : primarySubjectIds;
+    return ids
+      .map((id) => allSubjects.find((subject) => subject.id === id))
+      .filter((item): item is NonNullable<typeof item> => Boolean(item));
+  }, [allSubjects, expandedSubjectIds, primarySubjectIds, showAllSubjects]);
+  const hasMoreSubjects = !isDemoMode && expandedSubjectIds.length > primarySubjectIds.length;
 
   const [selectedSubjectId, setSelectedSubjectId] = useState<SubjectId>(
-    () => visibleSubjects[0]?.id ?? 'istorie',
+    () => visibleSubjects[0]?.id ?? 'matematica',
   );
   const [topicInput, setTopicInput] = useState('');
 
-  const safeSubjectId = visibleSubjects.some((s) => s.id === selectedSubjectId)
+  const safeSubjectId = allSubjects.some((s) => s.id === selectedSubjectId)
     ? selectedSubjectId
-    : (visibleSubjects[0]?.id ?? 'istorie');
+    : (visibleSubjects[0]?.id ?? 'matematica');
 
   const suggestedTopics = useMemo(
     () => getSuggestedTopicsForSubject(safeSubjectId, profile.grade, uiLang),
@@ -166,6 +198,21 @@ export function StudentHomeView({
                 </button>
               );
             })}
+            {hasMoreSubjects && (
+              <button
+                type="button"
+                onClick={() => setShowAllSubjects((prev) => !prev)}
+                className="inline-flex min-h-[42px] items-center rounded-xl border border-dashed border-[#CBD2DC] bg-white px-3.5 py-2 text-xs font-medium text-[#526071] transition-colors hover:border-[#1E4E68]/50 hover:text-[#1E4E68]"
+              >
+                {showAllSubjects
+                  ? uiLang === 'ru'
+                    ? 'Свернуть'
+                    : 'Restrânge'
+                  : uiLang === 'ru'
+                    ? `Ещё (+${expandedSubjectIds.length - primarySubjectIds.length})`
+                    : `Mai multe (+${expandedSubjectIds.length - primarySubjectIds.length})`}
+              </button>
+            )}
           </div>
         </div>
 

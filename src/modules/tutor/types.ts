@@ -7,6 +7,14 @@ export interface TutorSourceRef {
   page: number;
 }
 
+export interface SubjectAlignment {
+  detectedSubjectId: SubjectId;
+  labelRu: string;
+  labelRo: string;
+  noteRu: string;
+  noteRo: string;
+}
+
 export interface TutorMessage {
   id: string;
   role: 'student' | 'mentor';
@@ -16,6 +24,7 @@ export interface TutorMessage {
   notInBase?: boolean;
   noteRu?: string;
   curriculumAlignment?: CurriculumAlignment;
+  subjectAlignment?: SubjectAlignment;
   matchedChunkIds?: string[];
   matchedScores?: Array<{ id: string; page: number; score: number; terms: string[] }>;
 }

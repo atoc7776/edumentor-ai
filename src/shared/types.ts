@@ -2,7 +2,12 @@ export type SubjectId = string;
 
 export const BASE_SUBJECT_IDS = ['istorie', 'limba_romana'] as const;
 
-export const DEFAULT_ACTIVE_SUBJECT_IDS: SubjectId[] = ['istorie', 'limba_romana'];
+export const DEFAULT_ACTIVE_SUBJECT_IDS: SubjectId[] = [
+  'matematica',
+  'istorie',
+  'limba_romana',
+  'stiinte',
+];
 
 export type SubjectStatus = 'active' | 'coming_soon';
 

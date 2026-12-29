@@ -118,6 +118,32 @@ export const SUBJECTS: SubjectDefinition[] = [
     statusLabelRo: 'Activ',
     statusLabelRu: 'Активен',
   },
+  {
+    id: 'stiinte',
+    grade: 4,
+    titleRo: 'Științe',
+    shortTitleRo: 'Științe',
+    titleRu: 'Естествознание',
+    shortTitleRu: 'Естеств.',
+    descriptionRo: 'Clasele I–XII · Natura, mediul înconjurător, corpul uman și fenomene.',
+    descriptionRu: '1–12 классы · Природа, окружающий мир, организм человека и явления.',
+    status: 'active',
+    statusLabelRo: 'Activ',
+    statusLabelRu: 'Активен',
+  },
+  {
+    id: 'other',
+    grade: 6,
+    titleRo: 'Altele',
+    shortTitleRo: 'Altele',
+    titleRu: 'Другое',
+    shortTitleRu: 'Другое',
+    descriptionRo: 'Clasele I–XII · Orice altă disciplină sau exercițiu din fotografie.',
+    descriptionRu: '1–12 классы · Любой другой предмет или задание с фотографии.',
+    status: 'active',
+    statusLabelRo: 'Activ',
+    statusLabelRu: 'Активен',
+  },
 ];
 
 export const STANDARD_SUBJECT_IDS = SUBJECTS.map((s) => s.id);

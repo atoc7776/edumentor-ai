@@ -138,7 +138,59 @@ const STANDARD_SUBJECT_LABELS: Record<string, { ru: string; ro: string }> = {
   fizica: { ru: 'Физика', ro: 'Fizică' },
   chimia: { ru: 'Химия', ro: 'Chimie' },
   limba_engleza: { ru: 'Английский язык', ro: 'Limba engleză' },
+  stiinte: { ru: 'Естествознание', ro: 'Științe' },
+  other: { ru: 'Другое', ro: 'Altele' },
 };
+
+const PHOTO_DETECTABLE_SUBJECT_IDS = [
+  'istorie',
+  'limba_romana',
+  'matematica',
+  'stiinte',
+  'geografia',
+  'biologia',
+  'informatica',
+  'fizica',
+  'chimia',
+  'limba_engleza',
+  'other',
+] as const;
+
+interface PhotoSubjectAlignment {
+  detectedSubjectId: string;
+  labelRu: string;
+  labelRo: string;
+  noteRu: string;
+  noteRo: string;
+}
+
+function sanitizePhotoSubjectAlignment(
+  raw: unknown,
+  currentSubjectId: SubjectId,
+  hasImage: boolean,
+): PhotoSubjectAlignment | undefined {
+  if (!hasImage || !raw || typeof raw !== 'object') return undefined;
+  const obj = raw as Record<string, unknown>;
+  const detected =
+    typeof obj.detectedSubjectId === 'string' ? obj.detectedSubjectId.trim() : '';
+  if (!detected || detected === currentSubjectId || detected === 'other') return undefined;
+  const labels = STANDARD_SUBJECT_LABELS[detected];
+  if (!labels) return undefined;
+  if (obj.isDifferentSubject === false) return undefined;
+
+  const fallbackRu = `Похоже, это фото по предмету «${labels.ru}». Задача разобрана по изображению.`;
+  const fallbackRo = `Se pare că fotografia este la «${labels.ro}». Exercițiul a fost rezolvat după imagine.`;
+  const noteRu = sanitizeOutputText(obj.noteRu, 260) || fallbackRu;
+  const noteRo = sanitizeOutputText(obj.noteRo, 260) || fallbackRo;
+
+  return {
+    detectedSubjectId: detected,
+    labelRu: labels.ru,
+    labelRo: labels.ro,
+    noteRu,
+    noteRo,
+  };
+}
 
 const VALID_ERROR_CATEGORIES: ErrorCategory[] = [
   'chronology',
@@ -273,21 +325,59 @@ function resolveAgeGroup(grade: GradeLevel, raw?: unknown): AgeGroup {
 
 function getAgeGroupMiniCheckGuide(ageGroup: AgeGroup, lang: UiLanguage): string {
   if (lang === 'ru') {
+    const strictEnd =
+      ' Не вводи «призрачную» мини-проверку: НИКОГДА не пиши «теперь попробуй ответить на мини-проверку» или «давай проверим твоё понимание», если прямо в этом же сообщении нет конкретного вопроса. Если вопрос есть — он должен быть самым последним предложением и заканчиваться знаком вопроса «?».';
     if (ageGroup === '1-4') {
-      return 'Мини-проверка (1–4 кл.): задавай в конце 1 очень короткий и простой вопрос в дружелюбном тоне, который легко понять с первого раза и на который можно ответить одним словом, числом или короткой фразой.';
+      return `Мини-проверка (1–4 кл.): задавай в конце 1 очень короткий и простой вопрос в дружелюбном тоне, который легко понять с первого раза и на который можно ответить одним словом, числом или короткой фразой.${strictEnd}`;
     }
     if (ageGroup === '5-8') {
-      return 'Мини-проверка (5–8 кл.): задавай 1 живой вопрос на понимание связи «почему → что получилось». Если ребёнок ошибается, мягко подскажи направление вместо сухого «неверно».';
+      return `Мини-проверка (5–8 кл.): задавай 1 живой вопрос на понимание связи «почему → что получилось». Если ребёнок ошибается, мягко подскажи направление вместо сухого «неверно».${strictEnd}`;
     }
-    return 'Мини-проверка (9–12 кл.): задавай 1 точный вопрос в формате теста/экзамена на логику, аргумент или ключевую формулировку без воды.';
+    return `Мини-проверка (9–12 кл.): задавай 1 точный вопрос в формате теста/экзамена на логику, аргумент или ключевую формулировку без воды.${strictEnd}`;
   }
+  const strictEndRo =
+    ' Nu introduce o mini-verificare „fantomă”: NU scrie niciodată „încearcă să răspunzi la mini-verificare” sau „hai să verificăm înțelegerea” dacă în același mesaj nu există direct o întrebare concretă. Dacă pui o întrebare, ea trebuie să fie ultima propoziție și să se termine cu semnul întrebării „?”.';
   if (ageGroup === '1-4') {
-    return 'Mini-verificare (cl. I–IV): pune la final o singură întrebare foarte scurtă și simplă, prietenoasă, la care elevul poate răspunde cu un cuvânt, un număr sau o propoziție scurtă.';
+    return `Mini-verificare (cl. I–IV): pune la final o singură întrebare foarte scurtă și simplă, prietenoasă, la care elevul poate răspunde cu un cuvânt, un număr sau o propoziție scurtă.${strictEndRo}`;
   }
   if (ageGroup === '5-8') {
-    return 'Mini-verificare (cl. V–VIII): pune o întrebare firească de tip „de ce → ce a rezultat”. Dacă elevul greșește, oferă un indiciu blând în loc de un sec „greșit”.';
+    return `Mini-verificare (cl. V–VIII): pune o întrebare firească de tip „de ce → ce a rezultat”. Dacă elevul greșește, oferă un indiciu blând în loc de un sec „greșit”.${strictEndRo}`;
   }
-  return 'Mini-verificare (cl. IX–XII): pune o întrebare concisă în stil de test/examen, axată pe logică, argumentare sau formulare exactă, fără umplutură.';
+  return `Mini-verificare (cl. IX–XII): pune o întrebare concisă în stil de test/examen, axată pe logică, argumentare sau formulare exactă, fără umplutură.${strictEndRo}`;
+}
+
+function buildPhotoAnalysisRules(
+  subjectLabel: string,
+  uiLang: UiLanguage,
+): string {
+  if (uiLang === 'ru') {
+    return [
+      'ТОЧНЫЙ РАЗБОР ФОТО СТРАНИЦЫ (ОБЯЗАТЕЛЬНО):',
+      '- ШАГ 1 (СНАЧАЛА ВЫПИШИ УСЛОВИЕ): начни основной разбор с короткого блока «Условие на фото:», куда дословно выпиши ВСЕ числа, знаки, формулы, условия и графические подсказки с картинки (включая кружочки или рамки со знаками «+» и «−» рядом с примерами, звёздочки «*», пропуски, стрелки, знаки «<», «>», «=»).',
+      '- ШАГ 2 (РЕШЕНИЕ И ПРОВЕРКА): только ПОСЛЕ выписывания условия переходи к решению и проверке ответа. НЕ подменяй условие задачи и НЕ спорь с учебником: если в примере уже стоит знак сравнения (например, «84 * 31 < 84»), нельзя додумывать, что там сложение, и называть запись ошибкой — подбери такую операцию вместо «*», чтобы неравенство стало верным (здесь: 84 − 31 < 84, так как 53 < 84).',
+      '- Перед отправкой ответа обязательно мысленно перепроверь всю арифметику и каждое неравенство/равенство.',
+      `- КОНФЛИКТ ПРЕДМЕТА: определи предмет, к которому относится фото. Если фото явно относится к другому предмету, а сейчас выбран «${subjectLabel}», НЕ держи старый контекст «вслепую»: в самом начале кратко предупреди об этом, предложи переключиться на нужный предмет и всё равно выполни разбор строго по содержимому фото. Обязательно заполни поле photoSubjectCheck (detectedSubjectId, isDifferentSubject, noteRu, noteRo).`,
+    ].join('\n');
+  }
+  return [
+    'ANALIZĂ EXACTĂ A FOTOGRAFIEI (OBLIGATORIU):',
+    '- PASUL 1 (TRANSCRIE ÎNTÂI ENUNȚUL): începe rezolvarea cu un bloc scurt «Enunțul din poză:», unde transcrii fidel TOATE cifrele, semnele, formulele, cerințele și indiciile tipărite pe imagine (inclusiv cerculețe sau căsuțe cu «+» și «−» lângă exercițiu, simboluri «*», spații libere, săgeți și semne «<», «>», «=»).',
+    '- PASUL 2 (REZOLVARE ȘI VERIFICARE): abia DUPĂ transcrierea enunțului treci la rezolvare și verificarea răspunsului. NU modifica enunțul și NU contrazice manualul: dacă într-un exercițiu apare deja semnul de comparație (de ex., «84 * 31 < 84»), nu presupune că acolo este adunare și nu declara exercițiul greșit — alege operația potrivită în locul lui «*» ca inegalitatea să devină adevărată (aici: 84 − 31 < 84, deoarece 53 < 84).',
+    '- Înainte de a răspunde, verifică mental toate calculele și fiecare egalitate/inegalitate.',
+    `- CONFLICT DE MATERIE: identifică materia căreia îi aparține fotografia. Dacă imaginea aparține clar altei materii decât cea selectată acum («${subjectLabel}»), NU păstra orbește contextul vechi: avertizează scurt la început, sugerează trecerea la materia potrivită și rezolvă totuși exercițiul strict după imagine. Completează obligatoriu câmpul photoSubjectCheck (detectedSubjectId, isDifferentSubject, noteRu, noteRo).`,
+  ].join('\n');
+}
+
+const GHOST_MINI_CHECK_LEAD_IN_RE =
+  /(?:^|\n+)\s*(?:(?:а\s+)?теперь\s+попробуй\s+ответить\s+на\s+мини-?проверк\p{L}*|(?:давай|попробуем)\s+проверим\s+(?:тво[её]\s+понимание|как\s+ты\s+понял\p{L}*)|(?:короткая\s+|небольшая\s+)?мини-?проверка\s*:?|(?:și\s+)?acum\s+încearcă\s+să\s+răspunzi\s+la\s+mini-?verific\p{L}*|hai\s+să\s+verificăm\s+(?:cum\s+ai\s+înțeles|înțelegerea)|mini-?verificare\s*:?)[^\n?!]*[.!:—–-]*\s*$/iu;
+
+function stripGhostMiniCheckLeadIn(answer: string): string {
+  const trimmed = answer.trim();
+  if (!trimmed) return trimmed;
+  const endsWithQuestion = /\?[\s"'»”’)\]]*$/u.test(trimmed);
+  if (endsWithQuestion) return trimmed;
+  const cleaned = trimmed.replace(GHOST_MINI_CHECK_LEAD_IN_RE, '').trim();
+  return cleaned || trimmed;
 }
 
 function normalizeUiLang(value: unknown): UiLanguage {
@@ -723,6 +813,8 @@ function buildTopicTutorSystemInstruction(
       '4. Не используй битые символы (■, □). Установи notInBase=false и sources=[].',
       '5. В поле noteRu запиши короткую заметку (1–2 предложения) на русском для родителя.',
       '6. Если текущее сообщение ученика является ответом на мини-проверку/вопрос из предыдущего сообщения репетитора, заполни miniCheckEvaluation: { isMiniCheckAnswer: true, question: "текст вопроса", verdict: "correct" | "partial" | "incorrect", feedback: "короткий разбор ответа" }. Если это обычный новый вопрос по теме, поставь isMiniCheckAnswer: false.',
+      '7. ЗАПРЕТ НА «ПРИЗРАЧНУЮ» МИНИ-ПРОВЕРКУ: НИКОГДА не пиши «теперь попробуй ответить на мини-проверку», «давай проверим твоё понимание» или похожую подводку, если прямо в этом же сообщении не сформулирован конкретный вопрос. Если вопрос для мини-проверки есть — он должен стоять последним предложением и заканчиваться знаком вопроса «?».',
+      ...(hasAttachment ? ['', buildPhotoAnalysisRules(subjectLabel, 'ru')] : []),
     ].join('\n');
   }
 
@@ -743,6 +835,8 @@ function buildTopicTutorSystemInstruction(
     '4. Fără simboluri defecte (■, □). Setează notInBase=false și sources=[].',
     '5. În noteRu scrie o notă scurtă (1–2 propoziții) în rusă pentru părinte.',
     '6. Dacă mesajul elevului răspunde la o mini-verificare/întrebare din mesajul anterior al meditatorului, completează miniCheckEvaluation: { isMiniCheckAnswer: true, question: "textul întrebării", verdict: "correct" | "partial" | "incorrect", feedback: "explicație scurtă" }. Altfel setează isMiniCheckAnswer: false.',
+    '7. INTERZIS MINI-VERIFICARE „FANTOMĂ”: NU scrie niciodată „încearcă să răspunzi la mini-verificare”, „hai să verificăm cum ai înțeles” sau o introducere similară fără a formula direct întrebarea concretă în același mesaj. Dacă există o întrebare de mini-verificare, aceasta trebuie să fie ultima propoziție și să se termine cu semnul întrebării «?».',
+    ...(hasAttachment ? ['', buildPhotoAnalysisRules(subjectLabel, 'ro')] : []),
   ].join('\n');
 }
 
@@ -1306,7 +1400,9 @@ export async function handleTutorAsk(req: HttpRequestLike, res: HttpResponseLike
   if (imageInput) {
     textParts.push(
       '',
-      'Elevul a atașat fotografia unei pagini sau a unui exercițiu. Analizează imaginea și răspunde clar.',
+      uiLang === 'ru'
+        ? `Ученик прикрепил фото страницы/задания. СНАЧАЛА дословно выпиши условие, числа и ВСЕ напечатанные знаки/подсказки с изображения («Условие на фото: ...», включая кружочки с «+» и «−», знаки «<», «>», «=», «*»). ТОЛЬКО ПОСЛЕ этого выполняй решение и проверку ответа. Не подменяй условие и перепроверь арифметику. Если фото явно относится к другому предмету (сейчас выбран «${subjectLabel}»), заполни photoSubjectCheck с верным detectedSubjectId, предупреди в начале ответа и разбери задачу строго по содержимому фото.`
+        : `Elevul a atașat fotografia unei pagini/unui exercițiu. ÎNTÂI transcrie fidel enunțul, cifrele și TOATE semnele/indiciile tipărite de pe imagine («Enunțul din poză: ...», inclusiv cerculețe cu «+» și «−», semne «<», «>», «=», «*»). ABIA DUPĂ aceea rezolvă și verifică răspunsul. Nu modifica enunțul și verifică calculele. Dacă fotografia aparține clar altei materii (acum este selectată «${subjectLabel}»), completează photoSubjectCheck cu detectedSubjectId corect, avertizează la început și rezolvă strict după imagine.`,
     );
   }
 
@@ -1399,6 +1495,19 @@ export async function handleTutorAsk(req: HttpRequestLike, res: HttpResponseLike
                 },
                 required: ['isMiniCheckAnswer', 'question', 'verdict', 'feedback'],
               },
+              photoSubjectCheck: {
+                type: 'object',
+                properties: {
+                  detectedSubjectId: {
+                    type: 'string',
+                    enum: [...PHOTO_DETECTABLE_SUBJECT_IDS],
+                  },
+                  isDifferentSubject: { type: 'boolean' },
+                  noteRu: { type: 'string' },
+                  noteRo: { type: 'string' },
+                },
+                required: ['detectedSubjectId', 'isDifferentSubject', 'noteRu', 'noteRo'],
+              },
             },
             required: ['answer', 'notInBase', 'sources', 'noteRu'],
           },
@@ -1420,7 +1529,9 @@ export async function handleTutorAsk(req: HttpRequestLike, res: HttpResponseLike
     }
 
     const notInBase = useChunkMode ? Boolean(parsed.notInBase) : false;
-    let answer = sanitizeOutputText(parsed.answer ?? parsed.answerRo, 4000);
+    let answer = stripGhostMiniCheckLeadIn(
+      sanitizeOutputText(parsed.answer ?? parsed.answerRo, 4000),
+    );
     if (!answer) {
       sendJson(res, 502, {
         error:
@@ -1467,6 +1578,11 @@ export async function handleTutorAsk(req: HttpRequestLike, res: HttpResponseLike
     const noteRu = sanitizeOutputText(parsed.noteRu, 500);
     const miniCheckEvaluation =
       history.length > 0 ? sanitizeMiniCheckEvaluation(parsed.miniCheckEvaluation) : undefined;
+    const subjectAlignment = sanitizePhotoSubjectAlignment(
+      parsed.photoSubjectCheck,
+      subjectId,
+      Boolean(imageInput),
+    );
 
     sendJson(res, 200, {
       answer,
@@ -1475,6 +1591,7 @@ export async function handleTutorAsk(req: HttpRequestLike, res: HttpResponseLike
       sources: finalSources,
       noteRu: noteRu || undefined,
       curriculumAlignment: curriculumAlignment ?? undefined,
+      subjectAlignment,
       miniCheckEvaluation,
     });
   } catch (error) {

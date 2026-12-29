@@ -4,7 +4,7 @@ import { getAgeGroupForGrade, type AgeGroup } from '@/src/shared/curriculum';
 import type { CurriculumAlignment } from '@/src/shared/curriculumAlignment';
 import { resolveStudentGender, type StudentGender } from '@/src/shared/studentGender';
 import type { GradeLevel, SubjectId, UiLanguage } from '@/src/shared/types';
-import type { TutorSourceRef } from './types';
+import type { SubjectAlignment, TutorSourceRef } from './types';
 
 export interface MiniCheckEvaluation {
   isMiniCheckAnswer: boolean;
@@ -20,6 +20,7 @@ export interface TutorAskResponse {
   sources: TutorSourceRef[];
   noteRu?: string;
   curriculumAlignment?: CurriculumAlignment;
+  subjectAlignment?: SubjectAlignment;
   miniCheckEvaluation?: MiniCheckEvaluation;
 }
 
@@ -198,6 +199,23 @@ export async function askTutorApi(params: {
     throw mapTutorHttpError(response.status, uiLang, data?.code, data?.error);
   }
 
+  const rawSubjectAlign = data.subjectAlignment;
+  const subjectAlignment: SubjectAlignment | undefined =
+    rawSubjectAlign &&
+    typeof rawSubjectAlign === 'object' &&
+    typeof rawSubjectAlign.detectedSubjectId === 'string' &&
+    rawSubjectAlign.detectedSubjectId.trim().length > 0 &&
+    typeof rawSubjectAlign.labelRu === 'string' &&
+    typeof rawSubjectAlign.labelRo === 'string'
+      ? {
+          detectedSubjectId: rawSubjectAlign.detectedSubjectId.trim(),
+          labelRu: rawSubjectAlign.labelRu,
+          labelRo: rawSubjectAlign.labelRo,
+          noteRu: typeof rawSubjectAlign.noteRu === 'string' ? rawSubjectAlign.noteRu : '',
+          noteRo: typeof rawSubjectAlign.noteRo === 'string' ? rawSubjectAlign.noteRo : '',
+        }
+      : undefined;
+
   return {
     answer: answerText,
     answerRo: typeof data.answerRo === 'string' ? data.answerRo : answerText,
@@ -205,6 +223,7 @@ export async function askTutorApi(params: {
     sources: Array.isArray(data.sources) ? data.sources : [],
     noteRu: typeof data.noteRu === 'string' ? data.noteRu : undefined,
     curriculumAlignment: data.curriculumAlignment,
+    subjectAlignment,
     miniCheckEvaluation:
       data.miniCheckEvaluation &&
       typeof data.miniCheckEvaluation === 'object' &&

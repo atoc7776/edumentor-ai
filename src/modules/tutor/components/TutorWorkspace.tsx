@@ -29,6 +29,8 @@ import {
 import { getAcademicYearForDate } from '@/src/shared/academicYear';
 import {
   MOLDOVA_CURRICULUM_LABEL,
+  getCoreQuickSubjectIds,
+  getGradeAppropriateSubjectIds,
   getLanguageBadgeLabel,
   getSuggestedTopicsForSubject,
 } from '@/src/shared/curriculum';
@@ -233,10 +235,12 @@ export function TutorWorkspace({
   const [attachedImage, setAttachedImage] = useState<CompressedImageAttachment | null>(null);
   const [attachmentError, setAttachmentError] = useState<string | null>(null);
   const [highlightSuggestions, setHighlightSuggestions] = useState(false);
+  const [showAllSubjects, setShowAllSubjects] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const questionInputRef = useRef<HTMLInputElement | null>(null);
   const suggestionsRef = useRef<HTMLDivElement | null>(null);
   const autoAskedRef = useRef(false);
+  const pendingKeepSessionIdRef = useRef<string | null>(null);
 
   useEffect(() => {
     if (!sessionsDrawerOpen) return;
@@ -274,6 +278,19 @@ export function TutorWorkspace({
           .filter((item) => item.subjectId === subjectId && countAnsweredQuestions(item) > 0)
           .sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime());
     setSessions(scoped);
+
+    const keepSessionId = pendingKeepSessionIdRef.current;
+    if (keepSessionId && scoped.some((item) => item.id === keepSessionId)) {
+      pendingKeepSessionIdRef.current = null;
+      const kept = scoped.find((item) => item.id === keepSessionId);
+      setActiveSessionId(keepSessionId);
+      if (kept) setTopicInput(kept.topicTitle);
+      setFailedState(null);
+      setHighlightSuggestions(false);
+      return;
+    }
+    pendingKeepSessionIdRef.current = null;
+
     setActiveSessionId(autoAskInitialTopic && initialTopic ? null : (scoped[0]?.id ?? null));
     if (initialTopic) {
       setTopicInput(initialTopic);
@@ -287,27 +304,54 @@ export function TutorWorkspace({
     setVerdictMessageId(null);
   }, [isDemoMode, profileId, subjectId, uiLang, grade, initialTopic, autoAskInitialTopic]);
 
-  const allowedSubjectSet = useMemo(
+  const preferredSubjectIds = useMemo(
     () =>
-      new Set<SubjectId>(
-        isDemoMode
-          ? BASE_SUBJECT_IDS
-          : activeSubjectIds && activeSubjectIds.length > 0
-            ? activeSubjectIds
-            : BASE_SUBJECT_IDS,
-      ),
+      isDemoMode
+        ? [...BASE_SUBJECT_IDS]
+        : activeSubjectIds && activeSubjectIds.length > 0
+          ? activeSubjectIds
+          : [...BASE_SUBJECT_IDS],
     [isDemoMode, activeSubjectIds],
   );
 
-  const subjectAvailability = useMemo(
-    () =>
-      allSubjects.filter((item) =>
-        isDemoMode
-          ? (BASE_SUBJECT_IDS as readonly SubjectId[]).includes(item.id)
-          : allowedSubjectSet.has(item.id) || item.id === subjectId,
-      ),
-    [allSubjects, allowedSubjectSet, isDemoMode, subjectId],
-  );
+  const primarySubjectIds = useMemo(() => {
+    if (isDemoMode) return [...BASE_SUBJECT_IDS];
+    const order: SubjectId[] = [];
+    const pushUnique = (id: SubjectId) => {
+      if (!order.includes(id) && allSubjects.some((item) => item.id === id)) {
+        order.push(id);
+      }
+    };
+    preferredSubjectIds.forEach(pushUnique);
+    getCoreQuickSubjectIds(effectiveGrade).forEach(pushUnique);
+    pushUnique(subjectId);
+    return order;
+  }, [allSubjects, effectiveGrade, isDemoMode, preferredSubjectIds, subjectId]);
+
+  const expandedSubjectIds = useMemo(() => {
+    if (isDemoMode) return [...BASE_SUBJECT_IDS];
+    const order: SubjectId[] = [...primarySubjectIds];
+    getGradeAppropriateSubjectIds(effectiveGrade).forEach((id) => {
+      if (!order.includes(id) && allSubjects.some((item) => item.id === id)) {
+        order.push(id);
+      }
+    });
+    allSubjects.forEach((item) => {
+      if (!order.includes(item.id)) order.push(item.id);
+    });
+    return order;
+  }, [allSubjects, effectiveGrade, isDemoMode, primarySubjectIds]);
+
+  const subjectAvailability = useMemo(() => {
+    const ids = showAllSubjects ? expandedSubjectIds : primarySubjectIds;
+    return ids
+      .map((id) => allSubjects.find((item) => item.id === id))
+      .filter((item): item is NonNullable<typeof item> => Boolean(item));
+  }, [allSubjects, expandedSubjectIds, primarySubjectIds, showAllSubjects]);
+
+  const hiddenSubjectsCount = isDemoMode
+    ? 0
+    : Math.max(0, expandedSubjectIds.length - primarySubjectIds.length);
 
   const persistSessionUpdate = useCallback(
     (nextSession: TutorSession) => {
@@ -387,6 +431,7 @@ export function TutorWorkspace({
           sources: apiReply.sources,
           noteRu: apiReply.noteRu,
           curriculumAlignment: apiReply.curriculumAlignment,
+          subjectAlignment: apiReply.subjectAlignment,
         };
 
         const derivedTopic =
@@ -573,6 +618,43 @@ export function TutorWorkspace({
     suggestionsRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
   };
 
+  const handleSwitchSubjectFromPhoto = (targetSubjectId: SubjectId) => {
+    if (isDemoMode || !targetSubjectId || targetSubjectId === subjectId) return;
+    if (activeSession) {
+      const movedAt = new Date().toISOString();
+      const updatedSession: TutorSession = {
+        ...activeSession,
+        subjectId: targetSubjectId,
+        updatedAt: movedAt,
+      };
+      const allStored = listTutorSessions();
+      const updatedAll = [
+        updatedSession,
+        ...allStored.filter((item) => item.id !== updatedSession.id),
+      ].sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime());
+      saveTutorSessions(updatedAll);
+      pendingKeepSessionIdRef.current = updatedSession.id;
+
+      const studySessionId = `sess_${updatedSession.id}`
+        .replace(/[^a-zA-Z0-9_-]/g, '_')
+        .slice(0, 120);
+      const existingStudySession = listStudySessions(profileId).find(
+        (item) => item.id === studySessionId,
+      );
+      if (existingStudySession) {
+        void recordStudySession(
+          {
+            ...existingStudySession,
+            subjectId: targetSubjectId,
+            completedAt: movedAt,
+          },
+          { parentUid, syncCloud },
+        ).catch(() => {});
+      }
+    }
+    onSelectSubject(targetSubjectId);
+  };
+
   const handleAsk = (event: FormEvent) => {
     event.preventDefault();
     void runAsk(question);
@@ -668,6 +750,21 @@ export function TutorWorkspace({
               </button>
             );
           })}
+          {hiddenSubjectsCount > 0 && (
+            <button
+              type="button"
+              onClick={() => setShowAllSubjects((prev) => !prev)}
+              className="min-h-[32px] rounded-lg border border-dashed border-[#CBD2DC] bg-white/70 px-2.5 py-1 text-[11px] font-medium text-[#526071] transition-colors hover:border-[#1E4E68]/50 hover:text-[#1E4E68] whitespace-nowrap shrink-0 sm:min-h-[36px] sm:px-3 sm:text-xs"
+            >
+              {showAllSubjects
+                ? uiLang === 'ru'
+                  ? 'Свернуть'
+                  : 'Restrânge'
+                : uiLang === 'ru'
+                  ? `Ещё (+${hiddenSubjectsCount})`
+                  : `Mai multe (+${hiddenSubjectsCount})`}
+            </button>
+          )}
         </div>
       </div>
 
@@ -946,6 +1043,41 @@ export function TutorWorkspace({
                       )}
                     </div>
                   )}
+
+                  {msg.role === 'mentor' &&
+                    msg.subjectAlignment &&
+                    msg.subjectAlignment.detectedSubjectId !== subjectId && (
+                      <div
+                        role="status"
+                        className="flex flex-col gap-2 rounded-xl border border-[#BFD3DF] bg-[#E9F0F4] px-3 py-2 text-xs text-[#173E53] sm:flex-row sm:items-center sm:justify-between"
+                      >
+                        <div className="flex items-start gap-2">
+                          <AlertTriangle
+                            className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#1E4E68]"
+                            aria-hidden="true"
+                          />
+                          <p className="leading-relaxed">
+                            {uiLang === 'ru'
+                              ? msg.subjectAlignment.noteRu
+                              : msg.subjectAlignment.noteRo}
+                          </p>
+                        </div>
+                        {!isDemoMode && (
+                          <button
+                            type="button"
+                            disabled={isAsking}
+                            onClick={() =>
+                              handleSwitchSubjectFromPhoto(msg.subjectAlignment!.detectedSubjectId)
+                            }
+                            className="inline-flex min-h-[32px] shrink-0 items-center justify-center rounded-lg bg-[#1E4E68] px-3 py-1 text-[11px] font-semibold text-white transition-colors hover:bg-[#173E53] disabled:opacity-50 whitespace-nowrap"
+                          >
+                            {uiLang === 'ru'
+                              ? `Переключиться на ${msg.subjectAlignment.labelRu}`
+                              : `Treci la ${msg.subjectAlignment.labelRo}`}
+                          </button>
+                        )}
+                      </div>
+                    )}
 
                   <p className="whitespace-pre-line">
                     {msg.role === 'mentor'
