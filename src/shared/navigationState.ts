@@ -22,6 +22,7 @@ const VALID_STUDENT_TABS: readonly StudentTabId[] = [
 ];
 const VALID_PARENT_SECTIONS: readonly ParentSectionId[] = [
   'overview',
+  'textbook_base',
   'yearly_progress',
   'quizzes',
   'history',
@@ -29,6 +30,8 @@ const VALID_PARENT_SECTIONS: readonly ParentSectionId[] = [
   'recommendations',
   'settings',
 ];
+
+const HISTORY_MARKER = '__edumentorNav';
 
 export interface PersistedNavState {
   role: AppRole;
@@ -40,6 +43,8 @@ export interface PersistedNavState {
   isDemoMode: boolean;
   savedAt: number;
 }
+
+export type NavHistoryWriteMode = 'push' | 'replace' | 'storage-only';
 
 interface ParentUnlockRecord {
   parentUid: string;
@@ -75,21 +80,95 @@ function sanitizeOptionalId(value: unknown): string | null {
   return /^[a-zA-Z0-9_-]+$/.test(trimmed) ? trimmed : null;
 }
 
+export function sanitizeNavState(raw: unknown): Partial<PersistedNavState> | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const parsed = raw as Record<string, unknown>;
+  const result: Partial<PersistedNavState> = {};
+  let hasKnownField = false;
+
+  if (isValidRole(parsed.role)) {
+    result.role = parsed.role;
+    hasKnownField = true;
+  }
+  if (isValidStudentTab(parsed.studentTab)) {
+    result.studentTab = parsed.studentTab;
+    hasKnownField = true;
+  }
+  if (isValidParentSection(parsed.parentSection)) {
+    result.parentSection = parsed.parentSection;
+    hasKnownField = true;
+  }
+  if (isValidSubjectId(parsed.selectedSubjectId)) {
+    result.selectedSubjectId = parsed.selectedSubjectId;
+    hasKnownField = true;
+  }
+  if ('activeProfileId' in parsed) {
+    result.activeProfileId = sanitizeOptionalId(parsed.activeProfileId);
+  }
+  if ('parentSelectedProfileId' in parsed) {
+    result.parentSelectedProfileId = sanitizeOptionalId(parsed.parentSelectedProfileId);
+  }
+  if (typeof parsed.isDemoMode === 'boolean') {
+    result.isDemoMode = parsed.isDemoMode;
+    hasKnownField = true;
+  }
+  if (typeof parsed.savedAt === 'number' && Number.isFinite(parsed.savedAt)) {
+    result.savedAt = parsed.savedAt;
+  }
+  return hasKnownField ? result : null;
+}
+
+export function getNavRouteKey(
+  state: Pick<
+    PersistedNavState,
+    'role' | 'studentTab' | 'parentSection' | 'activeProfileId' | 'parentSelectedProfileId' | 'isDemoMode'
+  >,
+): string {
+  const mode = state.isDemoMode ? 'demo' : 'live';
+  if (state.role === 'parent') {
+    return `${mode}|parent|${state.parentSection}|${state.parentSelectedProfileId ?? ''}`;
+  }
+  if (state.role === 'student') {
+    return `${mode}|student|${state.studentTab}|${state.activeProfileId ?? ''}`;
+  }
+  return `${mode}|entry||`;
+}
+
 export function parseNavHash(hashRaw: string): Partial<PersistedNavState> | null {
-  const cleaned = hashRaw.replace(/^#\/?/, '').trim();
-  if (!cleaned) return null;
-  const parts = cleaned.split('/').filter(Boolean);
+  const withoutHash = hashRaw.replace(/^#\/?/, '').trim();
+  if (!withoutHash) return null;
+
+  const [pathPart, queryPart = ''] = withoutHash.split('?');
+  const parts = pathPart.split('/').filter(Boolean);
   if (parts.length === 0) return null;
+
+  const params = new URLSearchParams(queryPart);
+  const profileParam = sanitizeOptionalId(params.get('p'));
+  const subjectRaw = params.get('s');
+  const subjectParam = subjectRaw && isValidSubjectId(subjectRaw) ? subjectRaw : undefined;
 
   const first = parts[0];
   const second = parts[1];
+
+  if (first === 'entry') {
+    return {
+      role: 'entry',
+      isDemoMode: false,
+      ...(profileParam ? { activeProfileId: profileParam } : {}),
+    };
+  }
 
   if (first === 'demo') {
     if (isValidParentSection(second)) {
       return { role: 'parent', parentSection: second, isDemoMode: true };
     }
     if (isValidStudentTab(second)) {
-      return { role: 'student', studentTab: second, isDemoMode: true };
+      return {
+        role: 'student',
+        studentTab: second,
+        isDemoMode: true,
+        ...(subjectParam ? { selectedSubjectId: subjectParam } : {}),
+      };
     }
     return { role: 'student', studentTab: 'home', isDemoMode: true };
   }
@@ -99,6 +178,7 @@ export function parseNavHash(hashRaw: string): Partial<PersistedNavState> | null
       role: 'parent',
       parentSection: isValidParentSection(second) ? second : 'overview',
       isDemoMode: false,
+      ...(profileParam ? { parentSelectedProfileId: profileParam } : {}),
     };
   }
 
@@ -107,51 +187,79 @@ export function parseNavHash(hashRaw: string): Partial<PersistedNavState> | null
       role: 'student',
       studentTab: isValidStudentTab(second) ? second : 'home',
       isDemoMode: false,
+      ...(profileParam ? { activeProfileId: profileParam } : {}),
+      ...(subjectParam ? { selectedSubjectId: subjectParam } : {}),
     };
   }
 
   return null;
 }
 
-export function formatNavHash(state: Pick<PersistedNavState, 'role' | 'studentTab' | 'parentSection' | 'isDemoMode'>): string {
+export function formatNavHash(
+  state: Pick<
+    PersistedNavState,
+    | 'role'
+    | 'studentTab'
+    | 'parentSection'
+    | 'selectedSubjectId'
+    | 'activeProfileId'
+    | 'parentSelectedProfileId'
+    | 'isDemoMode'
+  >,
+): string {
   if (state.isDemoMode) {
-    return state.role === 'parent'
-      ? `#/demo/${state.parentSection}`
-      : `#/demo/${state.studentTab}`;
+    if (state.role === 'parent') {
+      return `#/demo/${state.parentSection}`;
+    }
+    return `#/demo/${state.studentTab}`;
   }
   if (state.role === 'parent') {
-    return `#/parent/${state.parentSection}`;
+    const query = new URLSearchParams();
+    if (state.parentSelectedProfileId) {
+      query.set('p', state.parentSelectedProfileId);
+    }
+    const qs = query.toString();
+    return `#/parent/${state.parentSection}${qs ? `?${qs}` : ''}`;
   }
   if (state.role === 'student') {
-    return `#/student/${state.studentTab}`;
+    const query = new URLSearchParams();
+    if (state.activeProfileId) {
+      query.set('p', state.activeProfileId);
+    }
+    if (state.studentTab === 'tutor' || state.studentTab === 'quizzes') {
+      if (state.selectedSubjectId && isValidSubjectId(state.selectedSubjectId)) {
+        query.set('s', state.selectedSubjectId);
+      }
+    }
+    const qs = query.toString();
+    return `#/student/${state.studentTab}${qs ? `?${qs}` : ''}`;
   }
-  return '';
+  return '#/entry';
+}
+
+export function readNavHistoryState(rawState: unknown): Partial<PersistedNavState> | null {
+  if (!rawState || typeof rawState !== 'object') return null;
+  const record = rawState as Record<string, unknown>;
+  if (record[HISTORY_MARKER] !== true) return null;
+  return sanitizeNavState(record);
 }
 
 export function readNavSessionState(): Partial<PersistedNavState> {
+  if (typeof window !== 'undefined') {
+    const fromHistory = readNavHistoryState(window.history?.state);
+    if (fromHistory) {
+      return fromHistory;
+    }
+  }
+
   const storage = getSessionStorageSafe();
   if (storage) {
     try {
       const raw = storage.getItem(NAV_SESSION_KEY);
       if (raw) {
-        const parsed = JSON.parse(raw) as Record<string, unknown>;
-        if (parsed && typeof parsed === 'object') {
-          const result: Partial<PersistedNavState> = {};
-          if (isValidRole(parsed.role)) result.role = parsed.role;
-          if (isValidStudentTab(parsed.studentTab)) result.studentTab = parsed.studentTab;
-          if (isValidParentSection(parsed.parentSection)) {
-            result.parentSection = parsed.parentSection;
-          }
-          if (isValidSubjectId(parsed.selectedSubjectId)) {
-            result.selectedSubjectId = parsed.selectedSubjectId;
-          }
-          result.activeProfileId = sanitizeOptionalId(parsed.activeProfileId);
-          result.parentSelectedProfileId = sanitizeOptionalId(parsed.parentSelectedProfileId);
-          result.isDemoMode = parsed.isDemoMode === true;
-          if (typeof parsed.savedAt === 'number' && Number.isFinite(parsed.savedAt)) {
-            result.savedAt = parsed.savedAt;
-          }
-          return result;
+        const parsed = sanitizeNavState(JSON.parse(raw));
+        if (parsed) {
+          return parsed;
         }
       }
     } catch {
@@ -165,7 +273,11 @@ export function readNavSessionState(): Partial<PersistedNavState> {
   return {};
 }
 
-export function writeNavSessionState(state: Omit<PersistedNavState, 'savedAt'>): void {
+export function writeNavSessionState(
+  state: Omit<PersistedNavState, 'savedAt'>,
+  options?: { mode?: NavHistoryWriteMode },
+): void {
+  const mode = options?.mode ?? 'replace';
   const storage = getSessionStorageSafe();
   const payload: PersistedNavState = {
     role: isValidRole(state.role) ? state.role : 'entry',
@@ -186,17 +298,34 @@ export function writeNavSessionState(state: Omit<PersistedNavState, 'savedAt'>):
     }
   }
 
-  if (typeof window !== 'undefined' && window.history?.replaceState) {
-    const nextHash = formatNavHash(payload);
-    const currentHash = window.location.hash;
-    if (nextHash !== currentHash) {
-      const nextUrl = `${window.location.pathname}${window.location.search}${nextHash}`;
-      try {
-        window.history.replaceState(null, '', nextUrl);
-      } catch {
-        // ignore sandboxed iframe history errors
-      }
+  if (mode === 'storage-only' || typeof window === 'undefined' || !window.history) {
+    return;
+  }
+
+  const nextHash = formatNavHash(payload);
+  const currentHash = window.location.hash;
+  const currentState = readNavHistoryState(window.history.state);
+  const nextKey = getNavRouteKey(payload);
+  const currentKey = currentState ? getNavRouteKey({
+    role: currentState.role ?? 'entry',
+    studentTab: currentState.studentTab ?? 'home',
+    parentSection: currentState.parentSection ?? 'overview',
+    activeProfileId: currentState.activeProfileId ?? null,
+    parentSelectedProfileId: currentState.parentSelectedProfileId ?? null,
+    isDemoMode: currentState.isDemoMode === true,
+  }) : null;
+
+  const historyData = { [HISTORY_MARKER]: true, ...payload };
+  const nextUrl = `${window.location.pathname}${window.location.search}${nextHash}`;
+
+  try {
+    if (mode === 'push' && (nextHash !== currentHash || nextKey !== currentKey)) {
+      window.history.pushState(historyData, '', nextUrl);
+    } else {
+      window.history.replaceState(historyData, '', nextUrl);
     }
+  } catch {
+    // ignore sandboxed iframe history errors
   }
 }
 
@@ -209,10 +338,21 @@ export function clearNavSessionState(): void {
       // ignore
     }
   }
-  if (typeof window !== 'undefined' && window.history?.replaceState && window.location.hash) {
-    const nextUrl = `${window.location.pathname}${window.location.search}`;
+  if (typeof window !== 'undefined' && window.history?.replaceState) {
+    const nextUrl = `${window.location.pathname}${window.location.search}#/entry`;
+    const historyData: Record<string, unknown> = {
+      [HISTORY_MARKER]: true,
+      role: 'entry',
+      studentTab: 'home',
+      parentSection: 'overview',
+      selectedSubjectId: 'istorie',
+      activeProfileId: null,
+      parentSelectedProfileId: null,
+      isDemoMode: false,
+      savedAt: Date.now(),
+    };
     try {
-      window.history.replaceState(null, '', nextUrl);
+      window.history.replaceState(historyData, '', nextUrl);
     } catch {
       // ignore
     }

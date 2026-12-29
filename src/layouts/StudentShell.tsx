@@ -57,7 +57,7 @@ export function StudentShell({
   const mobileNav = NAV_ICONS;
 
   return (
-    <div className="min-h-screen overscroll-y-none bg-[#F6F7F9] lg:flex" lang={uiLang}>
+    <div className="min-h-screen bg-[#F6F7F9] lg:flex" lang={uiLang}>
       {/* Desktop sidebar */}
       <aside className="hidden lg:flex lg:w-64 lg:shrink-0 lg:flex-col lg:border-r lg:border-[#E2E6EC] lg:bg-white">
         <div className="flex h-16 items-center border-b border-[#E2E6EC] px-6">

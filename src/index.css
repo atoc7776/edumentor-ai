@@ -21,12 +21,6 @@
 }
 
 @layer base {
-  html,
-  body,
-  #root {
-    overscroll-behavior-y: none;
-  }
-
   html {
     font-family: var(--font-sans);
     background-color: var(--color-canvas);
