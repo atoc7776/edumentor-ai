@@ -8,7 +8,7 @@ import {
   type TextbookChunkRecord,
   type TextbookRecord,
 } from '@/src/modules/textbookBase';
-import { clampGradeLevel } from '@/src/shared/types';
+import { clampGradeLevel, resolveStudentLanguage } from '@/src/shared/types';
 import {
   BLUEPRINT_LIMITS,
   isValidFirestoreId,
@@ -17,6 +17,7 @@ import {
 } from '@/src/shared/validation';
 import { createCloudStudentProfile } from './cloudService';
 import {
+  getSessionLanguageFallback,
   listProfilesForOwner,
   listStudentProfiles,
   saveStudentProfiles,
@@ -118,7 +119,7 @@ export async function importLegacyDraftsToParent(
       ownerUid: parentUid,
       displayName: safeName,
       grade: clampGradeLevel(rawProfile.grade, 6),
-      language: rawProfile.language === 'ru' ? 'ru' : 'ro',
+      language: resolveStudentLanguage(rawProfile.language, getSessionLanguageFallback()),
     };
     if (options.syncCloud) {
       await createCloudStudentProfile(parentUid, stamped);

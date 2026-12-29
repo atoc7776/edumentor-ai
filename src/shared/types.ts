@@ -54,3 +54,19 @@ export function clampGradeLevel(value: unknown, fallback: GradeLevel = 6): Grade
   }
   return fallback;
 }
+
+export function resolveStudentLanguage(
+  value: unknown,
+  fallback: UiLanguage = 'ru',
+): StudentLanguage {
+  if (typeof value === 'string') {
+    const normalized = value.trim().toLowerCase();
+    if (normalized === 'ru' || normalized.startsWith('ru-') || normalized.startsWith('ru_')) {
+      return 'ru';
+    }
+    if (normalized === 'ro' || normalized.startsWith('ro-') || normalized.startsWith('ro_')) {
+      return 'ro';
+    }
+  }
+  return fallback === 'ro' ? 'ro' : 'ru';
+}

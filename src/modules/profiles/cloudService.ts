@@ -16,9 +16,11 @@ import {
 import { OperationType, db, handleFirestoreError } from '@/src/modules/auth';
 import { hydrateCustomSubjectsFromCloud } from '@/src/modules/textbookBase';
 import { getDefaultSubjectIdsForGrade } from '@/src/shared/curriculum';
+import { STORAGE_KEYS, readStorage } from '@/src/shared/storage';
 import {
   DEFAULT_ACTIVE_SUBJECT_IDS,
   clampGradeLevel,
+  resolveStudentLanguage,
   type GradeLevel,
   type PinHashRecord,
   type SubjectId,
@@ -104,9 +106,16 @@ function validatePinRecordForCloud(pinHash: PinHashRecord | null): PinHashRecord
   return pinHash;
 }
 
-export async function fetchCloudStudentProfiles(parentUid: string): Promise<StudentProfile[]> {
+export async function fetchCloudStudentProfiles(
+  parentUid: string,
+  fallbackLanguage?: UiLanguage,
+): Promise<StudentProfile[]> {
   if (!db || !isValidFirestoreId(parentUid)) return [];
   const path = `parents/${parentUid}/students`;
+  const effectiveFallback = resolveStudentLanguage(
+    fallbackLanguage ?? readStorage<unknown>(STORAGE_KEYS.uiLang, 'ru'),
+    'ru',
+  );
   try {
     const q = query(
       collection(db, 'parents', parentUid, 'students'),
@@ -130,7 +139,7 @@ export async function fetchCloudStudentProfiles(parentUid: string): Promise<Stud
         ownerUid: parentUid,
         displayName: String(data.displayName ?? ''),
         grade: safeGrade,
-        language: data.language === 'ru' ? 'ru' : 'ro',
+        language: resolveStudentLanguage(data.language, effectiveFallback),
         gender: resolveStudentGender(data.gender, String(data.displayName ?? '')),
         activeSubjectIds: normalizeCloudSubjectIds(data.activeSubjectIds, safeGrade),
         customSubjects,
@@ -168,7 +177,10 @@ export async function createCloudStudentProfile(
       ownerUid: parentUid,
       displayName: safeName,
       grade: clampGradeLevel(profile.grade, 6),
-      language: profile.language === 'ru' ? 'ru' : 'ro',
+      language: resolveStudentLanguage(
+        profile.language,
+        resolveStudentLanguage(readStorage<unknown>(STORAGE_KEYS.uiLang, 'ru'), 'ru'),
+      ),
       gender: normalizeStudentGender(profile.gender),
       activeSubjectIds: normalizeCloudSubjectIds(profile.activeSubjectIds, clampGradeLevel(profile.grade, 6)),
       ...(validPin
@@ -239,7 +251,10 @@ export async function updateCloudStudentLanguage(
 
   try {
     await updateDoc(ref, {
-      language: language === 'ru' ? 'ru' : 'ro',
+      language: resolveStudentLanguage(
+        language,
+        resolveStudentLanguage(readStorage<unknown>(STORAGE_KEYS.uiLang, 'ru'), 'ru'),
+      ),
       updatedAt: serverTimestamp(),
     });
   } catch (error) {

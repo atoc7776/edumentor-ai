@@ -9,6 +9,7 @@ import { getDefaultSubjectIdsForGrade } from '@/src/shared/curriculum';
 import {
   DEFAULT_ACTIVE_SUBJECT_IDS,
   clampGradeLevel,
+  resolveStudentLanguage,
   type GradeLevel,
   type PinHashRecord,
   type SubjectId,
@@ -82,15 +83,21 @@ function createProfileId(): string {
   return `student_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
 }
 
+export function getSessionLanguageFallback(): UiLanguage {
+  const stored = readStorage<unknown>(STORAGE_KEYS.uiLang, 'ru');
+  return resolveStudentLanguage(stored, 'ru');
+}
+
 export function listStudentProfiles(): StudentProfile[] {
   const stored = readStorage<StudentProfile[]>(STORAGE_KEYS.profiles, []);
   if (!Array.isArray(stored)) return [];
+  const fallbackLang = getSessionLanguageFallback();
   return stored.map((profile) => {
     const safeGrade = clampGradeLevel(profile.grade, 6);
     return {
       ...profile,
       grade: safeGrade,
-      language: profile.language === 'ru' ? 'ru' : 'ro',
+      language: resolveStudentLanguage(profile.language, fallbackLang),
       gender: resolveStudentGender(profile.gender, profile.displayName),
       activeSubjectIds: normalizeActiveSubjectIds(profile.activeSubjectIds, safeGrade),
       customSubjects: normalizeCustomSubjects(profile.customSubjects),
@@ -136,7 +143,7 @@ export function createStudentProfile(
     ownerUid,
     displayName: trimmed,
     grade: safeGrade,
-    language: input.language === 'ru' ? 'ru' : 'ro',
+    language: resolveStudentLanguage(input.language, getSessionLanguageFallback()),
     gender: normalizeStudentGender(input.gender),
     activeSubjectIds: normalizeActiveSubjectIds(input.activeSubjectIds, safeGrade),
     customSubjects: normalizeCustomSubjects(input.customSubjects),
@@ -170,7 +177,7 @@ export function updateStudentProfileLanguage(
   profileId: string,
   language: UiLanguage,
 ): StudentProfile[] {
-  const safeLang: UiLanguage = language === 'ru' ? 'ru' : 'ro';
+  const safeLang: UiLanguage = resolveStudentLanguage(language, getSessionLanguageFallback());
   const next = listStudentProfiles().map((profile) =>
     profile.id === profileId ? { ...profile, language: safeLang } : profile,
   );

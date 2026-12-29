@@ -22,6 +22,7 @@ import { UI_TEXT, formatGradeLabel, formatGradeShort, interpolate } from '@/src/
 import {
   GRADE_LEVELS,
   clampGradeLevel,
+  resolveStudentLanguage,
   type GradeLevel,
   type StudentLanguage,
   type SubjectId,
@@ -130,7 +131,7 @@ export function TextbookBaseManager({
     isDemoMode ? 6 : clampGradeLevel(activeProfile?.grade ?? defaultGrade, 6),
   );
   const [targetLanguage, setTargetLanguage] = useState<StudentLanguage>(
-    activeProfile?.language === 'ru' ? 'ru' : 'ro',
+    resolveStudentLanguage(activeProfile?.language, uiLang),
   );
   const [selectedSubjectId, setSelectedSubjectId] = useState<SubjectId>('istorie');
   const [gradeViewFilter, setGradeViewFilter] = useState<'student_grade' | 'all'>('all');
@@ -162,7 +163,7 @@ export function TextbookBaseManager({
     if (isDemoMode || !activeProfile) return;
     setTargetStudentId(activeProfile.id);
     setTargetGrade(clampGradeLevel(activeProfile.grade, 6));
-    setTargetLanguage(activeProfile.language === 'ru' ? 'ru' : 'ro');
+    setTargetLanguage(resolveStudentLanguage(activeProfile.language, uiLang));
     if (activeProfile.grade > 1) {
       setBulkCleanupGrade((activeProfile.grade - 1) as GradeLevel);
     }
@@ -938,7 +939,7 @@ export function TextbookBaseManager({
                   const found = profiles.find((p) => p.id === nextId);
                   if (found) {
                     setTargetGrade(clampGradeLevel(found.grade, 6));
-                    setTargetLanguage(found.language === 'ru' ? 'ru' : 'ro');
+                    setTargetLanguage(resolveStudentLanguage(found.language, uiLang));
                   }
                   setActiveBookId(null);
                 }}
